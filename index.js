@@ -3711,6 +3711,9 @@ function flattenToggleSchema(schema) {
         max: Number.isFinite(Number(it.max)) ? Math.floor(Number(it.max)) : null,
         sync: it.sync !== false,
         wired: String(it.wired || ''),
+        // 0.4.31：plugin-toggle-registry.json 声明的开关（mnemon 4 项）透出来源，
+        // 面板据此打「来自插件声明」小标注；普通开关保持空字符串，不影响计数。
+        source: it.source === 'plugin-toggle-registry.json' ? it.source : '',
         labelZh: String(it.labelZh || it.id),
         labelEn: String(it.labelEn || it.id),
         descZh: String(it.descZh || ''),
@@ -3810,6 +3813,7 @@ async function handleToggles(req, res, config) {
               max: d.max,
               sync: d.sync,
               wired: d.wired,
+              source: d.source,
               label: t(d.labelZh, d.labelEn),
               desc: t(d.descZh, d.descEn),
               risk: t(d.riskZh, d.riskEn),

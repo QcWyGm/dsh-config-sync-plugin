@@ -7,6 +7,17 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 生效值存在 `~/.dsh/config-sync-toggles.json`，只写与默认不同的项。
 标 **随同步** 的项在推送时导出到 `<仓库>/settings/config-sync-toggles.json`，拉取时合并回本机，两台机器最后拿到同一套策略。标 **仅本机** 的项是本机自己的决定，不跨机。
 
+## 通用插件开关机制（0.4.31）
+
+开关 id 不再只为某一个插件写死。[`plugin-toggle-registry.json`](../plugin-toggle-registry.json) 声明每个插件的 `dataDirToken` 与 `partitions`；每个 partition 给出一个 `toggleId`（在本文档的 `toggles-schema.json` 里定义）和它覆盖文件的 `match` 模式。runtime 读这份声明，所以新插件只要加一条 registry 声明 + 一个 schema toggle，无需改 ps1；这类开关在面板上标「来自插件声明」。
+
+```json
+{ "version": 1, "plugins": [{ "id": "new-plugin", "dataDirToken": "{{APP_ROOT}}/new-plugin", "group": "new-plugin",
+  "partitions": [{ "toggleId": "mirror.newPluginData", "match": ["data/**", "state/**"] }] }] }
+```
+
+插件数据写在 `<DshHome>\<插件名>\` 会自动纳入；只有写在别处时才需要 `dataDirToken`。
+
 ## 怎么改
 
 1. 打开面板 → 点页头右上角 **高级开关**（固定在那里，滚动时始终可见）→ 弹出弹窗。
@@ -54,7 +65,7 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 
 ## mirror · 镜像删除
 
-「本机没有的，仓库里也删掉」。**这是唯一会销毁云端副本的一组**，其中原有 7 项默认全关；新增的 4 项 mnemon 子目录开关默认全开，保证跨机不缺内容。要两台机器完全一致时，原有 7 项先保持关闭：先确认内容都推上去了，再考虑逐个打开。
+「本机没有的，仓库里也删掉」。**这是唯一会销毁云端副本的一组**，其中原有 7 项默认全关；新增的 4 项 mnemon 子目录开关默认全开，保证跨机不缺内容。这 4 项来自 `plugin-toggle-registry.json` 的声明（面板上标「来自插件声明」），以后新插件可按同样方式声明自己的子开关，无需改 ps1。要两台机器完全一致时，原有 7 项先保持关闭：先确认内容都推上去了，再考虑逐个打开。
 
 
 | 开关 | 类型 | 默认 | 范围 | 是否随同步 |

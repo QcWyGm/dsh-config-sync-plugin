@@ -406,6 +406,35 @@ function Test-WorkspaceIgnored([string]$rel) {
   return $false
 }
 
+function Remove-SyncTrackedWithBackup([string]$target, [string]$backupRoot, [string]$reason) {
+  # 统一删除前留底：文件直接复制，目录逐文件复制（保留 $backupRoot 下的相对结构），再删。
+  # 调用方负责算 backupRoot（含 stamp / slot 等层次），并在调用前判镜像开关/规则保护。
+  if (-not $target -or -not (Test-Path -LiteralPath $target)) { return 0 }
+  $n = 0
+  $isDir = (Get-Item -LiteralPath $target -Force).PSIsContainer
+  if ($isDir) {
+    $files = @(Get-TreeFiles -Root $target -Quiet)
+    foreach ($fi in $files) {
+      $rel = Get-RelPath $target $fi.FullName
+      if (-not $rel) { continue }
+      $bk = Join-Path $backupRoot $rel
+      $bkDir = Split-Path -Parent $bk
+      if ($bkDir -and -not (Test-Path -LiteralPath $bkDir)) { New-Item -ItemType Directory -Path $bkDir -Force | Out-Null }
+      Copy-FileSafe $fi.FullName $bk
+      Add-SyncNotice -Kind 'pruned' -Path $fi.FullName -Reason $reason
+      $n++
+    }
+    Remove-Item -LiteralPath (Get-LongPathSafe $target) -Recurse -Force
+  } else {
+    if (-not (Test-Path -LiteralPath $backupRoot)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }
+    Copy-FileSafe $target (Join-Path $backupRoot (Split-Path -Leaf $target))
+    Add-SyncNotice -Kind 'pruned' -Path $target -Reason $reason
+    Remove-Item -LiteralPath (Get-LongPathSafe $target) -Force
+    $n = 1
+  }
+  return $n
+}
+
 # ---------- 客户端安装目录 ----------
 # 仓库里凡是「客户端安装目录」的绝对路径，一律存成 {{APP_ROOT}}/ 前缀；
 # apply 时展开成本机路径，capture 时归一成占位符。
@@ -1174,9 +1203,16 @@ function Get-SyncToggles([string]$DshHome) {
         if ($bag) {
           foreach ($p in $bag.PSObject.Properties) {
             $id = [string]$p.Name
-            if (-not $vals.Contains($id)) { continue }
-            $dv = $SyncToggleDefaults[$id]
             $raw2 = $p.Value
+            if (-not $vals.Contains($id)) {
+              # 0.4.31：新插件的分区开关 id 只在 registry + toggles-schema 里声明，
+              # 未必写进 $SyncToggleDefaults。用户显式写进 config-sync-toggles.json 的
+              # bool 值必须接纳，否则 Test-PluginRelEnabled 读不到值会误判为「默认放行」，
+              # 关闭分区不生效。非 bool 的未知字段仍忽略，避免无关字段污染。
+              if ($raw2 -is [bool]) { $vals[$id] = [bool]$raw2 }
+              continue
+            }
+            $dv = $SyncToggleDefaults[$id]
             if ($dv -is [bool]) {
               if ($null -eq $raw2) { continue }
               $vals[$id] = [bool]$raw2
@@ -1304,10 +1340,171 @@ function Get-MnemonToggleId([string]$rel) {
   if ($r -match '^skills\\market(\\|$)') { return 'mirror.mnemonMarket' }
   return $null
 }
-function Test-MnemonRelEnabled($T, [string]$rel) {
-  $id = Get-MnemonToggleId $rel
+function Test-MnemonRelEnabled($T, [string]$rel, [string]$AppRoot = '', [string]$DshHome = '') {
+  # 0.4.31 薄兼容封装：保留旧调用点，内部转调通用分区判定（registry 优先，缺文件走内置 mnemon 规则）。
+  return (Test-PluginRelEnabled $T (Get-PluginRegistry $AppRoot $DshHome) 'mnemon' $rel)
+}
+
+# ---------- 通用插件分区开关注册表（0.4.31） ----------
+# registry 是声明文件：新插件加分区开关只需在 registry.json 加 partition、在 toggles-schema.json 加 toggle，
+# ps1 侧通用函数读 match 规则，不改 toggle 默认值机制。
+$script:PluginRegistryCache = $null
+$script:PluginRegistryCacheKey = ''
+
+function Get-PluginRegistryPath([string]$AppRoot, [string]$DshHome = '') {
+  $local = ''
+  if ($AppRoot) { $local = Join-Path $AppRoot 'plugin-toggle-registry.json' }
+  if ($local -and (Test-Path -LiteralPath $local)) { return $local }
+  $homeDir = $DshHome
+  if (-not $homeDir -and $script:SyncNoticeHome) { $homeDir = $script:SyncNoticeHome }
+  if (-not $homeDir -and $env:USERPROFILE) { $homeDir = Join-Path $env:USERPROFILE '.dsh' }
+  if ($homeDir -and (Test-Path -LiteralPath $homeDir)) {
+    try {
+      $hits = @(Get-ChildItem -LiteralPath (Join-Path $homeDir 'profiles') -Directory -Filter '*' -ErrorAction SilentlyContinue |
+        ForEach-Object { Join-Path $_.FullName 'node_modules\dsh-config-sync-plugin\plugin-toggle-registry.json' } |
+        Where-Object { Test-Path -LiteralPath $_ })
+      if ($hits.Count -gt 0) { return $hits[0] }
+    } catch { }
+  }
+  if ($local) { return $local }
+  return ''
+}
+
+function Get-PluginRegistry([string]$AppRoot, [string]$DshHome = '', [switch]$Refresh) {
+  $path = Get-PluginRegistryPath $AppRoot $DshHome
+  $key = $path + '|' + $(if ($path -and (Test-Path -LiteralPath $path)) { [string](Get-Item -LiteralPath $path).LastWriteTimeUtc.Ticks } else { '0' })
+  if (-not $Refresh -and $script:PluginRegistryCache -and $script:PluginRegistryCacheKey -eq $key) { return $script:PluginRegistryCache }
+  $empty = [pscustomobject]@{ version = 1; plugins = @() }
+  # 没有 registry 文件时退回内置 mnemon 规则（与旧 Get-MnemonToggleId 完全等价），
+  # 保证老插件包/隔离沙箱里 0.4.29 的 mnemon 分区行为不变。
+  $builtinMnemon = [pscustomobject]@{
+    id = 'mnemon'; dataDirToken = '{{APP_ROOT}}/mnemon'; group = 'mnemon'
+    partitions = @(
+      [pscustomobject]@{ toggleId = 'mirror.mnemonRuntime'; match = @('^(runtime|data|state)(\\|$)') },
+      [pscustomobject]@{ toggleId = 'mirror.mnemonDocuments'; match = @('^documents(\\|$)') },
+      [pscustomobject]@{ toggleId = 'mirror.mnemonSkills'; match = @('^skills\\(trajectories|versions)(\\|$)', '^skills\\evals\.json$', '^ledger\.json$', '^preferences\.json$', '^auto-adoption-budget\.json$', '^skills\\(ledger|preferences|auto-adoption-budget)\.json$') },
+      [pscustomobject]@{ toggleId = 'mirror.mnemonMarket'; match = @('^skills\\market(\\|$)') }
+    )
+  }
+  if (-not $path -or -not (Test-Path -LiteralPath $path)) {
+    $builtin = [pscustomobject]@{ version = 1; plugins = @($builtinMnemon) }
+    $script:PluginRegistryCache = $builtin
+    $script:PluginRegistryCacheKey = $key
+    return $builtin
+  }
+  try {
+    $raw = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+    $obj = $null
+    if ($raw -and $raw.Trim()) { $obj = $raw | ConvertFrom-Json }
+    if (-not $obj -or -not $obj.plugins) { throw 'registry 缺 plugins 字段' }
+    $plugins = @()
+    foreach ($p in @($obj.plugins)) {
+      if (-not $p -or -not $p.id -or -not $p.dataDirToken) { continue }
+      $parts = @()
+      foreach ($pt in @($p.partitions)) {
+        if (-not $pt -or -not $pt.toggleId -or -not $pt.match) { continue }
+        $regexes = @()
+        foreach ($m in @($pt.match)) {
+          if (-not $m) { continue }
+          try { [void][regex]::new([string]$m); $regexes += [string]$m } catch { Warn ('插件 ' + $p.id + ' 的分区正则非法，跳过该条：' + $m) }
+        }
+        if ($regexes.Count -gt 0) { $parts += [pscustomobject]@{ toggleId = [string]$pt.toggleId; match = $regexes } }
+      }
+      $plugins += [pscustomobject]@{ id = [string]$p.id; dataDirToken = [string]$p.dataDirToken; group = [string]$(if ($p.group) { $p.group } else { $p.id }); partitions = $parts }
+    }
+    $reg = [pscustomobject]@{ version = [int]$(if ($obj.version) { $obj.version } else { 1 }); plugins = $plugins }
+    $script:PluginRegistryCache = $reg
+    $script:PluginRegistryCacheKey = $key
+    return $reg
+  } catch {
+    Warn ('plugin-toggle-registry.json 解析失败，按默认放行：' + $_.Exception.Message)
+    $script:PluginRegistryCache = $empty
+    $script:PluginRegistryCacheKey = $key
+    return $empty
+  }
+}
+
+function Reset-PluginRegistryCache { $script:PluginRegistryCache = $null; $script:PluginRegistryCacheKey = '' }
+
+function Get-PluginPartitionToggleId($reg, [string]$pluginId, [string]$rel) {
+  if (-not $reg -or -not $reg.plugins -or -not $pluginId -or -not $rel) { return '' }
+  $r = ([string]$rel).Replace('/', '\')
+  foreach ($p in @($reg.plugins)) {
+    if ([string]$p.id -ne $pluginId) { continue }
+    foreach ($pt in @($p.partitions)) {
+      foreach ($m in @($pt.match)) {
+        try { if ($r -match $m) { return [string]$pt.toggleId } } catch { }
+      }
+    }
+    return ''
+  }
+  return ''
+}
+
+function Test-PluginRelEnabled($T, $reg, [string]$pluginId, [string]$rel) {
+  $id = Get-PluginPartitionToggleId $reg $pluginId $rel
   if (-not $id) { return $true }
+  # 新插件的分区开关只在 registry + toggles-schema 里声明，未必写进 $SyncToggleDefaults；
+  # Test-SyncToggle 对未知 id 会取 [bool]$null = $false，导致整段被误判为「关闭」而漏同步。
+  # 未知 id（默认值表与本机值表都没有）按「默认放行」处理，显式写 false 仍然生效。
+  $hasDefault = $false
+  $hasValue = $false
+  try { $hasDefault = $SyncToggleDefaults.Contains($id) } catch { $hasDefault = $false }
+  try { if ($T) { $hasValue = $T.Contains($id) } } catch { $hasValue = $false }
+  if (-not $hasDefault -and -not $hasValue) { return $true }
   return (Test-SyncToggle $T $id)
+}
+
+function Resolve-PluginDataDirs($reg, [string]$AppRoot, [string]$DshHome, [string]$WorkspaceHome, [switch]$AllowMissing) {
+  $out = New-Object System.Collections.ArrayList
+  if (-not $reg -or -not $reg.plugins) { return @() }
+  $roots = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
+  foreach ($p in @($reg.plugins)) {
+    $token = [string]$p.dataDirToken
+    if ($token -notmatch '^\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME)\}\}(/|$)') {
+      Warn ('插件 ' + $p.id + ' 的 dataDirToken 不是白名单 token，跳过：' + $token)
+      continue
+    }
+    $expanded = Expand-TokenText $token $roots
+    $miss = @(Get-MissingTokens $expanded)
+    if ($miss.Count -gt 0 -or $expanded -match '\{\{') {
+      Warn ('插件 ' + $p.id + ' 的 dataDirToken 展开后仍有占位符，跳过：' + $token)
+      continue
+    }
+    $src = $expanded.Replace('/', $BS).TrimEnd('\')
+    if (-not (Test-Path -LiteralPath $src)) {
+      # apply 端目标目录往往还不存在（首次拉取），必须允许它作为候选返回，由还原段 New-Item 创建；
+      # capture 端源目录不存在则确实没有数据可抓，Warn + 跳过。
+      if (-not $AllowMissing) {
+        Warn ('插件 ' + $p.id + ' 的 dataDir 不存在，跳过：' + $src)
+        continue
+      }
+    }
+    [void]$out.Add([pscustomobject]@{ id = [string]$p.id; src = $src; group = [string]$p.group })
+  }
+  return @($out)
+}
+
+function Get-CordisDataDirs([string]$patchPath) {
+  $out = New-Object System.Collections.ArrayList
+  if (-not $patchPath -or -not (Test-Path -LiteralPath $patchPath)) { return @() }
+  try {
+    $lines = @(Get-Content -LiteralPath $patchPath -Encoding UTF8)
+    $id = ''
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+      $line = [string]$lines[$i]
+      if ($line -match '^\s*-\s*id:\s*(.+?)\s*$') {
+        $id = $matches[1].Trim().Trim('"', "'")
+        continue
+      }
+      if ($id -and $line -match '^\s*dataDir:\s*(.+?)\s*$') {
+        $dir = $matches[1].Trim().Trim('"', "'")
+        if ($dir) { [void]$out.Add([pscustomobject]@{ id = $id; dataDir = $dir }) }
+        $id = ''
+      }
+    }
+  } catch { Warn ('解析 cordis.patch.yml 的 dataDir 失败：' + $_.Exception.Message) }
+  return @($out)
 }
 
 function Get-SyncTogglesRepoPath([string]$RepoRoot) { return (Join-Path $RepoRoot 'settings\config-sync-toggles.json') }

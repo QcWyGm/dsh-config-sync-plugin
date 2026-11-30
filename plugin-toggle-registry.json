@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "plugins": [
+    {
+      "id": "mnemon",
+      "dataDirToken": "{{APP_ROOT}}/mnemon",
+      "group": "mnemon",
+      "partitions": [
+        { "toggleId": "mirror.mnemonRuntime", "match": ["^(runtime|data|state)(\\\\|$)"] },
+        { "toggleId": "mirror.mnemonDocuments", "match": ["^documents(\\\\|$)"] },
+        { "toggleId": "mirror.mnemonSkills", "match": ["^skills\\\\(trajectories|versions)(\\\\|$)", "^skills\\\\(evals|ledger|preferences|auto-adoption-budget)\\.json$"] },
+        { "toggleId": "mirror.mnemonMarket", "match": ["^skills\\\\market(\\\\|$)"] }
+      ]
+    }
+  ]
+}

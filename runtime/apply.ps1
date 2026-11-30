@@ -1317,6 +1317,8 @@ if ($overwriteItems.Count -gt 0) {
 }
 
 # ---------- 7.5. 还原记忆插件数据目录 mnemon ----------
+# 0.4.31：分区判定走通用 registry，结果必须与 0.4.29 完全一致。
+$PluginReg = Get-PluginRegistry $AppRoot $DshHome
 $mnemonSrc = Join-Path $RepoRoot 'mnemon'
 $mnemonDst = Join-Path $AppRoot 'mnemon'
 if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
@@ -1340,7 +1342,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   foreach ($mf in @(Get-TreeFiles -Root $mnemonSrc -Quiet)) {
     $rel = Get-RelPath $mnemonSrc $mf.FullName
     if (-not $rel) { Warn ("跳过（无法求相对路径）：{0}" -f $mf.FullName); continue }
-    if (-not (Test-MnemonRelEnabled $T $rel)) {
+    if (-not (Test-PluginRelEnabled $T $PluginReg 'mnemon' $rel)) {
       $mnSkipped++
       Warn ("跳过（对应 mirror.mnemon* 开关关闭）：mnemon\{0}" -f $rel)
       Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason 'mirror.mnemon* toggle disabled'
@@ -1361,7 +1363,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   foreach ($mf in @(Get-TreeFiles -Root $mnemonDst -Quiet)) {
     $rel = Get-RelPath $mnemonDst $mf.FullName
     if (-not $rel) { continue }
-    if (-not (Test-MnemonRelEnabled $T $rel)) { continue }
+    if (-not (Test-PluginRelEnabled $T $PluginReg 'mnemon' $rel)) { continue }
     if (-not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) { $extra += $rel }
   }
   if ($extra.Count -gt 0) {
@@ -1377,6 +1379,51 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   Warn "仓库里没有 mnemon 数据，跳过记忆目录还原"
 }
 
+# ---------- 7.5.1 通用插件数据目录还原（0.4.31） ----------
+$pdRootsForPlugins = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
+$pluginDataDirsApply = @(Resolve-PluginDataDirs $PluginReg $AppRoot $DshHome $WorkspaceHome -AllowMissing)
+foreach ($pd in $pluginDataDirsApply) {
+  if ($pd.id -eq 'mnemon') { continue }
+  if (-not (Test-SyncGroupEnabled $Scope $pd.group)) { Warn ('跳过（未勾选同步）：插件数据 ' + $pd.group); continue }
+  $srcRoot = Join-Path $RepoRoot $pd.group
+  if (-not (Test-Path -LiteralPath $srcRoot)) { continue }
+  $dstRoot = $pd.src
+  if (-not (Test-Path -LiteralPath $dstRoot)) { New-Item -ItemType Directory -Path $dstRoot -Force | Out-Null }
+  $done = 0; $skip = 0
+  foreach ($f in @(Get-TreeFiles -Root $srcRoot -Quiet)) {
+    $rel = Get-RelPath $srcRoot $f.FullName
+    if (-not $rel) { continue }
+    if (-not (Test-PluginRelEnabled $T $PluginReg $pd.id $rel)) {
+      $skip++
+      Warn ("跳过（对应插件分区开关关闭）：{0}\{1}" -f $pd.group, $rel)
+      Add-SyncNotice -Kind 'skipped' -Path ($pd.group + '\' + $rel) -Reason 'plugin partition toggle disabled'
+      continue
+    }
+    $dst = Join-Path $dstRoot $rel
+    $dstDir = Split-Path -Parent $dst
+    if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+    if (Test-Path -LiteralPath $dst) {
+      $bk = Join-Path $BackupDir ($pd.group + '-' + $rel)
+      $bkParent = Split-Path -Parent $bk
+      if (-not (Test-Path -LiteralPath $bkParent)) { New-Item -ItemType Directory -Path $bkParent -Force | Out-Null }
+      Copy-FileSafe $dst $bk
+    }
+    Copy-FileSafe $f.FullName $dst
+    $binExt = @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
+    if ([IO.Path]::GetExtension($dst).ToLower() -notin $binExt) {
+      $raw = Read-TextPreserveBom $dst
+      if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
+        $raw = Protect-LiteralTokens $raw
+        $raw = Expand-TokenText $raw $pdRootsForPlugins
+        $raw = Restore-LiteralTokens $raw
+        Write-TextPreserveBom $dst $raw
+      }
+    }
+    $done++
+  }
+  Ok ("已还原通用插件数据（{0}）：{1} 个文件、跳过 {2} 个 → {3}" -f $pd.id, $done, $skip, $dstRoot)
+}
+
 # ---------- 7.6. 还原插件数据（plugin-data）与额外路径（extra） ----------
 # capture 时文本已经占位符化，写回前统一展开成本机路径；落盘前把目标侧旧文件留底，
 # 万一拉错了还能从 $BackupDir 里捞回来。
@@ -1388,7 +1435,10 @@ function Expand-TokenTree([string]$dir, $roots) {
     $safe = Get-LongPathSafe $fi.FullName
     $raw = Read-TextPreserveBom $safe
     if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
-      Write-TextPreserveBom $safe (Expand-TokenText $raw $roots)
+      $raw = Protect-LiteralTokens $raw
+      $raw = Expand-TokenText $raw $roots
+      $raw = Restore-LiteralTokens $raw
+      Write-TextPreserveBom $safe $raw
     }
   }
 }
@@ -1492,7 +1542,12 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
         # 只展开这一个文件（整目录展开会改到用户同目录下的其他文件）
         if ((Split-Path -Extension $dst).ToLower() -notin @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm', '.pdf')) {
           $raw = Read-TextPreserveBom $dst
-          if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') { Write-TextPreserveBom $dst (Expand-TokenText $raw $pdRoots) }
+          if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
+            $raw = Protect-LiteralTokens $raw
+            $raw = Expand-TokenText $raw $pdRoots
+            $raw = Restore-LiteralTokens $raw
+            Write-TextPreserveBom $dst $raw
+          }
         }
         Ok ('已还原额外路径 ' + $it.id + '：单个文件 → ' + $dst)
       }
@@ -1802,13 +1857,45 @@ function Invoke-PullContentVerify {
     @{ Repo = 'mnemon';        Dst = (Join-Path $AppRoot 'mnemon');          Label = 'mnemon'; Direct = $true; MissingOnly = $true }
   )
   $maxReport = 12
+  $verifyRoots = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
   foreach ($p in $pairs) {
     $srcRoot = Join-Path $RepoRoot $p.Repo
     if (-not (Test-Path -LiteralPath $srcRoot)) { continue }
-    # settings / plugin-data / extra 的仓库结构带一层「逻辑路径」，本机落点不同（manifest 决定），
-    # 这里只核 skills / presets 这种「仓库目录 ↔ 本机同名目录」的直映关系，其余靠 apply 自己的计数。
-    if ($p.Label -eq 'settings' -or $p.Label -eq 'plugin-data' -or $p.Label -eq 'extra') { continue }
+    # settings 的仓库结构带一层「逻辑路径」，本机落点由固定映射决定，这里不做通用核对。
+    if ($p.Label -eq 'settings') { continue }
     $missingOnly = [bool]$p.MissingOnly
+    if ($p.Label -eq 'plugin-data' -or $p.Label -eq 'extra') {
+      # manifest 决定本机落点；token 展开导致内容天然不同，只查「仓库有、本机缺」。
+      $mf = Join-Path $srcRoot 'manifest.json'
+      if (-not (Test-Path -LiteralPath $mf)) { continue }
+      try { $mfObj = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $mfObj = $null }
+      if (-not $mfObj) { continue }
+      $items = if ($p.Label -eq 'plugin-data') { @($mfObj.slots) } else { @($mfObj.items) }
+      foreach ($it in $items) {
+        if (-not $it -or -not $it.id -or -not $it.src) { continue }
+        $slotSrc = Join-Path $srcRoot ([string]$it.id)
+        if (-not (Test-Path -LiteralPath $slotSrc)) {
+          $slotSrc = Join-Path $srcRoot (([string]$it.id) + (Split-Path -Extension ([string]$it.src)))
+          if (-not (Test-Path -LiteralPath $slotSrc)) { continue }
+        }
+        $expanded = Expand-TokenText ([string]$it.src) $verifyRoots
+        $miss = @(Get-MissingTokens $expanded)
+        if ($miss.Count -gt 0) { $stat.skipped++; continue }
+        $dst = $expanded.Replace('/', $BS)
+        foreach ($f in @(Get-TreeFiles -Root $slotSrc -Quiet)) {
+          $rel = Get-RelPath $slotSrc $f.FullName
+          if (-not $rel) { continue }
+          $target = if ((Get-Item -LiteralPath $slotSrc -Force).PSIsContainer) { Join-Path $dst $rel } else { $dst }
+          if (-not (Test-Path -LiteralPath $target)) {
+            $stat.missing++
+            if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('missing:' + $p.Label + '/' + $it.id + '/' + $rel)) | Out-Null }
+            continue
+          }
+          $stat.checked++
+        }
+      }
+      continue
+    }
     foreach ($f in @(Get-TreeFiles -Root $srcRoot -Quiet)) {
       $rel = Get-RelPath $srcRoot $f.FullName
       if (-not $rel) { continue }
@@ -1894,6 +1981,28 @@ function Invoke-PullContentVerify {
       if ($repoN -gt $localN) {
         $stat.issues.Add(('count-short:' + $p.Key)) | Out-Null
         Add-SyncNotice -Kind 'landing' -Path ('count/' + $p.Key) -Reason ('仓库 {0} 个文件，本机只有 {1} 个（差 {2} 个）' -f $repoN, $localN, ($repoN - $localN))
+      }
+    }
+    # 0.4.31：plugin-data 按槽核对「仓库文件数 vs 本机应有文件数」，差额写 count-short:plugin-data/<slot>。
+    $pdCountSrc = Join-Path $RepoRoot 'plugin-data'
+    $pdCountMf = Join-Path $pdCountSrc 'manifest.json'
+    if (Test-Path -LiteralPath $pdCountMf) {
+      try { $pdCountObj = Get-Content -LiteralPath $pdCountMf -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $pdCountObj = $null }
+      foreach ($slot in @(if ($pdCountObj) { $pdCountObj.slots } else { @() })) {
+        if (-not $slot -or -not $slot.id -or -not $slot.src) { continue }
+        $slotRepo = Join-Path $pdCountSrc ([string]$slot.id)
+        if (-not (Test-Path -LiteralPath $slotRepo)) { continue }
+        $expanded = Expand-TokenText ([string]$slot.src) $verifyRoots
+        if (@(Get-MissingTokens $expanded).Count -gt 0) { continue }
+        $repoN = @(Get-TreeFiles -Root $slotRepo -Quiet).Count
+        $localPath = $expanded.Replace('/', $BS)
+        $localN = if (Test-Path -LiteralPath $localPath) { @(Get-TreeFiles -Root $localPath -Quiet).Count } else { 0 }
+        $key = ('plugin-data/' + $slot.id)
+        $counts[$key] = [ordered]@{ repo = $repoN; local = $localN; delta = ($repoN - $localN) }
+        if ($repoN -gt $localN) {
+          $stat.issues.Add(('count-short:' + $key)) | Out-Null
+          Add-SyncNotice -Kind 'landing' -Path ('count/' + $key) -Reason ('仓库 {0} 个文件，本机只有 {1} 个（差 {2} 个）' -f $repoN, $localN, ($repoN - $localN))
+        }
       }
     }
     # 工作区：按 slot 逐个比（本机落点由登记表算）

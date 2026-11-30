@@ -2136,6 +2136,50 @@ console.log('== 0.4.30：mnemon 同步防爆破 + 4 个细粒度开关（源码�
     `apply.ps1: 缺分区映射函数或 common 缺 ${MNEMON_SWITCHES.filter((id) => !commonS430.includes(id)).join(', ') || '4 个子开关'}`)
 }
 
+// 0.4.31（本地未发布）：通用插件开关 registry + 自定义 dataDir 发现 + 通用防爆破。
+// 仍是源码级断言：runtime agent 落地 ps1 / registry 后全绿，未落地前报 [X] 属预期。
+console.log('== 0.4.31：通用插件开关 registry + 通用防爆破（源码级）==')
+{
+  const SWITCHES431 = ['mirror.mnemonRuntime', 'mirror.mnemonDocuments', 'mirror.mnemonSkills', 'mirror.mnemonMarket']
+  const regPath = join(pluginRootSelf, 'plugin-toggle-registry.json')
+  if (!existsSync(regPath)) {
+    check('plugin-toggle-registry.json 存在且声明 mnemon 4 个 partition', false, regPath)
+  } else {
+    let reg = null
+    try { reg = JSON.parse(readFileSync(regPath, 'utf8').replace(/^\uFEFF/, '')) } catch (e) { }
+    const plugin = reg && Array.isArray(reg.plugins) ? reg.plugins.find((p) => p && p.id === 'mnemon') : null
+    const parts = plugin && Array.isArray(plugin.partitions) ? plugin.partitions : []
+    const ids = SWITCHES431.every((id) => parts.some((p) => p && p.toggleId === id))
+    check('plugin-toggle-registry.json 存在且声明 mnemon 4 个 partition',
+      Boolean(reg && reg.version === 1 && plugin && plugin.dataDirToken && ids),
+      plugin ? `partitions=${parts.length}, ids=${ids}` : '缺 mnemon 插件声明')
+  }
+  const capS431 = readFileSync(join(pluginRootSelf, 'runtime', 'capture.ps1'), 'utf8')
+  const apS431  = readFileSync(join(pluginRootSelf, 'runtime', 'apply.ps1'), 'utf8')
+  const commonS431 = readFileSync(join(pluginRootSelf, 'runtime', 'dsh-sync-common.ps1'), 'utf8')
+  check('dsh-sync-common.ps1 有通用 Get-PluginRegistry / Test-PluginRelEnabled',
+    /function\s+Get-PluginRegistry\b/i.test(commonS431) && /function\s+Test-PluginRelEnabled\b/i.test(commonS431),
+    'runtime/dsh-sync-common.ps1: 缺通用 registry 读取或通用分区开关判定')
+  check('capture.ps1 通用段调用 Test-PluginRelEnabled（不只 Test-MnemonRelEnabled）',
+    /Test-PluginRelEnabled\b/i.test(capS431),
+    'runtime/capture.ps1: 通用段仍只调 Test-MnemonRelEnabled')
+  const verify431 = apS431.slice(apS431.indexOf('function Invoke-PullContentVerify'))
+  check('apply.ps1 Invoke-PullContentVerify 覆盖 plugin-data（不再无条件 continue）',
+    Boolean(verify431) && /plugin-data|pluginData/i.test(verify431),
+    'apply.ps1: 落地校验函数里没有 plugin-data 分支')
+  const expand431 = apS431.slice(apS431.indexOf('function Expand-TokenTree'))
+  check('apply.ps1 Expand-TokenTree 含 Protect-LiteralTokens',
+    Boolean(expand431) && /Protect-LiteralTokens/i.test(expand431.slice(0, 6000)),
+    'apply.ps1: Expand-TokenTree 未做字面 token 保护')
+  check('capture.ps1 通用删除走 Remove-SyncTrackedWithBackup',
+    /Remove-SyncTrackedWithBackup\b/i.test(capS431),
+    'runtime/capture.ps1: 通用删除仍是无备份 Remove-Item')
+  const pkg431 = JSON.parse(readFileSync(join(pluginRootSelf, 'package.json'), 'utf8').replace(/^\uFEFF/, ''))
+  check('package.json.files 含 plugin-toggle-registry.json',
+    Array.isArray(pkg431.files) && pkg431.files.includes('plugin-toggle-registry.json'),
+    'package.json: files 未把 registry 打进包')
+}
+
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')
 {
   const pluginRootForE2e = existsSync(join(hereSelf2(), '..', 'runtime', 'capture.ps1'))

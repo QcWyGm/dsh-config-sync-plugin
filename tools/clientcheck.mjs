@@ -287,6 +287,16 @@ try {
   check('版本回退：列表里每个选项都带版本号与日期',
     /v\.version\}\$\{v\.at \? ` · \$\{String\(v\.at\)\.slice\(0, 10\)\}`/.test(source),
     '选项文案缺日期')
+  // ---- 0.4.31 通用插件开关来源标注 + 自定义 dataDir 说明 ----
+  check('通用插件开关：source=plugin-toggle-registry.json 的项带「来自插件声明」灰标',
+    source.includes("t.source === 'plugin-toggle-registry.json'")
+    && source.includes("M('来自插件声明', 'plugin-declared')")
+    && /var\(--dsw-alias-label-secondary\)/.test(source),
+    '缺 source 判定 / 文案 / 复用灰色标注样式')
+  check('通用插件开关：插件数据卡说明含 dataDirToken 声明提示',
+    source.includes('plugin-toggle-registry.json 声明 dataDirToken')
+    && source.includes('<DshHome>\\\\<插件名>\\\\'),
+    '缺自定义 dataDir 通用说明')
 } catch (e) {
   check('体检数据字段齐全', false, String(e && e.message))
 }

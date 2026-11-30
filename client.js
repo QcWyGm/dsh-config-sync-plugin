@@ -1621,7 +1621,7 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
           h('div', { style: S.cardTitle }, M('插件数据与额外路径', 'Plugin data & extra paths')),
           h('div', { style: { ...S.hint, flex: 1, minWidth: '160px' } },
-            M('新插件自己的配置与数据：自动按插件目录收，规则可改', 'New plugins\' own config & data: collected per plugin folder, rules editable')),
+            M('新插件数据写在 <DshHome>\\<插件名>\\ 会自动纳入；写在其他位置可在 plugin-toggle-registry.json 声明 dataDirToken', 'New plugin data under <DshHome>\\<plugin>\\ is collected automatically; for other locations declare dataDirToken in plugin-toggle-registry.json')),
           editing
             ? [
               h('button', { key: 'save', type: 'button', style: S.btnPrimary, disabled: busy, onClick: save },
@@ -1876,6 +1876,9 @@ window.__ModuleLoader__.load({
               : h('span', { style: { fontSize: '10px', padding: '0 5px', borderRadius: '3px', background: 'var(--dsw-alias-bg-secondary, #f0f0f2)', color: 'var(--dsw-alias-label-secondary)' } },
                 M('仅本机', 'local only')),
             !isDefault ? h('span', { key: 'd', style: { fontSize: '10px', color: 'var(--dsw-alias-state-warning-primary, #bf8700)' } }, M('已改', 'changed')) : null,
+            t.source === 'plugin-toggle-registry.json'
+              ? h('span', { key: 's', title: 'plugin-toggle-registry.json', style: { fontSize: '10px', padding: '0 5px', borderRadius: '3px', background: 'var(--dsw-alias-bg-secondary, #f0f0f2)', color: 'var(--dsw-alias-label-secondary)' } }, M('来自插件声明', 'plugin-declared'))
+              : null,
             t.wired ? h('span', { key: 'w', style: { fontSize: '10px', color: 'var(--dsw-alias-label-secondary)', fontFamily: 'var(--cs-font-mono)' } }, t.wired) : null,
           ),
           h('div', { key: 'd', style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)', lineHeight: '16px' } }, t.desc),

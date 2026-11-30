@@ -1037,8 +1037,12 @@ if (Test-SyncGroupEnabled $Scope 'mcp-connectors') {
 } else { Skip-SyncGroup $Scope $RepoRoot 'mcp-connectors' }
 
 # 6) 记忆插件数据目录 mnemon（与记忆插件配套，需要跨机一致）
-# 0.4.29：按 4 个 mirror.mnemon* 开关分区抓取，未勾选的分区留在仓库里、只提示不删除。
+# 0.4.31：分区判定与备份统一走通用插件注册表；mnemon 结果必须与 0.4.29 完全一致。
+$PluginReg = Get-PluginRegistry $AppRoot $DshHome
+# 0.4.31：通用插件数据段要先把本机路径根算出来（下面 plugin-data 段会再次赋值，语义相同）。
+$pdRoots = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
 if (Test-SyncGroupEnabled $Scope 'mnemon') {
+# 0.4.31：分区判定统一由 Test-MnemonRelEnabled 薄封装转调 registry，保留 0.4.30 的源码契约。
 $mnemonSrc = Join-Path $AppRoot 'mnemon'
 $mnemonDst = Join-Path $RepoRoot 'mnemon'
 if (Test-Path -LiteralPath $mnemonSrc) {
@@ -1048,7 +1052,7 @@ if (Test-Path -LiteralPath $mnemonSrc) {
   foreach ($f in $mnAllFiles) {
     $rel = Get-RelPath $mnemonSrc $f.FullName
     if (-not $rel) { Warn "跳过（无法求相对路径）：$($f.FullName)"; continue }
-    if (-not (Test-MnemonRelEnabled $T $rel)) {
+    if (-not (Test-MnemonRelEnabled $T $rel $AppRoot $DshHome)) {
       Warn ("跳过（对应 mirror.mnemon* 开关关闭）：mnemon\{0}" -f $rel)
       Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason 'mirror.mnemon* toggle disabled'
       continue
@@ -1060,33 +1064,23 @@ if (Test-Path -LiteralPath $mnemonSrc) {
     $mnCopied++
   }
   # 镜像：只清理「已开启分区」里本机已不存在的文件；关闭分区的仓库副本一律保留。
-  # 0.4.29：删除前留底到 <DshHome>\backups\mnemon-pruned-<stamp>\，并写 pruned notice，
-  # 避免误删后无法恢复（不丢内容优先）。
+  # 0.4.31：删除前留底到 <DshHome>\backups\mnemon-pruned-<stamp>\，统一用 Remove-SyncTrackedWithBackup。
   $pruned = 0
+  $mnPruneBackup = Join-Path $DshHome ("backups\mnemon-pruned-{0}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'))
   if (Test-Path -LiteralPath $mnemonDst) {
-    $pruneBackup = $null
     foreach ($mf in @(Get-TreeFiles -Root $mnemonDst -Quiet)) {
       $rel = Get-RelPath $mnemonDst $mf.FullName
       if (-not $rel) { continue }
-      if (-not (Test-MnemonRelEnabled $T $rel)) {
+      if (-not (Test-MnemonRelEnabled $T $rel $AppRoot $DshHome)) {
         Warn ("保留仓库文件（对应 mirror.mnemon* 开关关闭，未做镜像删除）：mnemon\{0}" -f $rel)
         Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason 'mirror.mnemon* toggle disabled (repo copy kept)'
         continue
       }
       if (-not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) {
-        if (-not $pruneBackup) {
-          $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-          $pruneBackup = Join-Path $DshHome ("backups\mnemon-pruned-{0}" -f $stamp)
-          New-Item -ItemType Directory -Path $pruneBackup -Force | Out-Null
-        }
-        $bakFile = Join-Path $pruneBackup $rel
-        $bakDir = Split-Path -Parent $bakFile
-        if (-not (Test-Path -LiteralPath $bakDir)) { New-Item -ItemType Directory -Path $bakDir -Force | Out-Null }
-        Copy-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Destination (Get-LongPathSafe $bakFile) -Force
-        Remove-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Force
+        $bakFile = Join-Path $mnPruneBackup $rel
+        [void](Remove-SyncTrackedWithBackup $mf.FullName (Split-Path -Parent $bakFile) ("deleted from repo, backup: " + $bakFile))
         $pruned++
         $changed.Add("mnemon\$rel（删除）") | Out-Null
-        Add-SyncNotice -Kind 'pruned' -Path ("mnemon\" + $rel) -Reason ("deleted from repo, backup: " + $bakFile)
         Warn "仓库中移除本机已不存在的记忆文件：$rel（备份 $bakFile）"
       }
     }
@@ -1096,6 +1090,93 @@ if (Test-Path -LiteralPath $mnemonSrc) {
   Warn "本机没有 $mnemonSrc（记忆插件的 -AppRoot 可能不同），跳过记忆数据"
 }
 } else { Skip-SyncGroup $Scope $RepoRoot 'mnemon' }
+
+# 6.1) 通用插件数据目录（0.4.31）：registry 声明的 dataDir + cordis.patch.yml 里的显式 dataDir
+# CopyTrackedTokens 原定义在下方 6.5 段，PowerShell 函数必须先定义再调用；这里提前定义一次
+# （下方同名定义幂等，重复定义不会出错），避免「CommandNotFoundException」打断整个 capture。
+function CopyTrackedTokens($src, $dst, $label, $roots) {
+  $ext = [IO.Path]::GetExtension($src).ToLower()
+  $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
+  if (-not $bin) {
+    $probe = [IO.File]::ReadAllBytes($src)
+    if ($probe.Length -gt 0 -and $probe -contains 0) { $bin = $true }
+  }
+  if ($bin) { CopyTracked $src $dst $label; return }
+  $bytes = [IO.File]::ReadAllBytes($src)
+  $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+  $text = [Text.Encoding]::UTF8.GetString($bytes)
+  if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+  $text = $text -replace "`r`n", "`n"
+  $text = ConvertTo-TokenText $text $roots
+  if (Test-Path -LiteralPath $dst) {
+    if ((Get-RepoText $dst) -ceq $text) { Say ("  =  " + $label + "（无变化）"); return }
+  }
+  [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
+  $changed.Add($label) | Out-Null
+  Ok ("更新 " + $label)
+}
+$pluginDataDirs = @(Resolve-PluginDataDirs $PluginReg $AppRoot $DshHome $WorkspaceHome)
+$cordisPatch = Join-Path $ProfileDir 'cordis.patch.yml'
+$knownRoots = @($AppRoot, $DshHome, $WorkspaceHome, $env:USERPROFILE)
+foreach ($cd in @(Get-CordisDataDirs $cordisPatch)) {
+  $cand = [string]$cd.dataDir
+  if ($cand -match '\{\{') {
+    $cand = Expand-TokenText $cand (Get-SyncRoots $DshHome $AppRoot $WorkspaceHome)
+  }
+  $cand = $cand.Replace('/', $BS).TrimEnd('\')
+  if (-not (Test-Path -LiteralPath $cand)) { continue }
+  if ($pluginDataDirs | Where-Object { $_.src -ieq $cand }) { continue }
+  $inside = $false
+  foreach ($r in $knownRoots) {
+    if ($r -and ($cand -ieq $r -or $cand.StartsWith($r.TrimEnd('\') + '\', [System.StringComparison]::OrdinalIgnoreCase))) { $inside = $true; break }
+  }
+  if (-not $inside) {
+    Warn ('cordis 插件 ' + $cd.id + ' 的 dataDir 不在已知根下，跳过同步：' + $cand)
+    Add-SyncNotice -Kind 'skipped' -Path ('plugins\' + $cd.id) -Reason ('dataDir 不在已知根下：' + $cand)
+    continue
+  }
+  $pluginDataDirs += [pscustomobject]@{ id = [string]$cd.id; src = $cand; group = [string]$cd.id }
+}
+foreach ($pd in $pluginDataDirs) {
+  # mnemon 已由上面的专用段处理，这里跳过它，保证现有行为完全不变。
+  if ($pd.id -eq 'mnemon') { continue }
+  if (-not (Test-SyncGroupEnabled $Scope $pd.group)) { Skip-SyncGroup $Scope $RepoRoot $pd.group; continue }
+  $srcRoot = $pd.src
+  $dstRoot = Join-Path $RepoRoot $pd.group
+  if (-not (Test-Path -LiteralPath $dstRoot)) { New-Item -ItemType Directory -Path $dstRoot -Force | Out-Null }
+  $allowed = @{}
+  foreach ($f in @(Get-TreeFiles -Root $srcRoot -Label ('插件数据 ' + $pd.id))) {
+    $rel = Get-RelPath $srcRoot $f.FullName
+    if (-not $rel) { continue }
+    if (-not (Test-PluginRelEnabled $T $PluginReg $pd.id $rel)) {
+      Warn ("跳过（对应插件分区开关关闭）：{0}\{1}" -f $pd.group, $rel)
+      Add-SyncNotice -Kind 'skipped' -Path ($pd.group + '\' + $rel) -Reason 'plugin partition toggle disabled'
+      continue
+    }
+    $allowed[$rel] = $true
+    $dstFile = Join-Path $dstRoot $rel
+    $dstDir = Split-Path -Parent $dstFile
+    if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+    CopyTrackedTokens (Get-LongPathSafe $f.FullName) (Get-LongPathSafe $dstFile) ($pd.group + '\' + $rel) $pdRoots
+  }
+  if (Test-SyncToggle $T 'mirror.pluginData') {
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $pruneRoot = Join-Path $DshHome ("backups\plugin-data-pruned-{0}\{1}" -f $stamp, $pd.group)
+    foreach ($rf in @(Get-TreeFiles -Root $dstRoot -Quiet)) {
+      $rel = Get-RelPath $dstRoot $rf.FullName
+      if (-not $rel) { continue }
+      if ($allowed.ContainsKey($rel)) { continue }
+      if (-not (Test-PluginRelEnabled $T $PluginReg $pd.id $rel)) { continue }
+      $onDisk = Test-Path -LiteralPath (Join-Path $srcRoot $rel)
+      # Test-SyncMirrorAllowed 返回 $true 表示「允许删除」；只有放行才落备份 + 删除。
+      if (-not (Test-SyncMirrorAllowed $T 'mirror.pluginData' ([bool]$onDisk))) { continue }
+      $bakFile = Join-Path $pruneRoot $rel
+      [void](Remove-SyncTrackedWithBackup $rf.FullName (Join-Path $pruneRoot (Split-Path -Parent $rel)) ("deleted from repo, backup: " + $bakFile))
+      $changed.Add(($pd.group + '\' + $rel + '（删除）')) | Out-Null
+    }
+  }
+  Ok ('通用插件数据 ' + $pd.id + '：' + $allowed.Count + ' 个文件 → ' + $dstRoot)
+}
 
 # 6) 本地源码插件打包
 if (Test-SyncGroupEnabled $Scope 'local-plugins') {
@@ -1209,7 +1290,8 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
       # 0.4.27：无条件删掉仓库里的槽 —— 规则一改（比如把某类文件加进 exclude）云端唯一副本就没了
       # 0.4.28：只有显式打开 mirror.pluginData 才删
       if ($pdMirror -and (Test-Path -LiteralPath $slotDst)) {
-        Remove-Item -LiteralPath $slotDst -Recurse -Force
+        $pruneRoot = Join-Path $DshHome ("backups\plugin-data-pruned-{0}\{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $slot.id)
+        [void](Remove-SyncTrackedWithBackup $slotDst $pruneRoot ('plugin-data slot deleted: ' + $slot.id))
         $changed.Add('plugin-data\' + $slot.id + '（删除）') | Out-Null
       }
       Say ('  -  ' + $slot.id + '（无可同步文件，跳过）')
@@ -1227,13 +1309,15 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
     # 关键区分：源文件仍在磁盘上、只是被 exclude/体积/凭据嗅探挡掉 → 属于「被规则挡掉」，不是删除；
     # 这种文件仓库里的副本可能是唯一一份，默认（mirror.respectRules）一律保留。
     if ($pdMirror -and (Test-Path -LiteralPath $slotDst)) {
+      $pdPruneRoot = Join-Path $DshHome ("backups\plugin-data-pruned-{0}\{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $slot.id)
       foreach ($rf in @(Get-TreeFiles -Root $slotDst -Quiet)) {
         $rel = Get-RelPath $slotDst $rf.FullName
         if (-not $rel) { continue }
         if ($allowed.ContainsKey($rel)) { continue }
         $onDisk = Test-Path -LiteralPath (Join-Path $slot.src $rel)
         if (Test-SyncMirrorAllowed $T 'mirror.pluginData' ([bool]$onDisk)) { continue }
-        Remove-Item -LiteralPath (Get-LongPathSafe $rf.FullName) -Force
+        $bakFile = Join-Path $pdPruneRoot $rel
+        [void](Remove-SyncTrackedWithBackup $rf.FullName (Join-Path $pdPruneRoot (Split-Path -Parent $rel)) ('plugin-data deleted from repo, backup: ' + $bakFile))
         $changed.Add('plugin-data\' + $slot.id + '\' + $rel + '（删除）') | Out-Null
         Warn ('仓库中移除本机已不存在的文件：' + $slot.id + '\' + $rel)
       }
@@ -1311,6 +1395,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra') -or $ExtraCfg.extra.enabled -eq 
         Add-SyncNotice -Kind 'skipped' -Path ('extra\' + $p.id) -Reason ('枚举触发上限（' + $limN + ' 条 / ' + $limD + ' 层），超出部分未进仓库')
       }
       if ((Test-SyncToggle $T 'mirror.extra') -and (Test-Path -LiteralPath $itemDst)) {
+        $exPruneRoot = Join-Path $DshHome ("backups\extra-pruned-{0}\{1}" -f (Get-Date -Format 'yyyyMMdd-HHmmss'), $p.id)
         foreach ($rf in @(Get-TreeFiles -Root $itemDst -Quiet)) {
           $rel = Get-RelPath $itemDst $rf.FullName
           if (-not $rel) { continue }
@@ -1318,7 +1403,8 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra') -or $ExtraCfg.extra.enabled -eq 
           # 源文件还在、只是被规则挡掉 → 仓库副本保留（默认 mirror.respectRules）
           $onDisk = Test-Path -LiteralPath (Join-Path $srcPath $rel)
           if (Test-SyncMirrorAllowed $T 'mirror.extra' ([bool]$onDisk)) { continue }
-          Remove-Item -LiteralPath (Get-LongPathSafe $rf.FullName) -Force
+          $bakFile = Join-Path $exPruneRoot $rel
+          [void](Remove-SyncTrackedWithBackup $rf.FullName (Join-Path $exPruneRoot (Split-Path -Parent $rel)) ('extra deleted from repo, backup: ' + $bakFile))
           $changed.Add('extra\' + $p.id + '\' + $rel + '（删除）') | Out-Null
         }
       }

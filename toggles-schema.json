@@ -96,8 +96,8 @@
       "id": "mirror",
       "titleZh": "镜像删除",
       "titleEn": "Mirror deletion",
-      "descZh": "「本机没有的东西，仓库里也删掉」。这是唯一会销毁云端副本的一组开关：原有 7 项默认全关，新增 4 项 mnemon 子目录开关默认全开，保证跨机不缺内容。",
-      "descEn": "Delete repo copies that no longer exist locally. This is the only group that destroys the cloud copy: the original seven are off by default; four new mnemon subfolder toggles are on by default so no content is missing across machines.",
+      "descZh": "「本机没有的东西，仓库里也删掉」。这是唯一会销毁云端副本的一组开关：原有 7 项默认全关，新增 4 项 mnemon 子目录开关默认全开，保证跨机不缺内容。这 4 个 mnemon 子开关来自 `plugin-toggle-registry.json` 的声明；以后新插件可按同样方式声明自己的子开关，无需改 ps1。",
+      "descEn": "Delete repo copies that no longer exist locally. This is the only group that destroys the cloud copy: the original seven are off by default; four new mnemon subfolder toggles are on by default so no content is missing across machines. The four mnemon sub-toggles come from declarations in `plugin-toggle-registry.json`; future plugins can declare their own sub-toggles the same way, without changing the ps1 code.",
       "toggles": [
         {
           "id": "mirror.workspace",
@@ -201,7 +201,8 @@
           "descEn": "Covers mnemon's runtime/, data/ and state/ folders: memory capture, memory bodies and runtime state.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "source": "plugin-toggle-registry.json"
         },
         {
           "id": "mirror.mnemonDocuments",
@@ -214,7 +215,8 @@
           "descEn": "Covers mnemon's documents/ folder: managed project documents.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "source": "plugin-toggle-registry.json"
         },
         {
           "id": "mirror.mnemonSkills",
@@ -227,7 +229,8 @@
           "descEn": "Covers mnemon's skills/trajectories, skills/versions, skills/evals.json, ledger.json, preferences.json and auto-adoption-budget.json: trajectories, versions, eval results, ledger, preferences and auto-adoption budget.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "source": "plugin-toggle-registry.json"
         },
         {
           "id": "mirror.mnemonMarket",
@@ -240,7 +243,8 @@
           "descEn": "Covers mnemon's skills/market/ folder: skill-market data. On by default because no content may be missing.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "source": "plugin-toggle-registry.json"
         }
       ]
     },

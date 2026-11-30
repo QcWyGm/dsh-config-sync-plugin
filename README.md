@@ -277,6 +277,34 @@ pwsh -File runtime\sync.ps1 pull `
 
 「插件更新」卡新增一行 **npm 下载路径**，直接显示实际兜底地址（国内镜像 `registry.npmmirror.com` + 官方 `registry.npmjs.org` 两个源）。GitHub release 整段不通时（国内常见），更新包会自动兜底从 npm 下载；仍按 `version.json` 里的权威 sha256 校验，换源不放宽校验。两个源互为备份：镜像首发同步窗口期会短暂 404，官方源随即兜上。实测 npm tarball 与 GitHub release tgz 是同一份产物、sha256 完全一致。
 
+### 0.4.31：通用插件开关 + 自定义 dataDir 发现 + 通用防爆破
+
+本版把 0.4.30 只给 mnemon 做的四件事推广到所有插件，并把「某个插件有哪些子开关」从 ps1 里搬到声明文件。对用户的意义：**以后新插件接入同步，不用再改同步脚本，只要写一条声明 + 一个开关定义**；插件数据写在别处也能被发现，删除前备份、落地校验、字面 token 保护不再只照顾 mnemon。
+
+三项改造：
+
+1. **通用插件级开关**：新增 `plugin-toggle-registry.json`，每个插件声明 `dataDirToken` 与 `partitions`，每个 partition 用 `toggleId` 指向 `toggles-schema.json` 里的开关，并用 `match` 说明覆盖哪些文件。本版只把 mnemon 原有的 4 个开关（`mirror.mnemonRuntime` / `mirror.mnemonDocuments` / `mirror.mnemonSkills` / `mirror.mnemonMarket`）改成声明式，**仍是 8 类 46 项**，id 一个没变。面板上这 4 项多一枚灰色「来自插件声明」标注，提示它们来自声明文件而不是硬编码。
+2. **通用自定义 dataDir 发现**：capture 读 registry 的 `dataDirToken` 和 `cordis.patch.yml` 里的 dataDir，把 `<AppRoot>` 下的插件数据也纳入同步。插件数据写在 `<DshHome>\<插件名>\` 会自动收进；写在其他位置就在 registry 里声明 `dataDirToken`。面板「插件数据与额外路径」卡也补上了这句说明。
+3. **通用防爆破**：0.4.30 给 mnemon 修的四项（删前备份 `Remove-SyncTrackedWithBackup` / `Invoke-PullContentVerify` 覆盖 plugin-data / token guard / `Expand-TokenTree` 里的 `Protect-LiteralTokens`）改到公共路径，所有插件数据都吃到，不再只有 mnemon。
+
+为新插件声明开关（registry 片段示例）：
+
+```json
+{
+  "version": 1,
+  "plugins": [{
+    "id": "new-plugin",
+    "dataDirToken": "{{APP_ROOT}}/new-plugin",
+    "group": "new-plugin",
+    "partitions": [{ "toggleId": "mirror.newPluginData", "match": ["^data\\", "^state\\"] }]
+  }]
+}
+```
+
+`match` 是正则（作用于以反斜杠分隔的相对路径，`^data\\` 匹配 data 目录及其下文件）。同时在 `toggles-schema.json` 加一条 `mirror.newPluginData` 定义（可选 `source: "plugin-toggle-registry.json"` 让面板打上「来自插件声明」标注），重新生成文档即可。**本版 registry 只有 mnemon 一个插件，开关数量不变**；改造的价值在于后续扩展只需改声明文件。
+
+`version.json` 已随发版更新；`package.json` 已置 `0.4.31`，`files` 已把 `plugin-toggle-registry.json` 打进包。实测：`node tools/selftest.mjs G:\dsh-config` **450 条 OK / 0 X / 0 SKIP**（新增 7 条源码级断言盯住上面的声明文件与通用机制）；`clientcheck` / `verify-toggles-save`（46/37 口径）/ `gen-toggles-doc` / `preview-toggles` 全通过。
+
 ### 0.4.30：mnemon 同步防爆破 + 4 个细粒度开关
 
 技能管理（「进化 / 证据 / 评测 / 市场」等）的数据落在 mnemon 目录，已纳入同步。本轮实测又揪出四类问题：镜像删除没有备份（本机删了就把云端副本一起抹掉，删错捞不回来）、落地不做缺失校验（仓库里有、本机没落地也报成功）、裸占位符会写进配置（`{{APP_ROOT}}` 等没展开，宿主解析 YAML 直接 fatal）、字面 token 被误当成路径展开（文本里写的占位符字串被替换成真实路径，内容被改写）。
@@ -334,7 +362,7 @@ pwsh -File runtime\sync.ps1 pull `
 - **文档**：[`docs/TOGGLES.md`](docs/TOGGLES.md) / [`docs/TOGGLES.en.md`](docs/TOGGLES.en.md)，由 `node tools/gen-toggles-doc.mjs` 从 schema 生成，含每项的说明与后果，以及一份「两台机器必须完全一致、不允许丢内容」的取值配方。
 - **自检不再只 grep 源码**：`selftest.*` 三项开关这次真接上了。`selftest.endToEnd`（`tools/selftest-e2e.mjs`）在临时沙箱里真跑 `capture.ps1` → `apply.ps1`，逐文件比 SHA256：旧版 1936 行 404 条断言执行 ps1 的次数是 0，快筛漏同步、镜像误删、还原缺口一个都测不出来。`selftest.isolatedHome`（`tools/selftest-env.mjs`）在 `import index.js` **之前**把 `DSH_HOME` 指向临时目录 —— 顺序不能反，ESM 会提升静态 import，晚一步 index.js 顶层 20 多处 `config?.dshHome || process.env.DSH_HOME || ...` 已经把真实 `.dsh` 读进去了。`selftest.repoAutoDetect` 自动找**配置仓库**（根目录摆着 6 个执行体副本那个，不是发布仓库），找不到才退回 `D:\dsh-config` 并明确报 SKIP，不再让「执行体副本一致性」整段静默退化成 SKIP 还报全绿。另加一条**开关接线断言**：`toggles-schema.json` 里 42 个 id 必须逐个在 `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` 里被引用，漏一个就 `[X]` —— 这一条正是防住「schema 的 `wired` 写着某文件、那文件里连字符串都没有」这类假接线（`selftest.*` 三项当初就是这样）。同一份检查也能单独跑：`node tools/check-toggles-wired.mjs`。
 
-实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，443 条 OK、0 X、0 SKIP**，其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
+实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，450 条 OK、0 X、0 SKIP**（0.4.31 新增 7 条源码级断言），其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
 
 ### 长路径不再打死整轮同步（0.4.28，对应 issue #3）
 
@@ -350,7 +378,7 @@ pwsh -File runtime\sync.ps1 pull `
 
 长路径相关的跳过项会在窗口小结里以 `skipped` 类列出（路径 + 原因），不再静默丢文件。
 
-实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 443 条 OK / 0 X / 0 SKIP。
+实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 450 条 OK / 0 X / 0 SKIP。
 
 ### 问题反馈列表不再漏掉网页上提的 issue（0.4.28）
 

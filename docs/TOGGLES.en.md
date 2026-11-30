@@ -7,6 +7,17 @@ Every behaviour switch of dsh-config-sync in one place: 8 groups, 46 toggles.
 Values live in `~/.dsh/config-sync-toggles.json`, and only entries that differ from the default are written there.
 Items marked **synced** are exported to `<repo>/settings/config-sync-toggles.json` on push and merged back on pull, so both machines end up with the same policy. Items marked **local only** are this machine's own decisions and never travel.
 
+## Plugin-declared toggles (0.4.31)
+
+Toggle ids are not hard-coded to one plugin any more. [`plugin-toggle-registry.json`](../plugin-toggle-registry.json) declares each plugin's `dataDirToken` and its `partitions`; each partition names a `toggleId` defined here in `toggles-schema.json` plus `match` patterns for the files it owns. The runtime reads the registry, so a new plugin needs only a registry entry plus a schema toggle — the ps1 scripts stay untouched. Toggles sourced this way are marked **plugin-declared** in the panel.
+
+```json
+{ "version": 1, "plugins": [{ "id": "new-plugin", "dataDirToken": "{{APP_ROOT}}/new-plugin", "group": "new-plugin",
+  "partitions": [{ "toggleId": "mirror.newPluginData", "match": ["data/**", "state/**"] }] }] }
+```
+
+If a plugin writes data to `<DshHome>\<plugin>\`, it is collected automatically; use `dataDirToken` only for other locations.
+
 ## How to change them
 
 1. Open the panel → click **Toggles** at the top right of the header (fixed there, visible while scrolling) → the dialog opens.
@@ -54,7 +65,7 @@ Decides whether a local file counts as changed. Turn the wrong one off and edits
 
 ## mirror · Mirror deletion
 
-Delete the repo copy when it no longer exists locally. **The only group that destroys cloud copies**: the original seven are off by default, while four new mnemon subfolder toggles are on by default so no content is missing across machines. Keep the original seven off until you have confirmed everything is pushed, then enable one at a time.
+Delete the repo copy when it no longer exists locally. **The only group that destroys cloud copies**: the original seven are off by default, while four new mnemon subfolder toggles are on by default so no content is missing across machines. Those four come from declarations in `plugin-toggle-registry.json` (marked "plugin-declared" in the panel); future plugins can declare their own sub-toggles the same way, without changing the ps1 code. Keep the original seven off until you have confirmed everything is pushed, then enable one at a time.
 
 
 | Toggle | Type | Default | Range | Travels |
