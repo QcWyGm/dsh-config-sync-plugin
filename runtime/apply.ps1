@@ -1525,7 +1525,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
         Ok ('已还原额外路径 ' + $it.id + '：' + $n + ' 个文件 → ' + $dst)
       } else {
         $leaf = Split-Path -Leaf ([string]$it.src)
-        $itemSrc = Join-Path $exSrc ($it.id + (Split-Path -Extension $dst))
+        $itemSrc = Join-Path $exSrc ($it.id + ([IO.Path]::GetExtension([string]$dst)))
         if (-not (Test-Path -LiteralPath $itemSrc)) {
           $itemSrc = Join-Path $exSrc $it.id
           if (-not (Test-Path -LiteralPath $itemSrc)) { continue }
@@ -1540,7 +1540,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
         }
         Copy-Item -LiteralPath $itemSrc -Destination $dst -Force
         # 只展开这一个文件（整目录展开会改到用户同目录下的其他文件）
-        if ((Split-Path -Extension $dst).ToLower() -notin @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm', '.pdf')) {
+        if (([IO.Path]::GetExtension([string]$dst)).ToLower() -notin @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm', '.pdf')) {
           $raw = Read-TextPreserveBom $dst
           if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
             $raw = Protect-LiteralTokens $raw
@@ -1875,7 +1875,7 @@ function Invoke-PullContentVerify {
         if (-not $it -or -not $it.id -or -not $it.src) { continue }
         $slotSrc = Join-Path $srcRoot ([string]$it.id)
         if (-not (Test-Path -LiteralPath $slotSrc)) {
-          $slotSrc = Join-Path $srcRoot (([string]$it.id) + (Split-Path -Extension ([string]$it.src)))
+          $slotSrc = Join-Path $srcRoot (([string]$it.id) + ([IO.Path]::GetExtension([string]$it.src)))
           if (-not (Test-Path -LiteralPath $slotSrc)) { continue }
         }
         $expanded = Expand-TokenText ([string]$it.src) $verifyRoots

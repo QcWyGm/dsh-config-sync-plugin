@@ -2155,6 +2155,14 @@ console.log('== 0.4.32：移除绝对路径清单 + 大文件快筛（源码级�
   check('index.js 无 absolutePaths 面板数据源',
     !index432.includes('absolutePaths:') && !index432.includes('absolutePathsPathOf'),
     'index.js: 仍有 absolutePaths 面板数据源')
+  // 0.4.33 hotfix：PS 5.1 无 Split-Path -Extension（那是 PS 7 专有参数），
+  // 0.4.31 加落地校验时误用，导致 B 机 apply.ps1 在 Invoke-PullContentVerify 抛「找不到与参数名称 Extension 匹配的参数」。
+  const ps7Only = /Split-Path\s+-(Extension|NoQualifier|Resolve)\b/i
+  for (const f of ['apply.ps1', 'capture.ps1', 'dsh-sync-common.ps1', 'restore.ps1', 'sync.ps1', 'post-exit.ps1', 'install-plugin.ps1']) {
+    const src = readFileSync(join(pluginRootSelf, 'runtime', f), 'utf8')
+    check(`${f} 无 PS7-only 的 Split-Path 参数（PS 5.1 兼容）`, !ps7Only.test(src),
+      `${f}: 含 Split-Path -Extension/-NoQualifier/-Resolve，PS 5.1 会报「找不到参数」`)
+  }
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

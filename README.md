@@ -277,6 +277,12 @@ pwsh -File runtime\sync.ps1 pull `
 
 「插件更新」卡新增一行 **npm 下载路径**，直接显示实际兜底地址（国内镜像 `registry.npmmirror.com` + 官方 `registry.npmjs.org` 两个源）。GitHub release 整段不通时（国内常见），更新包会自动兜底从 npm 下载；仍按 `version.json` 里的权威 sha256 校验，换源不放宽校验。两个源互为备份：镜像首发同步窗口期会短暂 404，官方源随即兜上。实测 npm tarball 与 GitHub release tgz 是同一份产物、sha256 完全一致。
 
+### 0.4.33：PS 5.1 兼容性 hotfix
+
+0.4.32 发布后另一台机器拉取报错并自动回滚。根因：0.4.31 增加落地校验时用了 `Split-Path -Extension`——这是 PowerShell 7 专有参数，PS 5.1（多数机器的默认 PowerShell）不支持，会把整轮 apply 打断在 `Invoke-PullContentVerify`，报「找不到与参数名称 Extension 匹配的参数」。本机开发用 PS 5.1 却没触发，是因为本机没有对应的 plugin-data 槽结构走到那个分支。
+
+本版把 4 处 `Split-Path -Extension` 全部换成兼容 PS 5.1 与 PS 7 的 `[IO.Path]::GetExtension()`（apply.ps1 三处、capture.ps1 一处），并在 selftest 增加 7 条源码级断言扫描所有 runtime ps1，杜绝 PS 7 专有参数（Split-Path -Extension/-NoQualifier/-Resolve）再次混入。自检口径提升为 450 条 OK / 0 X / 0 SKIP；_verify-mnemon 18/18、_verify-generic 19/19 保持全绿。
+
 ### 0.4.32：移除绝对路径清单 + 大文件快筛提速
 
 1. **彻底移除 `config-sync-absolute-paths.json`**：它只是换机时的路径提示，不影响实际同步；但每次推送都扫全仓库的 json/yml，慢且很容易产生噪声。0.4.32 起 capture 不再生成这份清单，index/面板也不再读取、计数或展示它。路径根占位符、待确认路径 `config-sync-pending-paths.json` 和覆盖清单 `config-sync-overwrite.json` 全部保留。

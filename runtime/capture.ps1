@@ -1424,7 +1424,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra') -or $ExtraCfg.extra.enabled -eq 
       }
       Ok ('额外路径 ' + $p.id + '：目录，' + $nFiles + ' 个文件' + $(if ($exTrunc) { '（已达枚举上限）' } else { '' }))
     } else {
-      $itemDst = Join-Path $exDst ($p.id + (Split-Path -Extension $srcPath))
+      $itemDst = Join-Path $exDst ($p.id + ([IO.Path]::GetExtension([string]$srcPath)))
       if ((Test-Path -LiteralPath $itemDst) -and (Get-Item -LiteralPath $itemDst -Force).PSIsContainer) { Remove-Item -LiteralPath $itemDst -Recurse -Force }
       if (Test-SyncExtraSecret $srcPath) {
         # 你自己加进来的路径：尊重设置照抓，但提醒一句（进仓库就等于进了远端历史）

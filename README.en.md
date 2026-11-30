@@ -257,6 +257,11 @@ Two display fixes on top of 0.3.77:
 
 The "Plugin update" card now shows an **npm download URL** line with the actual fallback addresses (domestic mirror `registry.npmmirror.com` + official `registry.npmjs.org`). When the GitHub release download is unreachable (common in mainland China), the update package automatically falls back to npm. It is still verified against the authoritative sha256 in `version.json` — switching source never relaxes verification. The two sources back each other up: the mirror can briefly 404 during its first-sync window, and the official source takes over. The npm tarball is byte-identical to the GitHub release tgz (same sha256).
 
+### 0.4.33: PowerShell 5.1 compatibility hotfix
+
+After 0.4.32 shipped, another machine hit a pull error and auto-rolled-back. Root cause: the landing verification added in 0.4.31 used `Split-Path -Extension`, a PowerShell 7-only parameter that PS 5.1 (the default PowerShell on most machines) does not support. It aborted the whole apply inside `Invoke-PullContentVerify` with "A parameter cannot be found that matches parameter name 'Extension'". The dev machine uses PS 5.1 too but never hit it because its plugin-data slot layout never reached that branch.
+
+This release replaces all four `Split-Path -Extension` calls with `[IO.Path]::GetExtension()`, which works on both PS 5.1 and PS 7 (three in apply.ps1, one in capture.ps1), and adds 7 source-level selftest assertions scanning every runtime ps1 so PS 7-only parameters (Split-Path -Extension/-NoQualifier/-Resolve) cannot slip in again. Self-test is now 450 OK / 0 X / 0 SKIP; _verify-mnemon 18/18 and _verify-generic 19/19 stay green.
 ### 0.4.32: remove the absolute-path list + faster large-file hashing
 
 1. **Remove `config-sync-absolute-paths.json` completely**: it only offered a cross-machine path hint and did not affect actual sync, while every push scanned all repo json/yml files slowly. From 0.4.32 on capture no longer writes that list, and the panel no longer reads, counts or displays it. Path-root placeholders, pending paths (`config-sync-pending-paths.json`) and the overwrite report (`config-sync-overwrite.json`) stay as they were.
