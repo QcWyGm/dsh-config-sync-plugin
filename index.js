@@ -1170,19 +1170,13 @@ async function inspect(config) {
         return list.length
       }
       const pendingDoc = readJson(pendingPathOf(dshHome)) || {}
-      const absDoc = readJson(absolutePathsPathOf(dshHome)) || {}
       const ovDoc = readJson(overwritePathOf(dshHome)) || {}
       const pending = countItems(pendingDoc, 'missing')
-      // 根外路径清单是「推送时」capture 写下来的：本机自己推的，本机这些路径当然都在，
-      // 不该算告警。只有清单来自另一台机器（本机是接收方）时才是真问题，才计入告警数。
-      const absMachine = String(absDoc.machine || '')
-      const absFromOther = Boolean(absMachine) && Boolean(localMachineName()) && !sameMachine(absMachine, localMachineName())
-      const absolute = absFromOther ? countItems(absDoc, 'items') : 0
       const overwrite = countItems(ovDoc, 'items')
-      // 三类都算告警（0.3.40）：待确认路径、仓库里的根外绝对路径（限别的机器写的）、被覆盖的本机配置。
+      // 两类都算告警：待确认路径、被覆盖的本机配置。根外绝对路径清单已随 0.4.32 移除。
       // alert 与 total 目前同值，字段分开留着：面板只看 alert，以后要拆开也不用改前端。
-      const total = pending + absolute + overwrite
-      return { pending, absolute, overwrite, alert: total, total, absMachine, absFromOtherMachine: absFromOther }
+      const total = pending + overwrite
+      return { pending, overwrite, alert: total, total }
     })(),
     auto: {
       pull: settings.autoPull === true,
@@ -4376,7 +4370,6 @@ async function handleAutoExit(req, res, config) {
  */
 function rootsPathOf(dshHome) { return join(dshHome, 'config-sync-roots.json') }
 function pendingPathOf(dshHome) { return join(dshHome, 'config-sync-pending-paths.json') }
-function absolutePathsPathOf(dshHome) { return join(dshHome, 'config-sync-absolute-paths.json') }
 function overwritePathOf(dshHome) { return join(dshHome, 'config-sync-overwrite.json') }
 
 /**
@@ -4508,12 +4501,10 @@ async function handleRoots(req, res, config) {
       }
       const pending = readJson(pendingPathOf(dshHome)) || {}
       const missing = Array.isArray(pending.missing) ? pending.missing : []
-      // 两份体检报告（0.3.36 起）：推送时扫出的「根外绝对路径」、拉取时扫出的「被覆盖的本机配置」
-      const absReport = readJson(absolutePathsPathOf(dshHome)) || {}
-      const absItems = Array.isArray(absReport.items) ? absReport.items : []
+      // 体检报告：拉取时扫出的「被覆盖的本机配置」
       const ovReport = readJson(overwritePathOf(dshHome)) || {}
       const ovItems = Array.isArray(ovReport.items) ? ovReport.items : []
-      // 本机这几个根：推荐路径就是拿它们跟报告里「对方机器的根」对出来的
+      // 本机这几个根：面板用来展示与编辑路径根
       const localRoots = {
         appRoot: saved.appRoot || detected.appRoot,
         dshHome: saved.dshHome || detected.dshHome,
@@ -4539,44 +4530,6 @@ async function handleRoots(req, res, config) {
           label: String(m.label || ''),
           hint: String(m.hint || tokenHint(m.token)),
         })),
-        // 根外绝对路径：只有「这份配置是另一台机器写的」才是问题——本机推出去的路径在本机当然存在，
-        // 那条清单在本机显示只会误导（0.3.43 起按 machine 判断，并逐条给本机推荐目录）
-        absolutePaths: (() => {
-          const machine = String(absReport.machine || '')
-          const localMachine = localMachineName()
-          const fromOtherMachine = Boolean(machine) && Boolean(localMachine) && !sameMachine(machine, localMachine)
-          const candidates = candidateParentDirs(localRoots)
-          const adoptedKeys = new Set(Object.values(localRoots.custom || {}).map(pathKeyOf))
-          const items = absItems.slice(0, 30).map((it) => {
-            const remotePath = String(it.path || '')
-            const sug = suggestLocalPathFor(remotePath, absReport, { ...localRoots, candidates })
-            const suggestPath = sug.kind === 'none' ? '' : sug.path
-            return {
-              file: String(it.file || ''),
-              path: remotePath,
-              // config = 配置文件里的路径；data = 工作区/会话记录里的路径（决定工作区开在哪个目录、会话回到哪个目录）
-              scope: String(it.scope || 'config'),
-              suggest: suggestPath,
-              suggestKind: sug.kind,
-              suggestNote: sug.note || '',
-              // 采纳时用的自选目录 key：目录名去扩展名；取不到就 dir
-              suggestKey: String(sug.leaf || (sug.rest || '').split('/').filter(Boolean).pop() || 'dir').replace(/\.[A-Za-z0-9]{1,8}$/, '').replace(/[^A-Za-z0-9_.-]/g, '') || 'dir',
-              adopted: Boolean(suggestPath) && adoptedKeys.has(pathKeyOf(suggestPath)),
-              remoteRoot: sug.remoteRoot || '',
-              rest: sug.rest || '',
-            }
-          })
-          return {
-            at: String(absReport.at || ''),
-            machine,
-            localMachine,
-            fromOtherMachine,
-            total: absItems.length,
-            items,
-            suggested: items.filter((x) => x.suggest).length,
-            adoptedCount: items.filter((x) => x.adopted).length,
-          }
-        })(),
         // 上次拉取覆盖了哪些本机配置（含备份路径）：本机有未推送改动时会出现
         overwrite: {
           at: String(ovReport.at || ''),

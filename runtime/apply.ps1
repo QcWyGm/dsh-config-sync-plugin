@@ -65,6 +65,19 @@ $T = Get-SyncToggles $DshHome
 
 if (-not $NoResetNotices) { Reset-SyncNotices $DshHome 'pull' } else { Set-SyncNoticeContext $DshHome 'pull' }
 
+# ---------- 0.4.32：开关导入提前 ----------
+# 拉取整轮统一用仓库同步来的开关（sync=true 项），避免前半段用本机、后半段用云端的两份 $T。
+# sync=false 的 9 项本机策略（自检/阻断/越权/回退等）按设计保持各机自己的，不被覆盖。
+if (Test-SyncGroupEnabled (Get-SyncScope $DshHome) 'settings') {
+  $nImpEarly = Import-SyncTogglesFromRepo $DshHome $RepoRoot
+  if ($nImpEarly -gt 0) {
+    Reset-SyncToggleCache
+    $T = Get-SyncToggles $DshHome
+    Ok ('已按仓库同步开关 {0} 项生效（settings\config-sync-toggles.json，拉取开始时统一导入）' -f $nImpEarly)
+  }
+  else { Say '  =  settings\config-sync-toggles.json（与仓库一致或仓库里还没有）' }
+}
+
 # 客户端可能被卸载重装到别的盘：传进来的 -AppRoot 先校验，对不上就自动定位（注册表 → 常见位置）。
 $resolvedRoot = Resolve-DshAppRoot $AppRoot
 if (-not $resolvedRoot) {
@@ -1249,20 +1262,7 @@ foreach ($m in $settingsMap) {
 Ok "已还原插件设置 / 工作流 / 各插件配置"
 } else { Warn '跳过（未勾选同步）：插件设置 / 工作流 / 各插件配置' }
 
-# 5.6) 开关随同步走（0.4.28）：把仓库 settings\config-sync-toggles.json 里 sync=true 的项合并回本机
-# 只覆盖 sync=true 的开关项（含 0.4.29 的 4 个 mirror.mnemon*）；本机专属项（自检/阻断/越权/回退）保持本机设定不动。
-if (Test-SyncGroupEnabled $Scope 'settings') {
-  $nImp = Import-SyncTogglesFromRepo $DshHome $RepoRoot
-  if ($nImp -gt 0) {
-    # 0.4.29：$T 在脚本开头就取了，Import 改了 <DshHome>\config-sync-toggles.json 后缓存还是旧值，
-    # 后面 mnemon 分区还原 / 内容校验会按旧开关跑。强刷缓存并重取，确保 B 机用的是仓库同步过来的值。
-    Reset-SyncToggleCache
-    $T = Get-SyncToggles $DshHome
-    Ok ('已按仓库同步开关 {0} 项生效（settings\config-sync-toggles.json）' -f $nImp)
-  }
-  else { Say '  =  settings\config-sync-toggles.json（与仓库一致或仓库里还没有）' }
-}
-
+# 5.6) 开关导入已在脚本开头统一完成（0.4.32）：整轮 apply 用同一份从仓库同步来的 $T。
 # 5.5) MCP 连接器配置还原（0.4.24 补全：此前 apply 完全没有 mcp 相关代码）
 if (Test-SyncGroupEnabled $Scope 'mcp-connectors') {
   $mcpSrcRepo = Join-Path $RepoRoot 'mcp-connectors\mcp_connector.json'

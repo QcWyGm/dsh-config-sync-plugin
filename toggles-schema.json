@@ -89,6 +89,61 @@
           "riskZh": "漏掉 .zstd 这类压缩流会让哈希失真；漏掉图片/字体等会让文本归一化破坏文件。",
           "riskEn": "Missing a compressed stream such as .zstd distorts the hash; missing images or fonts lets text normalization corrupt them.",
           "wired": "capture.ps1 Get-NormalizedHash / CopyTrackedTokens / NormalizeTree"
+        },
+        {
+          "id": "compare.hybridMode",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "大文件快筛（混合比对）",
+          "labelEn": "Hybrid hash for large files",
+          "descZh": "小文本文件仍全量哈希保证不丢内容；大文件、二进制与会话日志在大小相同且 mtime 未变时用快筛跳过哈希，提升推送扫描速度。",
+          "descEn": "Small text files are still fully hashed so no content is lost; large files, binaries and session logs use a fast-path check when size and mtime are unchanged, speeding up push scans.",
+          "riskZh": "快筛文件若内容变了但 mtime 被外部工具保留，本轮可能漏检；下次该文件因其它原因变化时仍会捕获。",
+          "riskEn": "If a fast-path file changes but an external tool preserves its mtime, that change can be missed this round; the next change to that file for any reason is still captured.",
+          "wired": "runtime/capture.ps1"
+        },
+        {
+          "id": "compare.fastPathExts",
+          "type": "list",
+          "default": [
+            ".zst",
+            ".zstd",
+            ".tgz",
+            ".zip",
+            ".7z",
+            ".gz",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".gif",
+            ".ico",
+            ".bmp",
+            ".webp",
+            ".exe",
+            ".dll",
+            ".node",
+            ".wasm",
+            ".pdf",
+            ".dat",
+            ".woff",
+            ".woff2",
+            ".ttf",
+            ".otf",
+            ".asar",
+            ".pak",
+            ".bin",
+            ".sqlite",
+            ".db"
+          ],
+          "sync": true,
+          "labelZh": "快筛文件扩展名",
+          "labelEn": "Fast-path file extensions",
+          "descZh": "这些扩展名的大文件在 hybridMode 下走快筛；一行一个。",
+          "descEn": "Large files with these extensions use the fast path under hybridMode. One per line.",
+          "riskZh": "列入的扩展名若文件内容变了但 mtime 未变，可能漏检。",
+          "riskEn": "Included extensions can be missed if file content changes but mtime does not.",
+          "wired": "runtime/capture.ps1"
         }
       ]
     },
@@ -201,7 +256,10 @@
           "descEn": "Covers mnemon's runtime/, data/ and state/ folders: memory capture, memory bodies and runtime state.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "wired": [
+            "runtime/capture.ps1",
+            "runtime/apply.ps1"
+          ],
           "source": "plugin-toggle-registry.json"
         },
         {
@@ -215,7 +273,10 @@
           "descEn": "Covers mnemon's documents/ folder: managed project documents.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "wired": [
+            "runtime/capture.ps1",
+            "runtime/apply.ps1"
+          ],
           "source": "plugin-toggle-registry.json"
         },
         {
@@ -229,7 +290,10 @@
           "descEn": "Covers mnemon's skills/trajectories, skills/versions, skills/evals.json, ledger.json, preferences.json and auto-adoption-budget.json: trajectories, versions, eval results, ledger, preferences and auto-adoption budget.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "wired": [
+            "runtime/capture.ps1",
+            "runtime/apply.ps1"
+          ],
           "source": "plugin-toggle-registry.json"
         },
         {
@@ -243,7 +307,10 @@
           "descEn": "Covers mnemon's skills/market/ folder: skill-market data. On by default because no content may be missing.",
           "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
           "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
-          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"],
+          "wired": [
+            "runtime/capture.ps1",
+            "runtime/apply.ps1"
+          ],
           "source": "plugin-toggle-registry.json"
         }
       ]
@@ -297,36 +364,6 @@
           "riskZh": "关掉就回到「什么都没发生」的状态：文件没同步，面板也不说，只能靠对账发现。",
           "riskEn": "Off means nothing is reported: files are missing and the panel stays quiet.",
           "wired": "dsh-sync-common.ps1 / capture.ps1"
-        },
-        {
-          "id": "limits.outsideRootMaxConf",
-          "type": "number",
-          "default": 50,
-          "min": 5,
-          "max": 1000,
-          "sync": true,
-          "labelZh": "根外绝对路径报告上限（配置类）",
-          "labelEn": "Outside-root report cap (config)",
-          "descZh": "config-sync-absolute-paths.json 里配置类最多记多少条。",
-          "descEn": "How many config-side entries config-sync-absolute-paths.json keeps.",
-          "riskZh": "超出直接 continue，不提示；换机器后这些路径不会被提醒要改。",
-          "riskEn": "Excess entries are skipped with no hint, so those paths are never flagged after a machine change.",
-          "wired": "capture.ps1 Write-OutsideRootReport"
-        },
-        {
-          "id": "limits.outsideRootMaxData",
-          "type": "number",
-          "default": 30,
-          "min": 5,
-          "max": 1000,
-          "sync": true,
-          "labelZh": "根外绝对路径报告上限（数据类）",
-          "labelEn": "Outside-root report cap (data)",
-          "descZh": "同上，数据类（workspace / conversations）。",
-          "descEn": "Same, for the data side (workspace / conversations).",
-          "riskZh": "同上。",
-          "riskEn": "Same as above.",
-          "wired": "capture.ps1 Write-OutsideRootReport"
         },
         {
           "id": "limits.defaultWorkspaceFiles",

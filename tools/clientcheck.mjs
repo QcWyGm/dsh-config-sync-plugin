@@ -302,5 +302,9 @@ try {
 }
 
 console.log('')
+check('面板不再消费 absolutePaths 报告',
+  !source.includes('data.absolutePaths') && !source.includes('adoptAbsolute'),
+  'client.js: 仍引用 absolutePaths/adoptAbsolute')
+
 console.log(failures === 0 ? '结论：全部通过（真实 UI 仍需重启后目视确认）' : `结论：${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

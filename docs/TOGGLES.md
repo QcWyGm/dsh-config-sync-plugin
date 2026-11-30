@@ -38,6 +38,8 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 | `compare.fastPath` | bool | 关 | — | **随同步** |
 | `compare.binaryRawHash` | bool | 开 | — | **随同步** |
 | `compare.binaryExts` | list | 28 项 | — | **随同步** |
+| `compare.hybridMode` | bool | 开 | — | **随同步** |
+| `compare.fastPathExts` | list | 28 项 | — | **随同步** |
 
 ### `compare.deepVerify` — 全量内容哈希比对
 
@@ -62,6 +64,18 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 - **作用**：命中这些扩展名的文件走原始字节比较与字节保真拷贝。一行一个。
 - **⚠ 风险（反着设会怎样）**：漏掉 .zstd 这类压缩流会让哈希失真；漏掉图片/字体等会让文本归一化破坏文件。
 - **生效位置**：`capture.ps1 Get-NormalizedHash / CopyTrackedTokens / NormalizeTree`
+
+### `compare.hybridMode` — 大文件快筛（混合比对）
+
+- **作用**：小文本文件仍全量哈希保证不丢内容；大文件、二进制与会话日志在大小相同且 mtime 未变时用快筛跳过哈希，提升推送扫描速度。
+- **⚠ 风险（反着设会怎样）**：快筛文件若内容变了但 mtime 被外部工具保留，本轮可能漏检；下次该文件因其它原因变化时仍会捕获。
+- **生效位置**：`runtime/capture.ps1`
+
+### `compare.fastPathExts` — 快筛文件扩展名
+
+- **作用**：这些扩展名的大文件在 hybridMode 下走快筛；一行一个。
+- **⚠ 风险（反着设会怎样）**：列入的扩展名若文件内容变了但 mtime 未变，可能漏检。
+- **生效位置**：`runtime/capture.ps1`
 
 ## mirror · 镜像删除
 
@@ -158,8 +172,6 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 | `limits.pluginDataMaxFiles` | number | 4000 | 100–200000 | **随同步** |
 | `limits.pluginDataMaxDepth` | number | 8 | 1–32 | **随同步** |
 | `limits.truncationNotice` | bool | 开 | — | **随同步** |
-| `limits.outsideRootMaxConf` | number | 50 | 5–1000 | **随同步** |
-| `limits.outsideRootMaxData` | number | 30 | 5–1000 | **随同步** |
 | `limits.defaultWorkspaceFiles` | bool | 关 | — | **随同步** |
 | `limits.sessionProjcache` | bool | 关 | — | **随同步** |
 
@@ -180,18 +192,6 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 - **作用**：枚举到上限、报告条数到上限时写一条 skipped 提示，而不是静默丢弃。
 - **⚠ 风险（反着设会怎样）**：关掉就回到「什么都没发生」的状态：文件没同步，面板也不说，只能靠对账发现。
 - **生效位置**：`dsh-sync-common.ps1 / capture.ps1`
-
-### `limits.outsideRootMaxConf` — 根外绝对路径报告上限（配置类）
-
-- **作用**：config-sync-absolute-paths.json 里配置类最多记多少条。
-- **⚠ 风险（反着设会怎样）**：超出直接 continue，不提示；换机器后这些路径不会被提醒要改。
-- **生效位置**：`capture.ps1 Write-OutsideRootReport`
-
-### `limits.outsideRootMaxData` — 根外绝对路径报告上限（数据类）
-
-- **作用**：同上，数据类（workspace / conversations）。
-- **⚠ 风险（反着设会怎样）**：同上。
-- **生效位置**：`capture.ps1 Write-OutsideRootReport`
 
 ### `limits.defaultWorkspaceFiles` — 默认工作区资料也同步
 
@@ -449,8 +449,8 @@ A 机                                        仓库                             
                                                                      → 仅本机项原样保留
 ```
 
-- 仓库那份写的是 **33 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。
-- 导入时只合并这 33 个 id；9 个仅本机 id 保持本机原值。
+- 仓库那份写的是 **37 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。
+- 导入时只合并这 37 个 id；9 个仅本机 id 保持本机原值。
 - 仓库文件缺失或损坏时直接忽略，本机保持自己的值。
 
 ## 重新生成

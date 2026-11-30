@@ -38,6 +38,8 @@ Decides whether a local file counts as changed. Turn the wrong one off and edits
 | `compare.fastPath` | bool | off | — | **synced** |
 | `compare.binaryRawHash` | bool | on | — | **synced** |
 | `compare.binaryExts` | list | 28 entries | — | **synced** |
+| `compare.hybridMode` | bool | on | — | **synced** |
+| `compare.fastPathExts` | list | 28 entries | — | **synced** |
 
 ### `compare.deepVerify` — Full-content hash compare
 
@@ -62,6 +64,18 @@ Decides whether a local file counts as changed. Turn the wrong one off and edits
 - **What it does**：These extensions are compared and copied as raw bytes. One per line.
 - **⚠ Risk (what happens if you set it the other way)**：Missing a compressed stream such as .zstd distorts the hash; missing images or fonts lets text normalization corrupt them.
 - **Wired in**：`capture.ps1 Get-NormalizedHash / CopyTrackedTokens / NormalizeTree`
+
+### `compare.hybridMode` — Hybrid hash for large files
+
+- **What it does**：Small text files are still fully hashed so no content is lost; large files, binaries and session logs use a fast-path check when size and mtime are unchanged, speeding up push scans.
+- **⚠ Risk (what happens if you set it the other way)**：If a fast-path file changes but an external tool preserves its mtime, that change can be missed this round; the next change to that file for any reason is still captured.
+- **Wired in**：`runtime/capture.ps1`
+
+### `compare.fastPathExts` — Fast-path file extensions
+
+- **What it does**：Large files with these extensions use the fast path under hybridMode. One per line.
+- **⚠ Risk (what happens if you set it the other way)**：Included extensions can be missed if file content changes but mtime does not.
+- **Wired in**：`runtime/capture.ps1`
 
 ## mirror · Mirror deletion
 
@@ -158,8 +172,6 @@ Depth, file counts, report sizes. Before 0.4.27 overflow was silent: files never
 | `limits.pluginDataMaxFiles` | number | 4000 | 100–200000 | **synced** |
 | `limits.pluginDataMaxDepth` | number | 8 | 1–32 | **synced** |
 | `limits.truncationNotice` | bool | on | — | **synced** |
-| `limits.outsideRootMaxConf` | number | 50 | 5–1000 | **synced** |
-| `limits.outsideRootMaxData` | number | 30 | 5–1000 | **synced** |
 | `limits.defaultWorkspaceFiles` | bool | off | — | **synced** |
 | `limits.sessionProjcache` | bool | off | — | **synced** |
 
@@ -180,18 +192,6 @@ Depth, file counts, report sizes. Before 0.4.27 overflow was silent: files never
 - **What it does**：Write a skipped notice when an enumeration or report hits its cap instead of dropping it silently.
 - **⚠ Risk (what happens if you set it the other way)**：Off means nothing is reported: files are missing and the panel stays quiet.
 - **Wired in**：`dsh-sync-common.ps1 / capture.ps1`
-
-### `limits.outsideRootMaxConf` — Outside-root report cap (config)
-
-- **What it does**：How many config-side entries config-sync-absolute-paths.json keeps.
-- **⚠ Risk (what happens if you set it the other way)**：Excess entries are skipped with no hint, so those paths are never flagged after a machine change.
-- **Wired in**：`capture.ps1 Write-OutsideRootReport`
-
-### `limits.outsideRootMaxData` — Outside-root report cap (data)
-
-- **What it does**：Same, for the data side (workspace / conversations).
-- **⚠ Risk (what happens if you set it the other way)**：Same as above.
-- **Wired in**：`capture.ps1 Write-OutsideRootReport`
 
 ### `limits.defaultWorkspaceFiles` — Sync default-workspace files
 
@@ -449,8 +449,8 @@ panel Save
                                                                      → local-only items untouched
 ```
 
-- The repo file holds **all 33 synced values** (not a diff): a diff merged onto another machine's defaults computes the wrong result.
-- On import only the 33 synced ids are merged; the 9 local-only ids keep whatever this machine had.
+- The repo file holds **all 37 synced values** (not a diff): a diff merged onto another machine's defaults computes the wrong result.
+- On import only the 37 synced ids are merged; the 9 local-only ids keep whatever this machine had.
 - A repo file that is missing or corrupt is ignored — the machine keeps its own values.
 
 ## Regenerating

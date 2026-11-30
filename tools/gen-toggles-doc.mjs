@@ -130,8 +130,8 @@ function build(en) {
         '                                                                     → local-only items untouched',
         '```',
         '',
-        '- The repo file holds **all 33 synced values** (not a diff): a diff merged onto another machine\'s defaults computes the wrong result.',
-        '- On import only the 33 synced ids are merged; the 9 local-only ids keep whatever this machine had.',
+        '- The repo file holds **all 37 synced values** (not a diff): a diff merged onto another machine\'s defaults computes the wrong result.',
+        '- On import only the 37 synced ids are merged; the 9 local-only ids keep whatever this machine had.',
         '- A repo file that is missing or corrupt is ignored — the machine keeps its own values.',
       ],
       foot: [
@@ -216,8 +216,8 @@ function build(en) {
         '                                                                     → 仅本机项原样保留',
         '```',
         '',
-        '- 仓库那份写的是 **33 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。',
-        '- 导入时只合并这 33 个 id；9 个仅本机 id 保持本机原值。',
+        '- 仓库那份写的是 **37 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。',
+        '- 导入时只合并这 37 个 id；9 个仅本机 id 保持本机原值。',
         '- 仓库文件缺失或损坏时直接忽略，本机保持自己的值。',
       ],
       foot: [

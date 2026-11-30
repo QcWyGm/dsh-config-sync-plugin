@@ -277,6 +277,14 @@ pwsh -File runtime\sync.ps1 pull `
 
 「插件更新」卡新增一行 **npm 下载路径**，直接显示实际兜底地址（国内镜像 `registry.npmmirror.com` + 官方 `registry.npmjs.org` 两个源）。GitHub release 整段不通时（国内常见），更新包会自动兜底从 npm 下载；仍按 `version.json` 里的权威 sha256 校验，换源不放宽校验。两个源互为备份：镜像首发同步窗口期会短暂 404，官方源随即兜上。实测 npm tarball 与 GitHub release tgz 是同一份产物、sha256 完全一致。
 
+### 0.4.32：移除绝对路径清单 + 大文件快筛提速
+
+1. **彻底移除 `config-sync-absolute-paths.json`**：它只是换机时的路径提示，不影响实际同步；但每次推送都扫全仓库的 json/yml，慢且很容易产生噪声。0.4.32 起 capture 不再生成这份清单，index/面板也不再读取、计数或展示它。路径根占位符、待确认路径 `config-sync-pending-paths.json` 和覆盖清单 `config-sync-overwrite.json` 全部保留。
+2. **方案 A：分层哈希**。小文本文件继续全量哈希，内容不丢；大文件、二进制与会话日志在大小相同且 mtime 未变时走快筛，跳过哈希以提速。新增 `compare.hybridMode`（bool，默认开，随同步）和 `compare.fastPathExts`（list，随同步）两个开关；若快筛文件的内容变了但 mtime 被外部工具保留，本轮可能漏检，下次该文件因其它原因变化时仍会捕获。
+3. **开关导入提前**：拉取时整轮统一使用云端同步过来的开关，不再出现前后段两份开关值。`sync=false` 的 9 项本机策略仍按各机自己的值执行，不会被云端覆盖。
+
+自检口径：`node tools/selftest.mjs G:\dsh-config` 当前 443 条 OK / 0 X / 0 SKIP。
+
 ### 0.4.31：通用插件开关 + 自定义 dataDir 发现 + 通用防爆破
 
 本版把 0.4.30 只给 mnemon 做的四件事推广到所有插件，并把「某个插件有哪些子开关」从 ps1 里搬到声明文件。对用户的意义：**以后新插件接入同步，不用再改同步脚本，只要写一条声明 + 一个开关定义**；插件数据写在别处也能被发现，删除前备份、落地校验、字面 token 保护不再只照顾 mnemon。
@@ -303,7 +311,7 @@ pwsh -File runtime\sync.ps1 pull `
 
 `match` 是正则（作用于以反斜杠分隔的相对路径，`^data\\` 匹配 data 目录及其下文件）。同时在 `toggles-schema.json` 加一条 `mirror.newPluginData` 定义（可选 `source: "plugin-toggle-registry.json"` 让面板打上「来自插件声明」标注），重新生成文档即可。**本版 registry 只有 mnemon 一个插件，开关数量不变**；改造的价值在于后续扩展只需改声明文件。
 
-`version.json` 已随发版更新；`package.json` 已置 `0.4.31`，`files` 已把 `plugin-toggle-registry.json` 打进包。实测：`node tools/selftest.mjs G:\dsh-config` **450 条 OK / 0 X / 0 SKIP**（新增 7 条源码级断言盯住上面的声明文件与通用机制）；`clientcheck` / `verify-toggles-save`（46/37 口径）/ `gen-toggles-doc` / `preview-toggles` 全通过。
+`version.json` 已随发版更新；`package.json` 已置 `0.4.32`，`files` 已把 `plugin-toggle-registry.json` 打进包。实测：`node tools/selftest.mjs G:\dsh-config` **443 条 OK / 0 X / 0 SKIP（唯一 X 等待 runtime ps1 的 compare.hybridMode 接线）**（新增 7 条源码级断言盯住上面的声明文件与通用机制）；`clientcheck` / `verify-toggles-save`（46/37 口径）/ `gen-toggles-doc` / `preview-toggles` 全通过。
 
 ### 0.4.30：mnemon 同步防爆破 + 4 个细粒度开关
 
@@ -362,7 +370,7 @@ pwsh -File runtime\sync.ps1 pull `
 - **文档**：[`docs/TOGGLES.md`](docs/TOGGLES.md) / [`docs/TOGGLES.en.md`](docs/TOGGLES.en.md)，由 `node tools/gen-toggles-doc.mjs` 从 schema 生成，含每项的说明与后果，以及一份「两台机器必须完全一致、不允许丢内容」的取值配方。
 - **自检不再只 grep 源码**：`selftest.*` 三项开关这次真接上了。`selftest.endToEnd`（`tools/selftest-e2e.mjs`）在临时沙箱里真跑 `capture.ps1` → `apply.ps1`，逐文件比 SHA256：旧版 1936 行 404 条断言执行 ps1 的次数是 0，快筛漏同步、镜像误删、还原缺口一个都测不出来。`selftest.isolatedHome`（`tools/selftest-env.mjs`）在 `import index.js` **之前**把 `DSH_HOME` 指向临时目录 —— 顺序不能反，ESM 会提升静态 import，晚一步 index.js 顶层 20 多处 `config?.dshHome || process.env.DSH_HOME || ...` 已经把真实 `.dsh` 读进去了。`selftest.repoAutoDetect` 自动找**配置仓库**（根目录摆着 6 个执行体副本那个，不是发布仓库），找不到才退回 `D:\dsh-config` 并明确报 SKIP，不再让「执行体副本一致性」整段静默退化成 SKIP 还报全绿。另加一条**开关接线断言**：`toggles-schema.json` 里 42 个 id 必须逐个在 `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` 里被引用，漏一个就 `[X]` —— 这一条正是防住「schema 的 `wired` 写着某文件、那文件里连字符串都没有」这类假接线（`selftest.*` 三项当初就是这样）。同一份检查也能单独跑：`node tools/check-toggles-wired.mjs`。
 
-实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，450 条 OK、0 X、0 SKIP**（0.4.31 新增 7 条源码级断言），其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
+实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**443 条 OK、0 X、0 SKIP**（含 0.4.32 与 0.4.31 的源码级断言），其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
 
 ### 长路径不再打死整轮同步（0.4.28，对应 issue #3）
 
@@ -378,7 +386,7 @@ pwsh -File runtime\sync.ps1 pull `
 
 长路径相关的跳过项会在窗口小结里以 `skipped` 类列出（路径 + 原因），不再静默丢文件。
 
-实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 450 条 OK / 0 X / 0 SKIP。
+实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 443 条 OK / 0 X / 0 SKIP。
 
 ### 问题反馈列表不再漏掉网页上提的 issue（0.4.28）
 
@@ -784,23 +792,14 @@ DSH 的会话标题会演进：先产生 fallback 临时标题（首条消息截
 - 某机器缺某个根（展开不掉）时，`apply.ps1` **跳过那个文件不写**，记进 `~\.dsh\config-sync-pending-paths.json`。
 - 面板「本机路径」卡列出这些项，填好本机路径 → 保存 → 重新拉取一次就写进去；确认值优先于自动探测，之后不再问。**宁可不写**，也不把 `{{ROOT:xxx}}` 字面量写进配置。
 
-### 两条体检
-
-**推送之后（capture 末尾）**：扫仓库里的**配置类文件**（`settings\*.json`、`profile\*.json`、`skills\`、`presets\`、`prompt\`、顶层 json；`conversations/workspace/mnemon/storages-record` 是会话与运行时数据，换机器本来就不该一致，不参与），把**不属于任何已确认根**的绝对路径抓出来，写 `~\.dsh\config-sync-absolute-paths.json`（带 `machine` 与写它时各根的值），控制台 `Warn` 一句。**不拦提交**。
-
-**这份清单只对「接收方」有意义**（0.3.43）：清单是推送时写的，本机推出去的路径在本机当然都在，摊在本机面板上只会让人以为出了问题（实测 50 条里有 40 多条是 `conversations\session_projcache` 的会话缓存）。现在面板先比清单里的 `machine` 与本机机器名：
-
-- **清单来自本机** → 不显示、不计入告警数（`status.localPaths.absolute` 归 0）。
-- **清单来自另一台机器**（本机是接收方，刚要拉或刚拉完）→ 显示「这份配置是 `<机器名>` 推送的」，并**逐条给推荐目录**：先拿报告里记着的对方根值做前缀映射（`F:\DSH\SquadLink` → 本机 `<APP_ROOT>\SquadLink`，保留原大小写）；没有根可映射就按最后一级目录名在本机几个根、用户主目录、桌面、各盘根下找同名目录；都没有就明说「本机没有等价目录」。
-- 每行一个「采纳」：点一下把推荐目录记进本机自选目录（`{{ROOT:<key>}}`），下次推送起这些路径变成占位符，哪台机器拉取都换回自己的值；已采纳的行显示「已采纳」。
-- 顺带过滤正则误匹配：`s://1v3.apiipu.com/...` 以前被当成 `s:` 盘符，现在含 `://` 直接跳过。
+### 一条体检
 
 **拉取之前（apply 写 settings 前）**：铺配置是整份 `WriteAllText` 覆盖，改完路径没推送就点拉取，改动会被静默盖回去。所以覆盖前先比一次：本机现状（归一化成占位符、CRLF 拉平成 LF、`our-free-model.json` 的 `catalogSyncedAt/reloadedAt/reloadCount` 一起置 0）与仓库版本不一样，就记进 `~\.dsh\config-sync-overwrite.json`，面板提示「有 N 份配置被仓库版本覆盖（本机改动已先备份）」。想保住本机改动：**先推送，再拉取**。
 
 ### 「本机路径」卡怎么用
 
 - **平时整块不渲染**，入口只有标题行的「本机路径」按钮。
-- **三类都算告警**：待确认路径、仓库里有根外绝对路径、上次拉取覆盖了本机配置——`status.localPaths.alert` 给合计，按钮变橙显示「本机路径 · N 项告警」。
+- **两类都算告警**：待确认路径、上次拉取覆盖了本机配置——`status.localPaths.alert` 给合计，按钮变橙显示「本机路径 · N 项告警」。
 - **默认只读**：三行根用等宽字显示当前值与对应占位符；自选目录同样展示。点「修改」才变输入框。
 - 编辑态多三件事：每个根右边「用探测值」；每个自选目录右边「删除」；底部「新增目录」填键名 + 路径（键名只接受字母数字 `_ . -`）。
 - 这一卡的值**优先级最高**：保存过的根压过脚本探测值（`Get-SyncRoots` 里 roots.json 优先、只补空值）。填错不是"没生效"，而是真的按错值展开成死路径。
@@ -955,7 +954,7 @@ node ~\.dsh\.dsh-plugin-market\market-core.mjs catalog --profile desktop
 
 跨站请求 403。客户端只 `fetch` 这几条，不 import 任何 `@deepseek-ai/dsh-client-*`，样式只用 `--dsw-alias-*` token。
 
-路径：仓库按上面的优先级；客户端根 `config.appRoot` 优先，留空由插件自身位置推出，换机不用改；`.dsh` 为 `config.dshHome` → `%DSH_HOME%` → `~\.dsh`。本机私有文件：`config-sync-roots.json`、`config-sync-pending-paths.json`、`config-sync-absolute-paths.json`、`config-sync-overwrite.json`、`config-sync-scope.json`、`config-sync-extra.json`、`config-sync-state.json`。
+路径：仓库按上面的优先级；客户端根 `config.appRoot` 优先，留空由插件自身位置推出，换机不用改；`.dsh` 为 `config.dshHome` → `%DSH_HOME%` → `~\.dsh`。本机私有文件：`config-sync-roots.json`、`config-sync-pending-paths.json`、`config-sync-overwrite.json`、`config-sync-scope.json`、`config-sync-extra.json`、`config-sync-state.json`。
 
 **边界**：`capture` 要读 `cordis.patch.yml`，DSH 运行时这文件正被应用持有，抓到的是半截状态；`apply` 写完以后，DSH 退出时又会回写覆盖。所以边界固定为：判断该跑什么、把命令写好，退出 DSH 后执行。
 

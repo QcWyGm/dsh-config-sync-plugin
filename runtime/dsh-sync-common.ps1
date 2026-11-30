@@ -1124,6 +1124,9 @@ $SyncToggleDefaults = [ordered]@{
   'compare.fastPath'              = $false
   'compare.binaryRawHash'         = $true
   'compare.binaryExts'            = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db')
+  # 0.4.32：混合快筛——低风险大文件按 mtime 快筛提速，关键文本仍全量哈希保准确
+  'compare.hybridMode'            = $true
+  'compare.fastPathExts'          = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db')
   'mirror.workspace'              = $false
   'mirror.session'                = $false
   'mirror.skills'                 = $false
@@ -1134,8 +1137,6 @@ $SyncToggleDefaults = [ordered]@{
   'limits.pluginDataMaxFiles'     = 4000
   'limits.pluginDataMaxDepth'     = 8
   'limits.truncationNotice'       = $true
-  'limits.outsideRootMaxConf'     = 50
-  'limits.outsideRootMaxData'     = 30
   'limits.defaultWorkspaceFiles'  = $false
   'limits.sessionProjcache'       = $false
   'restore.snapshotTypeGuard'     = $true
@@ -1172,8 +1173,6 @@ $SyncToggleDefaults = [ordered]@{
 $SyncToggleRanges = @{
   'limits.pluginDataMaxFiles' = @(100, 200000)
   'limits.pluginDataMaxDepth' = @(1, 32)
-  'limits.outsideRootMaxConf' = @(5, 1000)
-  'limits.outsideRootMaxData' = @(5, 1000)
   'notices.maxPerGroup'       = @(1, 200)
 }
 
@@ -1314,10 +1313,11 @@ function Test-SyncMirrorAllowed($T, [string]$ToggleId, [bool]$Blocked) {
 # ============================================================
 $SyncToggleSyncIds = @(
   'compare.deepVerify', 'compare.fastPath', 'compare.binaryRawHash', 'compare.binaryExts',
+  'compare.hybridMode', 'compare.fastPathExts',
   'mirror.workspace', 'mirror.session', 'mirror.skills', 'mirror.pluginData', 'mirror.extra',
   'mirror.respectRules', 'mirror.deleteCloud',
   'limits.pluginDataMaxFiles', 'limits.pluginDataMaxDepth', 'limits.truncationNotice',
-  'limits.outsideRootMaxConf', 'limits.outsideRootMaxData', 'limits.defaultWorkspaceFiles',
+  'limits.defaultWorkspaceFiles',
   'limits.sessionProjcache',
   'restore.skills', 'restore.presets', 'restore.pluginData', 'restore.extra', 'restore.mnemon',
   'mirror.mnemonRuntime', 'mirror.mnemonDocuments', 'mirror.mnemonSkills', 'mirror.mnemonMarket',

@@ -515,11 +515,6 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   check('初始化推送不会被自己刚写进去的内容挡住（认识同步仓库的标志文件）',
     syncSrc.includes('$isSyncRepo') && syncSrc.includes("Join-Path $RepoRoot 'dsh-sync-common.ps1'"),
     'sync.ps1 的 stray 判据又只认空目录了')
-  const captureScript42 = [join(pluginRoot, 'runtime', 'capture.ps1'), join(pluginRoot, 'capture.ps1'), join(repoRoot, 'capture.ps1')].find((p) => existsSync(p)) || ''
-  const cap43 = captureScript42 ? readFileSync(captureScript42, 'utf8') : ''
-  check('根外路径体检里没有漏写 $ 的变量（(v.Replace 会被当成命令执行）',
-    Boolean(cap43) && !/\(\s*v\.Replace\(/.test(cap43) && cap43.includes('($v.Replace('),
-    captureScript42 || 'capture.ps1')
   // 重启客户端必须脱离进度窗口的控制台/作业，否则手动关窗口会把刚重启的客户端一起带走。
   const postExit = [join(pluginRoot, 'runtime', 'post-exit.ps1'), join(pluginRoot, 'post-exit.ps1'), join(repoRoot, 'post-exit.ps1')].find((p) => existsSync(p)) || ''
   const postExitSrc = postExit ? readFileSync(postExit, 'utf8') : ''
@@ -1018,27 +1013,21 @@ console.log('== 0.3.36：空分支判据 / 根外路径清单 / 覆盖体检 =='
     && /--force-with-lease/.test(syn)
     && /不丢数据/.test(syn),
     '空分支覆盖没有 force-with-lease（会被 non-fast-forward 拒），或没有「不丢数据」的说明')
-  check('capture.ps1 推送后写根外绝对路径清单',
-    /function Write-OutsideRootReport/.test(cap)
-    && /config-sync-absolute-paths\.json/.test(cap)
-    && /Write-OutsideRootReport/.test(cap.split('function Write-OutsideRootReport')[1] || ''),
-    'capture 没有根外路径体检：换机器拉取才发现路径是死的')
   check('apply.ps1 覆盖本机配置前比对并写覆盖清单',
     /\$overwriteItems/.test(app)
     && /config-sync-overwrite\.json/.test(app)
     && /本机改动已先备份/.test(app)
     && /先「推送」再「拉取」/.test(app),
     'apply 整份覆盖前不比对：本机未推送的改动会被静默盖掉')
-  check('roots 接口带回 absolutePaths 与 overwrite 两份报告',
-    /absolutePathsPathOf/.test(idx) && /overwritePathOf/.test(idx)
-    && /absolutePaths: \(/.test(idx) && /overwrite: \{/.test(idx),
-    'GET /config-sync/roots 没带体检报告，面板无从提示')
-  check('面板在本机路径卡下渲染两条告警，并给「用探测值」回填',
-    /data\.absolutePaths && data\.absolutePaths\.total/.test(cli)
-    && /data\.overwrite && data\.overwrite\.total/.test(cli)
+  check('roots 接口不再带回 absolutePaths，只保留 overwrite 报告',
+    !/absolutePathsPathOf/.test(idx) && /overwritePathOf/.test(idx)
+    && !/absolutePaths: \(/.test(idx) && /overwrite: \{/.test(idx),
+    'GET /config-sync/roots 仍带 absolutePaths 报告，或丢了 overwrite 报告')
+  check('面板不再渲染 absolutePaths 告警，保留 overwrite 告警与回填文案',
+    !/data\.absolutePaths/.test(cli) && /data\.overwrite && data\.overwrite\.total/.test(cli)
     && /用探测值/.test(cli)
     && /改动只影响之后的推送\/拉取/.test(cli),
-    '面板没有渲染根外路径 / 覆盖告警，或没有「用探测值」回填按钮')
+    '面板仍渲染 absolutePaths，或丢了 overwrite 告警/回填文案')
 }
 
 // 任意 git 托管平台（0.3.27）：远端地址只校验写法，认证自检提示按 origin 的真实主机名现算，
@@ -1227,7 +1216,7 @@ console.log('== 0.3.37：本机路径区默认不进页面 ==')
   const client37 = readFileSync(join(pluginRootSelf, 'client.js'), 'utf8')
   check('status 给出三个计数 + 告警数（面板据此决定按钮要不要变橙）',
     /localPaths: \(\(\) => \{/.test(index37)
-    && /const total = pending \+ absolute \+ overwrite/.test(index37)
+    && /const total = pending \+ overwrite/.test(index37)
     && /alert: total, total/.test(index37),
     'status 没给 localPaths 计数/告警数：面板只能把整张卡摊在页面上当提示')
   check('本机路径区只由标题行按钮控制（组件不再自己 return null）',
@@ -1270,36 +1259,6 @@ console.log('== 0.3.41：status 提速（不再递归统计备份） ==')
 }
 
 console.log('')
-console.log('== 0.3.43：根外路径清单只在「配置来自别的机器」时提示 ==')
-{
-  const src43 = readFileSync(join(pluginRootSelf, 'index.js'), 'utf8')
-  const client43 = readFileSync(join(pluginRootSelf, 'client.js'), 'utf8')
-  const cap43 = existsSync(join(pluginRootSelf, 'runtime', 'capture.ps1')) ? readFileSync(join(pluginRootSelf, 'runtime', 'capture.ps1'), 'utf8') : ''
-  check('报告归属判定：记录机器名 + 只在别的机器写的清单才算告警',
-    src43.includes('function localMachineName') && src43.includes('function sameMachine')
-    && src43.includes('absFromOtherMachine') && src43.includes('const absolute = absFromOther'), 'index.js 的 localPaths 计数')
-  check('推荐地址：先按对方根映射，再按同名目录兜底，都没有就说没有',
-    src43.includes('function suggestLocalPathFor') && src43.includes("kind: 'root'")
-    && src43.includes("kind: 'namesake'") && src43.includes("kind: 'none'")
-    && src43.includes('function candidateParentDirs'), 'index.js 的推荐算法')
-  check('清单只扫配置类文件（会话/工作区/记忆不参与）',
-    Boolean(cap43) && cap43.includes('$confTop')
-    && cap43.includes("'local-plugins'") && cap43.includes("$rel0 -notmatch 'node_modules'"),
-    'capture.ps1 的扫描范围')
-  check('报告带 machine 与当时的根值，供本机映射用',
-    Boolean(cap43) && cap43.includes('machine = $machine') && cap43.includes('roots = [ordered]@'),
-    'capture.ps1 的报告结构')
-  check('协议头误匹配被过滤（s://1v3... 不再当成盘符）',
-    Boolean(cap43) && cap43.includes("if ($p -match '://') { continue }"), 'capture.ps1')
-  const client43x = client43
-  check('面板：只在 fromOtherMachine 时渲染跨机清单，并给「采纳」按钮',
-    client43x.includes('data.absolutePaths.fromOtherMachine') && client43x.includes('adoptAbsolute')
-    && client43x.includes('adoptAbsolute(it)'), 'client.js')
-  check('面板不再用旧文案「仓库里有 N 处绝对路径不在任何已确认根下」',
-    !client43.includes('仓库里有 ${data.absolutePaths.total} 处绝对路径'), 'client.js')
-}
-
-console.log('')
 console.log('== 0.3.44：工作区与会话的路径也按本机落点推断 ==')
 {
   const cap44 = readFileSync(join(pluginRootSelf, 'runtime', 'capture.ps1'), 'utf8')
@@ -1307,13 +1266,6 @@ console.log('== 0.3.44：工作区与会话的路径也按本机落点推断 =='
   const hel44 = readFileSync(join(pluginRootSelf, 'runtime', 'tools', 'fix-session-cwd.mjs'), 'utf8')
   const cli44 = readFileSync(join(pluginRootSelf, 'client.js'), 'utf8')
   const idx44 = readFileSync(join(pluginRootSelf, 'index.js'), 'utf8')
-  check('报告分两类：配置类 + 工作区/会话记录，各自限额',
-    cap44.includes('$dataTop') && cap44.includes("'workspace', 'conversations'")
-    && cap44.includes('totalData = $nData') && cap44.includes("$scope = if ($dataTop -contains")
-    && cap44.includes("limits.outsideRootMaxData") && cap44.includes("limits.outsideRootMaxConf")
-    && cap44.includes('$nDropped++'), 'capture.ps1 的扫描范围')
-  check('清单项带 scope，面板才能分两组列',
-    idx44.includes("scope: String(it.scope || 'config')"), 'index.js 的 items 结构')
   check('apply 用登记表的 sessionIds 反查本机工作区路径，并交给 helper 改写 projcache',
     app44.includes('$projMap') && app44.includes('foreach ($sid in @($w.sessionIds))')
     && app44.includes('projcache = $projMap') && app44.includes('$cwdMap.Count -gt 0 -or $projMap.Count -gt 0'),
@@ -1323,9 +1275,6 @@ console.log('== 0.3.44：工作区与会话的路径也按本机落点推断 =='
     && hel44.includes('record.identity.cwd !== target')
     && hel44.includes('if (cur === target) { result.projAlreadyOk++'),
     'fix-session-cwd.mjs 的 projcache 处理')
-  check('面板把配置与「工作区与会话记录」分两组显示',
-    cli44.includes("it.scope === 'data'") && cli44.includes('工作区与会话记录里的路径'),
-    'client.js 没分组')
 }
 
 console.log('')
@@ -2178,6 +2127,34 @@ console.log('== 0.4.31：通用插件开关 registry + 通用防爆破（源码�
   check('package.json.files 含 plugin-toggle-registry.json',
     Array.isArray(pkg431.files) && pkg431.files.includes('plugin-toggle-registry.json'),
     'package.json: files 未把 registry 打进包')
+}
+
+// 0.4.32（本地未发布）：移除绝对路径清单 + 大文件快筛 + 开关导入提前（源码级）。
+// runtime ps1 由另一路同步；ps1 断言未落地前报 [X] 属预期。
+console.log('== 0.4.32：移除绝对路径清单 + 大文件快筛（源码级）==')
+{
+  const schema432 = JSON.parse(readFileSync(join(pluginRootSelf, 'toggles-schema.json'), 'utf8').replace(/^\uFEFF/, ''))
+  const allToggles432 = schema432.categories.flatMap((c) => c.toggles || [])
+  const ids432 = allToggles432.map((t) => t.id)
+  check('toggles-schema.json 无 limits.outsideRootMaxConf/MaxData',
+    !ids432.includes('limits.outsideRootMaxConf') && !ids432.includes('limits.outsideRootMaxData'),
+    'schema: 仍存在已下线的 outsideRoot 上限开关')
+  const hybrid432 = allToggles432.find((t) => t.id === 'compare.hybridMode')
+  const fastExts432 = allToggles432.find((t) => t.id === 'compare.fastPathExts')
+  check('toggles-schema.json 有 compare.hybridMode 与 compare.fastPathExts',
+    Boolean(hybrid432 && hybrid432.type === 'bool' && hybrid432.default === true && hybrid432.sync === true && fastExts432 && fastExts432.type === 'list' && fastExts432.sync === true && Array.isArray(fastExts432.default)),
+    'schema: 缺 compare.hybridMode / compare.fastPathExts 或契约不符')
+  const capture432 = readFileSync(join(pluginRootSelf, 'runtime', 'capture.ps1'), 'utf8')
+  check('capture.ps1 Test-TreeFileChanged 有 hybridMode 分层判定',
+    /Test-TreeFileChanged[\s\S]*compare\.hybridMode/i.test(capture432),
+    'capture.ps1: Test-TreeFileChanged 内没有 compare.hybridMode 分层判定')
+  check('capture.ps1 无 Write-OutsideRootReport',
+    !/Write-OutsideRootReport/i.test(capture432),
+    'capture.ps1: 仍存在 Write-OutsideRootReport')
+  const index432 = readFileSync(join(pluginRootSelf, 'index.js'), 'utf8')
+  check('index.js 无 absolutePaths 面板数据源',
+    !index432.includes('absolutePaths:') && !index432.includes('absolutePathsPathOf'),
+    'index.js: 仍有 absolutePaths 面板数据源')
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

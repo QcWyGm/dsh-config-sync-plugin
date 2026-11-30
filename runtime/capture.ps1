@@ -83,23 +83,37 @@ $script:CmpDeep = [bool]$DeepVerify -or (Test-SyncToggle $T 'compare.deepVerify'
 $script:CmpFast = (Test-SyncToggle $T 'compare.fastPath') -and -not [bool]$DeepVerify
 $script:CmpFileCount = 0
 $script:CmpHashCount = 0
+# 0.4.32：混合快筛——低风险大文件按 mtime 快筛，小文本仍全量哈希
+$script:CmpHybrid = (Test-SyncToggle $T 'compare.hybridMode') -and -not [bool]$DeepVerify
+$script:CmpFastExts = @(Get-SyncToggleList $T 'compare.fastPathExts')
+$script:CmpFastSkipped = 0
 
 function Test-TreeFileChanged($srcInfo, $dstInfo) {
-  # $srcInfo / $dstInfo 都是 FileInfo（$dstInfo 为 $null 表示仓库里没有这个文件）
+  # 0.4.32：三级判定——size → 低风险大文件快筛 → 全量哈希。
+  # 丢内容风险集中在小文本配置（必须全量哈希），慢的根源是二进制/会话日志/大归档（mtime 随内容变，快筛够用）。
   $script:CmpFileCount++
   if ($null -eq $dstInfo) { return $true }
   if ($srcInfo.Length -ne $dstInfo.Length) { return $true }
+  # ① 旧全局快筛（仅显式 compare.fastPath 打开时生效，保留向后兼容）
   if ($script:CmpFast -and -not $script:CmpDeep) {
-    # 旧快筛路径（只有显式打开 compare.fastPath 才会进来）
     if ($srcInfo.LastWriteTimeUtc -le $dstInfo.LastWriteTimeUtc) { return $false }
   }
+  # ② 混合快筛（compare.hybridMode）：低风险大文件（扩展名在 fastPathExts 里）且 mtime 未变 → 跳过哈希
+  if ($script:CmpHybrid -and -not $script:CmpDeep) {
+    $ext = ([IO.Path]::GetExtension($srcInfo.FullName)).ToLowerInvariant()
+    if ($script:CmpFastExts -contains $ext -and $srcInfo.LastWriteTimeUtc -le $dstInfo.LastWriteTimeUtc) {
+      $script:CmpFastSkipped++
+      return $false
+    }
+  }
+  # ③ 其余（关键文本/配置/脚本 + 大小相同的普通文件）→ 全量哈希
   $script:CmpHashCount++
   return ((Get-NormalizedHash $srcInfo.FullName) -ne (Get-NormalizedHash $dstInfo.FullName))
 }
 
 function Get-TreeCmpSummary {
   $deep = if ($script:CmpFast) { '快筛（compare.fastPath 已开）' } else { '全量哈希' }
-  return ('文件比较（{0}）：比对 {1} 个，深哈希 {2} 个' -f $deep, $script:CmpFileCount, $script:CmpHashCount)
+  return ('文件比较（{0}）：比对 {1} 个，深哈希 {2} 个，快筛跳过 {3} 个' -f $deep, $script:CmpFileCount, $script:CmpHashCount, $script:CmpFastSkipped)
 }
 
 if (-not $NoResetNotices) { Reset-SyncNotices $DshHome 'capture' } else { Set-SyncNoticeContext $DshHome 'capture' }
@@ -1470,116 +1484,6 @@ if ($changed.Count -eq 0) {
 #    仓库里的配置本该只剩占位符；如果还留着「不属于任何已确认根」的绝对路径，
 #    换台机器 pull 下来就是一条死路径（比如 F:\workspace）。这里扫一遍记成清单，
 #    面板「本机路径」卡会把它列出来 —— 不拦提交，只让人看见。
-function Write-OutsideRootReport {
-  $rr = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
-  $norm = New-Object System.Collections.ArrayList
-  foreach ($v in @($rr.appRoot, $rr.dshHome, $rr.workspaceHome)) {
-    if ($v) { [void]$norm.Add((([string]$v).Replace('\', '/').TrimEnd('/')).ToLowerInvariant()) }
-  }
-  if ($rr.custom) {
-    if ($rr.custom -is [System.Collections.IDictionary]) {
-      foreach ($k in @($rr.custom.Keys)) {
-        $v = [string]$rr.custom[$k]
-        if ($v) { [void]$norm.Add(($v.Replace('\', '/').TrimEnd('/')).ToLowerInvariant()) }
-      }
-    } else {
-      foreach ($p in @($rr.custom.PSObject.Properties)) {
-        $v = [string]$p.Value
-        if ($v) { [void]$norm.Add(($v.Replace('\', '/').TrimEnd('/')).ToLowerInvariant()) }
-      }
-    }
-  }
-  $seen = @{}
-  $items = New-Object System.Collections.ArrayList
-  # 上限由 limits.outsideRootMaxConf / limits.outsideRootMaxData 控制（0.4.27 写死 50/30 且超出静默丢弃）
-  $maxConf = Get-SyncToggleNum $T 'limits.outsideRootMaxConf'
-  $maxData = Get-SyncToggleNum $T 'limits.outsideRootMaxData'
-  $nDropped = 0
-  # 分两类统计：
-  #   config —— 真正要跟着机器走的配置（settings/profile/skills/presets/prompt/顶层 json）
-  #   data   —— 工作区与会话的登记/缓存（workspace-registry、session-index、session_projcache）
-  #            这些路径换机器后必须被改成本机对应目录，否则工作区打不开、历史会话回不到正确目录，
-  #            所以它们同样要报，只是归到「数据」一组，别和配置混在一起。
-  # 会话日志（zstd）和附件（blob）是二进制，不参与文本匹配。
-  $confTop = @('settings', 'profile', 'skills', 'presets', 'prompt', 'local-plugins', 'plugin')
-  $dataTop = @('workspace', 'conversations')
-  $files = @(Get-TreeFiles -Root $RepoRoot -Quiet |
-    Where-Object {
-      $rel0 = $_.FullName.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
-      (($confTop -contains ($rel0 -split '/')[0]) -or ($dataTop -contains ($rel0 -split '/')[0]) -or ($rel0 -notmatch '/')) -and
-      $rel0 -notmatch 'node_modules' -and
-      $_.Length -lt 4194304 -and
-      ($_.Extension -eq '.json' -or $_.Extension -eq '.jsonc' -or $_.Extension -eq '.yml' -or $_.Extension -eq '.yaml')
-    })
-  $nConf = 0
-  $nData = 0
-  foreach ($f in $files) {
-    $txt = ''
-    try { $txt = [IO.File]::ReadAllText($f.FullName) } catch { continue }
-    $rel = $f.FullName.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
-    $scope = if ($dataTop -contains ($rel -split '/')[0]) { 'data' } else { 'config' }
-    foreach ($m in [regex]::Matches($txt, '[A-Za-z]:[\\/][^"\s,;:}{\[\]]+')) {
-      $raw = $m.Value
-      $p = $raw.Replace('\', '/')
-      if ($p -match '://') { continue }   # s://1v3.apiipu.com 这种是正则把协议头当成了盘符
-      $pn = $p.ToLowerInvariant()
-      $inside = $false
-      foreach ($r in $norm) { if ($r -and ($pn -eq $r -or $pn.StartsWith($r + '/') -or $pn.StartsWith($r + '\'))) { $inside = $true; break } }
-      if ($inside) { continue }
-      $key = $rel + '|' + $pn
-      if ($seen.ContainsKey($key)) { continue }
-      if ($scope -eq 'config' -and $nConf -ge $maxConf) { $nDropped++; continue }
-      if ($scope -eq 'data' -and $nData -ge $maxData) { $nDropped++; continue }
-      $seen[$key] = $true
-      [void]$items.Add([pscustomobject][ordered]@{ file = $rel; path = $p; scope = $scope })
-      if ($scope -eq 'config') { $nConf++ } else { $nData++ }
-    }
-  }
-  $reportPath = Join-Path $DshHome 'config-sync-absolute-paths.json'
-  if ($items.Count -eq 0) {
-    if (Test-Path -LiteralPath $reportPath) { try { Remove-Item -LiteralPath $reportPath -Force } catch { } }
-    return
-  }
-  # 记下「这份配置是哪台机器写的、写它时各根是什么值」：面板靠它判断这份清单该不该在本机显示，
-  # 也靠对方的根值把远端的绝对路径映射成本机路径（推荐地址就是这么算出来的）。
-  $machine = ''
-  try { $machine = [string]$env:COMPUTERNAME } catch { }
-  $customOut = [ordered]@{}
-  if ($rr.custom) {
-    if ($rr.custom -is [System.Collections.IDictionary]) {
-      foreach ($k in @($rr.custom.Keys)) { $customOut[[string]$k] = [string]$rr.custom[$k] }
-    } else {
-      foreach ($pp in @($rr.custom.PSObject.Properties)) { $customOut[[string]$pp.Name] = [string]$pp.Value }
-    }
-  }
-  $obj = [ordered]@{
-    at = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
-    machine = $machine
-    roots = [ordered]@{
-      appRoot = [string]$rr.appRoot
-      dshHome = [string]$rr.dshHome
-      workspaceHome = [string]$rr.workspaceHome
-      custom = $customOut
-    }
-    total = $items.Count
-    totalConfig = $nConf
-    totalData = $nData
-    truncated = ($nDropped -gt 0)
-    dropped = $nDropped
-    items = @($items)
-  }
-  [IO.File]::WriteAllText($reportPath, ($obj | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
-  Warn ("有 {0} 处绝对路径不在任何已确认根下（配置 {1} 处、工作区与会话 {2} 处）：换机器拉取时面板会逐条给出推荐目录。" -f $items.Count, $nConf, $nData)
-  if ($nDropped -gt 0) {
-    Warn ("  另有 {0} 处因清单上限（配置 {1} / 数据 {2}）未列出，可调高 limits.outsideRootMaxConf / limits.outsideRootMaxData。" -f $nDropped, $maxConf, $maxData)
-    Add-SyncNotice -Kind 'skipped' -Path 'config-sync-absolute-paths.json' -Reason ('清单上限（配置 {0} / 数据 {1}）截断，另有 {2} 处未列出' -f $maxConf, $maxData, $nDropped)
-  }
-  Warn ("  清单：" + $reportPath + "（面板「本机路径」卡会列出来）")
-  foreach ($it in @($items | Select-Object -First 5)) { Warn ("  - " + $it.file + " → " + $it.path) }
-  if ($items.Count -gt 5) { Warn ("  …还有 " + ($items.Count - 5) + " 处") }
-}
-
-Write-OutsideRootReport
 
 # 0.4.28（issue #3）：把本轮因「路径过长 / 枚举失败」跳过的目录写成 skipped notice，
 # 面板与退出小结里能看见，而不是让它们静默地没同步。放在最后：所有枚举都跑完了。
