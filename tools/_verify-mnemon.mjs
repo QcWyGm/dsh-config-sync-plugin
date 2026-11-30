@@ -166,6 +166,12 @@ try {
         check('JSON 真实 A DSH_HOME → B DSH_HOME（无 A 路径、无裸 {{DSH_HOME}}）',
           bDsh.includes('homeB') && !bDsh.includes('homeA') &&
           !/\{\{DSH_HOME\}\}(?![\/\\])/.test(bDsh), bDsh.trim())
+        // B2-hotfix：展开后的 JSON 必须仍合法。0.4.33 之前 apply 用 .Replace('\\','/')
+        // 展开 DSH_HOME（PS 单引号里是两个反斜杠，.NET Replace 不匹配单反斜杠），
+        // 本机路径 C:\Users\... 原样写进 JSON → "\U" 非法转义 → 记忆/技能 JSON 全部损坏。
+        let bDshParsed = true
+        try { JSON.parse(bDsh) } catch (e) { bDshParsed = false }
+        check('DSH_HOME 展开后 JSON 仍合法（无 Bad escaped character）', bDshParsed, bDsh.trim())
 
         // C：字面 token 保持
         const bMd = readText(join(s1.appB, 'mnemon', 'documents', 'notes', 'readme.md'))

@@ -277,6 +277,12 @@ pwsh -File runtime\sync.ps1 pull `
 
 「插件更新」卡新增一行 **npm 下载路径**，直接显示实际兜底地址（国内镜像 `registry.npmmirror.com` + 官方 `registry.npmjs.org` 两个源）。GitHub release 整段不通时（国内常见），更新包会自动兜底从 npm 下载；仍按 `version.json` 里的权威 sha256 校验，换源不放宽校验。两个源互为备份：镜像首发同步窗口期会短暂 404，官方源随即兜上。实测 npm tarball 与 GitHub release tgz 是同一份产物、sha256 完全一致。
 
+### 0.4.34：修复记忆 / 技能管理 JSON 损坏（DSH_HOME 展开反斜杠 bug）
+
+0.4.33 发布后另一台机器报「runtime memories.json is unreadable: Bad escaped character in JSON at position 1077」、技能管理变空白。根因：apply 展开 {{DSH_HOME}} / {{WORKSPACE_HOME}} token 时用了 .Replace('\\','/')——PowerShell 单引号里这是两个反斜杠，.NET String.Replace 按字面匹配，单反斜杠路径不会被替换，本机 C:\Users\... 原样写进 JSON，变成非法转义 \U。仓库里 94 个含 token 的文件全部受影响，memories.json / evals.json / ledger.json（技能管理数据）首当其冲。
+
+修复：两处展开改用 ConvertTo-FwdPath（内部单反斜杠替换，已验证）。_verify-mnemon 新增「DSH_HOME 展开后 JSON 仍合法（无 Bad escaped character）」断言，selftest 新增源码级断言防止双反斜杠 Replace 再次混入。全套验证：selftest 451 OK / 0 X / 0 SKIP；_verify-mnemon 19/19、_verify-generic 19/19。
+
 ### 0.4.33：PS 5.1 兼容性 hotfix
 
 0.4.32 发布后另一台机器拉取报错并自动回滚。根因：0.4.31 增加落地校验时用了 `Split-Path -Extension`——这是 PowerShell 7 专有参数，PS 5.1（多数机器的默认 PowerShell）不支持，会把整轮 apply 打断在 `Invoke-PullContentVerify`，报「找不到与参数名称 Extension 匹配的参数」。本机开发用 PS 5.1 却没触发，是因为本机没有对应的 plugin-data 槽结构走到那个分支。

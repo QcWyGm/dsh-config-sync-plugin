@@ -101,13 +101,13 @@ function Expand-AppRoot([string]$text, [string]$rootFwd) {
   # 宿主解析 YAML 直接 fatal；pnpm-lock.yaml 也会和 package.json 的 specifier 对不上）
   if ($text.Contains($AppRootToken)) { $text = $text.Replace($AppRootToken, $rootFwd) }
   if ($text.Contains($WorkspaceHomeToken)) {
-    $wsFwd = $WorkspaceHome.Replace('\\', '/').TrimEnd('/')
+    $wsFwd = ConvertTo-FwdPath ([string]$WorkspaceHome)
     $text = $text.Replace($WorkspaceHomeToken, $wsFwd)
   }
   # 0.4.24：windows-mcp-bridge command 里的 {{DSH_HOME}} → 本机 .dsh 路径。
   # capture 侧 Set-AppRootToken 已把旧机 DSH_HOME token 化，这里必须展开，否则桥行留裸占位符。
   if ($text.Contains($DshHomeToken)) {
-    $dshFwd = ([string]$DshHome).Replace('\\', '/').TrimEnd('/')
+    $dshFwd = ConvertTo-FwdPath ([string]$DshHome)
     $text = $text.Replace($DshHomeToken, $dshFwd)
   }
   # 再兜底老仓库里没迁移过的盘符绝对路径

@@ -257,6 +257,12 @@ Two display fixes on top of 0.3.77:
 
 The "Plugin update" card now shows an **npm download URL** line with the actual fallback addresses (domestic mirror `registry.npmmirror.com` + official `registry.npmjs.org`). When the GitHub release download is unreachable (common in mainland China), the update package automatically falls back to npm. It is still verified against the authoritative sha256 in `version.json` — switching source never relaxes verification. The two sources back each other up: the mirror can briefly 404 during its first-sync window, and the official source takes over. The npm tarball is byte-identical to the GitHub release tgz (same sha256).
 
+### 0.4.34: fix corrupted memory / skill JSON (DSH_HOME backslash bug)
+
+After 0.4.33 shipped another machine reported "runtime memories.json is unreadable: Bad escaped character in JSON at position 1077" and the skill manager went blank. Root cause: apply expanded {{DSH_HOME}} / {{WORKSPACE_HOME}} tokens with .Replace('\\','/') — in PowerShell single quotes that is two backslashes, .NET String.Replace matches literally, so single-backslash paths were not converted and C:\Users\... was written into JSON as an invalid \U escape. All 94 token-bearing files in the repo were affected; memories.json / evals.json / ledger.json (skill-manager data) were hit first.
+
+Fix: both expansion sites now use ConvertTo-FwdPath (single-backslash replacement, verified). _verify-mnemon gains a "DSH_HOME expansion stays valid JSON (no Bad escaped character)" assertion and selftest gains a source-level guard so the double-backslash Replace cannot return. Full verification: selftest 451 OK / 0 X / 0 SKIP; _verify-mnemon 19/19, _verify-generic 19/19.
+
 ### 0.4.33: PowerShell 5.1 compatibility hotfix
 
 After 0.4.32 shipped, another machine hit a pull error and auto-rolled-back. Root cause: the landing verification added in 0.4.31 used `Split-Path -Extension`, a PowerShell 7-only parameter that PS 5.1 (the default PowerShell on most machines) does not support. It aborted the whole apply inside `Invoke-PullContentVerify` with "A parameter cannot be found that matches parameter name 'Extension'". The dev machine uses PS 5.1 too but never hit it because its plugin-data slot layout never reached that branch.

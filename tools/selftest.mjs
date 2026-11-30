@@ -2163,6 +2163,17 @@ console.log('== 0.4.32：移除绝对路径清单 + 大文件快筛（源码级�
     check(`${f} 无 PS7-only 的 Split-Path 参数（PS 5.1 兼容）`, !ps7Only.test(src),
       `${f}: 含 Split-Path -Extension/-NoQualifier/-Resolve，PS 5.1 会报「找不到参数」`)
   }
+  // 0.4.34 hotfix：apply.ps1 展开 {{DSH_HOME}}/{{WORKSPACE_HOME}} 时误用 .Replace('\\','/')
+  // （PS 单引号里是两个反斜杠，.NET Replace 按字面匹配，单反斜杠路径不会被换），
+  // 本机 C:\Users\... 原样写进 JSON → "\U" 非法转义 → memories.json / evals.json / ledger.json 损坏、
+  // 技能管理空白。必须走 ConvertTo-FwdPath（内部单反斜杠替换）。
+  const applySrc = readFileSync(join(pluginRootSelf, 'runtime', 'apply.ps1'), 'utf8')
+  const badWsFwd = "$wsFwd = $WorkspaceHome.Replace('\\\\', '/')"
+  const badDshFwd = "$dshFwd = ([string]$DshHome).Replace('\\\\', '/')"
+  check('apply.ps1 展开 HOME token 用 ConvertTo-FwdPath（无双反斜杠 Replace bug）',
+    applySrc.includes('ConvertTo-FwdPath ([string]$DshHome)') && applySrc.includes('ConvertTo-FwdPath ([string]$WorkspaceHome)') &&
+    !applySrc.includes(badWsFwd) && !applySrc.includes(badDshFwd),
+    'apply.ps1: HOME token 展开仍用双反斜杠 Replace，会把单反斜杠路径写进 JSON 造成非法转义')
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')
