@@ -45,6 +45,19 @@ $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
 
+# ---------- 高级开关（0.4.28） ----------
+$T = Get-SyncToggles $DshHome
+
+# 是否允许越过「云端领先就停」这道闸。
+# 0.4.27 面板链路上 post-exit.ps1 把 Force 硬编码成 $true，等于这道闸永远失效：
+# 镜像删除可能清掉云端独有文件，而会话/附件是不可再生的。
+# 0.4.28 起 post-exit 只在 safety.forceOverride 打开时才传 Force；这里再读一次开关，
+# 让「只改开关、不改命令行」也能生效。命令行显式 -Force 仍然最高优先级（运维手动越过）。
+$forceOverride = [bool]$Force -or (Test-SyncToggle $T 'safety.forceOverride')
+if ($Force -and -not (Test-SyncToggle $T 'safety.forceOverride')) {
+  Warn '本次带 -Force（命令行显式指定），已按显式越过处理；safety.forceOverride 只影响面板默认'
+}
+
 # 本动作的未同步清单从这里起算（pull 也要清：上一轮 push 的清单不能挂到这次拉取头上）
 Reset-SyncNotices $DshHome $Action
 
@@ -447,7 +460,17 @@ function New-ConflictReport([string]$RemoteRef, [string]$HeadBefore) {
       $dst = Join-Path $localDir $rel
       New-Item -ItemType Directory -Path (Split-Path -Parent $dst) -Force | Out-Null
       Copy-Item -LiteralPath $full -Destination $dst -Force
-      try { $localSaved = ((Get-Item -LiteralPath $dst -Force).Length -eq $localSize) } catch { $localSaved = $false }
+      # 0.4.27 只比长度：同长度的不同内容照样算「备份成功」，冲突清单里写 localSaved=true，
+      # 用户选「用本机」时拿回来的却是坏副本。0.4.28 起 safety.conflictBackupHash（默认开）改比哈希。
+      if (Test-SyncToggle $T 'safety.conflictBackupHash') {
+        try {
+          $h1 = (Get-FileHash -LiteralPath $full -Algorithm SHA256).Hash
+          $h2 = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+          $localSaved = ($h1 -eq $h2)
+        } catch { $localSaved = $false }
+      } else {
+        try { $localSaved = ((Get-Item -LiteralPath $dst -Force).Length -eq $localSize) } catch { $localSaved = $false }
+      }
       if (-not $localSaved) { Warn ('本机副本备份校验失败：' + $rel + '（这一项只能用云端副本）') }
     }
     $remoteSize = 0
@@ -827,7 +850,7 @@ if ($Action -eq 'push') {
     }
     Initialize-RepoIfNeeded
   }
-  if ((Test-DshRunning) -and (-not $Force)) {
+  if ((Test-DshRunning) -and (-not $forceOverride)) {
     Warn "检测到 DeepSeek Harness 在运行：capture 可能抓到写了一半的配置"
     Warn "建议完全退出（含托盘）后重跑；确认要继续可加 -Force"
     Die "已停止（未抓取、未提交）。"
@@ -848,22 +871,39 @@ if ($Action -eq 'push') {
       Warn "推送前 fetch 失败（网络/地址问题）：继续按无更新处理，但若另一台机器刚推过，本次镜像删除可能覆盖它的改动"
     }
   }
-  if ($behindCheck -gt 0 -and -not $Force) {
+  if ($behindCheck -gt 0 -and -not $forceOverride) {
     Warn ("云端比本机领先 {0} 个提交：先拉取（pwsh -File sync.ps1 pull），否则 capture 的镜像删除会把云端独有的文件从仓库删掉。" -f $behindCheck)
-    Die "已停止（未抓取、未提交、未推送）。确认要覆盖云端请加 -Force。"
+    Die "已停止（未抓取、未提交、未推送）。确认要覆盖云端请加 -Force（或打开 safety.forceOverride）。"
   } elseif ($behindCheck -gt 0) {
     Warn ("云端比本机领先 {0} 个提交（-Force 已越过检查）：镜像删除可能清掉云端独有文件，会话/附件不可再生，请确认。" -f $behindCheck)
   }
   $captureArgs = @{ RepoRoot = $RepoRoot; DshHome = $DshHome; ProfileName = $ProfileName; AppRoot = $AppRoot; WorkspaceHome = $WorkspaceHome; NoResetNotices = $true }
   if ($WorkspaceOnly) { $captureArgs['WorkspaceOnly'] = $true }
   if ($SkipWorkspace) { $captureArgs['SkipWorkspace'] = $true }
-  if ($DeepVerify) { $captureArgs['DeepVerify'] = $true }
+  # 0.4.28：compare.deepVerify 打开时即使没传 -DeepVerify 也走全量哈希；
+  # 快筛（size+mtime）会漏掉"同大小且 mtime 不比仓库新"的改动（git checkout / robocopy /COPY:DAT
+  # / 还原备份 / 跨机拷贝都会保留时间戳），实测 4 字节用例直接判"未变更"。
+  if ($DeepVerify -or (Test-SyncToggle $T 'compare.deepVerify')) { $captureArgs['DeepVerify'] = $true }
   & (Join-Path $PSScriptRoot 'capture.ps1') @captureArgs
   if ($LASTEXITCODE -ne 0) { Die "capture.ps1 未正常结束，已停止（未提交）。" }
 
   Say ""
   Say "== 提交 =="
   Initialize-CommitIdentity
+  # 0.4.28（issue #3）：进 git add 之前先探一次远端凭据。
+  # 没有凭据的机器上，git 会为输用户名去开控制台设备 CON；进程没有 console 时
+  # Git for Windows 会在仓库根目录留下一个叫 CON 的普通文件，之后 `git add -A` 直接报
+  # `fatal: unable to stat 'CON'`，把后续所有 push 卡死在提交阶段。
+  # 这里先探：探不通就明确报「本机缺凭据」并停下（此时索引还没动，仓库仍干净），
+  # 顺手清掉历史遗留的 CON。探测本身只读，不会写本地 refs。
+  $authProbe = Test-GitRemoteAuth -RepoRoot $RepoRoot -GitExe $git
+  if (@($authProbe.Purged).Count -gt 0) {
+    Warn ('已清掉仓库根目录的遗留设备名文件：{0}（它会让 git add 直接失败）' -f (@($authProbe.Purged) -join ', '))
+  }
+  if (-not $authProbe.Skipped -and -not $authProbe.Ok) {
+    Warn ('远端凭据探测失败：' + [string]$authProbe.Reason)
+    Die ("已停止（未提交、未推送）。本机连不上云端仓库：" + (Get-RemoteAuthHint (Get-GitText 'remote get-url origin').Text) + "。配好凭据后重跑即可，本机改动都还在。")
+  }
   # 0.4.19：与 push 同款 cmd 转发。本脚本 ErrorActionPreference=Stop，git add 偶尔往 stderr 写
   # advice/告警时会被包成 NativeCommandError 直接中断——且发生在 add 之后 commit 之前，索引留半截。
   & "$env:ComSpec" /c ('"' + $git + '" -C "' + $RepoRoot + '" add -A 2>&1') | Out-Null
@@ -1083,8 +1123,8 @@ if ($Action -eq 'push') {
 # ---------- pull ----------
 Initialize-RepoIfNeeded
 Test-PullPreflight
-if ((Test-DshRunning) -and (-not $Force)) {
-  Die "DeepSeek Harness 仍在运行。请完全退出（含托盘）后重跑，或加 -Force 强制继续。"
+if ((Test-DshRunning) -and (-not $forceOverride)) {
+  Die "DeepSeek Harness 仍在运行。请完全退出（含托盘）后重跑，或加 -Force 强制继续（面板里对应 safety.forceOverride）。"
 }
 Say ""
 Say "== 拉取 =="
@@ -1220,7 +1260,9 @@ if ($SkipWorkspace) { $applyArgs['SkipWorkspace'] = $true }
 if ($SkipInstall) { $applyArgs['SkipInstall'] = $true }
 # AllowVersionDrift 已废弃；apply.ps1 从 0.4.10 起忽略版本差异门控，这里仅为兼容旧调用继续透传
 if ($AllowVersionDrift) { $applyArgs['AllowVersionDrift'] = $true }
-if ($Force) { $applyArgs['Force'] = $true }
+# 0.4.28：apply 的 Force 语义是「DSH 还开着也允许落地」。这条不受 safety.forceOverride 影响——
+# 拉取本身已经过了上面的运行检查，落地阶段再拦一次只会让 pull 半途而废。
+if ($forceOverride) { $applyArgs['Force'] = $true }
 & (Join-Path $PSScriptRoot 'apply.ps1') @applyArgs
 # apply 成功才算这次拉取生效：记下同步时间，面板据此把「本机待推送」清零
 if ($LASTEXITCODE -eq 0) { Write-SyncState 'pull' }

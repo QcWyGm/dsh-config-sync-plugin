@@ -1,0 +1,422 @@
+# 高级开关
+
+dsh-config-sync 的全部行为开关：8 类，42 项。
+
+**唯一定义源是 [`toggles-schema.json`](../toggles-schema.json)** —— 本文档由它生成（`node tools/gen-toggles-doc.mjs`），面板那一节也由它生成。改 schema、重新生成，两边就不会漂。
+
+生效值存在 `~/.dsh/config-sync-toggles.json`，只写与默认不同的项。
+标 **随同步** 的项在推送时导出到 `<仓库>/settings/config-sync-toggles.json`，拉取时合并回本机，两台机器最后拿到同一套策略。标 **仅本机** 的项是本机自己的决定，不跨机。
+
+## 怎么改
+
+1. 打开面板 → 点页头右上角 **高级开关**（固定在那里，滚动时始终可见）→ 弹出弹窗。
+2. 改需要改的。每行有标签、一行说明和 ⚠ 后果行。
+3. **保存** 写 `config-sync-toggles.json`；随同步的项同时立刻写进仓库，另一台机器下次拉取就拿到。
+4. **取消** 丢弃草稿。**恢复默认** 填回出厂值 —— 出厂默认值本身就是「两台机器完全一致」该取的取值。两者都还要点保存才生效。
+
+改动在下次 capture / apply / restore 时生效。不用重启，面板里也不会有同步阻塞动作。
+
+## compare · 变更检测
+
+决定「本机文件到底算不算变了」。这里关错，改动就永远进不了仓库 —— 这是漏同步的第一大来源，**不要动**。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `compare.deepVerify` | bool | 开 | — | **随同步** |
+| `compare.fastPath` | bool | 关 | — | **随同步** |
+| `compare.binaryRawHash` | bool | 开 | — | **随同步** |
+| `compare.binaryExts` | list | 28 项 | — | **随同步** |
+
+### `compare.deepVerify` — 全量内容哈希比对
+
+- **作用**：每个文件都算归一化哈希再比，不再靠「大小 + 修改时间」猜。
+- **⚠ 风险（反着设会怎样）**：关掉后回到 size+mtime 快筛：源文件与仓库同大小、且源 mtime 不比仓库新时，内容不同的改动会被判成「未变更」，永远不写仓库（git checkout、robocopy /COPY:DAT、rsync -t、还原备份都会造成这种 mtime）。
+- **生效位置**：`capture.ps1 Test-TreeFileChanged`
+
+### `compare.fastPath` — 允许 size+mtime 快筛
+
+- **作用**：只在「全量内容哈希比对」关掉时才生效。大仓库靠它提速。
+- **⚠ 风险（反着设会怎样）**：打开即接受漏同步风险：同大小 + 旧 mtime 的改动不会进仓库。两机要求完全一致时不要开。
+- **生效位置**：`capture.ps1 Test-TreeFileChanged`
+
+### `compare.binaryRawHash` — 二进制按原始字节哈希
+
+- **作用**：命中二进制扩展名的文件直接对原始字节算 SHA256，不做 UTF-8 解码与 CRLF 归一。
+- **⚠ 风险（反着设会怎样）**：关掉后 .zstd 会话日志会被当文本解码：实测两个只差 1 个非法 UTF-8 字节的文件，归一化后哈希完全相同 → 判为未变更、静默丢事件。本机会话目录 405 个文件全是 .zstd。
+- **生效位置**：`capture.ps1 Get-NormalizedHash`
+
+### `compare.binaryExts` — 二进制扩展名清单
+
+- **作用**：命中这些扩展名的文件走原始字节比较与字节保真拷贝。一行一个。
+- **⚠ 风险（反着设会怎样）**：漏掉 .zstd 这类压缩流会让哈希失真；漏掉图片/字体等会让文本归一化破坏文件。
+- **生效位置**：`capture.ps1 Get-NormalizedHash / CopyTrackedTokens / NormalizeTree`
+
+## mirror · 镜像删除
+
+「本机没有的，仓库里也删掉」。**这是唯一会销毁云端副本的一组**，7 项默认全关。要两台机器完全一致时，先把它们保持关闭：先确认内容都推上去了，再考虑逐个打开。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `mirror.workspace` | bool | 关 | — | **随同步** |
+| `mirror.session` | bool | 关 | — | **随同步** |
+| `mirror.skills` | bool | 关 | — | **随同步** |
+| `mirror.pluginData` | bool | 关 | — | **随同步** |
+| `mirror.extra` | bool | 关 | — | **随同步** |
+| `mirror.respectRules` | bool | 开 | — | **随同步** |
+| `mirror.deleteCloud` | bool | 关 | — | **随同步** |
+
+### `mirror.workspace` — 工作区资料镜像删除
+
+- **作用**：仓库 workspace\<槽>\ 下本机不存在的文件 / 整槽删掉。
+- **⚠ 风险（反着设会怎样）**：打开后，本机某个文件变大超过 100MB、或命中忽略规则时，它会被当成「本机已删除」，仓库里的旧副本被清掉；另一台机器随后拉取就永久失去这份内容。
+- **生效位置**：`capture.ps1 工作区块`
+
+### `mirror.session` — 会话记录镜像删除
+
+- **作用**：仓库 conversations\ 下本机不存在的会话文件删掉。
+- **⚠ 风险（反着设会怎样）**：会话目录本来就被「未勾选同步」「映射失败」过滤过，打开后这些被过滤掉的会话在仓库里的副本会被删；会话不可再生。
+- **生效位置**：`capture.ps1 会话块 541-548`
+
+### `mirror.skills` — Skills 镜像删除
+
+- **作用**：仓库 skills\ 下本机不存在的 Skill 目录删掉。
+- **⚠ 风险（反着设会怎样）**：一台机器上临时改名/移动 Skill，就会把云端那份删掉，另一台机器拉取后这个 Skill 消失。
+- **生效位置**：`capture.ps1 Sync-SkillsCapture`
+
+### `mirror.pluginData` — 插件数据镜像删除
+
+- **作用**：仓库 plugin-data\<槽>\ 下本机不存在的文件删掉。
+- **⚠ 风险（反着设会怎样）**：命中排除名单、超过体积上限、被凭据嗅探挡下的文件都会「看起来不存在」，旧实现只判源路径存在就删，会连带删掉云端唯一副本。
+- **生效位置**：`capture.ps1 插件数据块`
+
+### `mirror.extra` — 额外路径镜像删除
+
+- **作用**：仓库 extra\<项>\ 下本机不存在的文件删掉。
+- **⚠ 风险（反着设会怎样）**：与插件数据同理：被规则挡掉的文件会被当成已删除。
+- **生效位置**：`capture.ps1 额外路径块`
+
+### `mirror.respectRules` — 被规则挡掉的不算删除
+
+- **作用**：镜像删除前先确认这个文件是「真不在本机」，而不是被忽略清单、体积上限或凭据嗅探挡下。
+- **⚠ 风险（反着设会怎样）**：关掉就回到旧行为：只要源路径不存在就删仓库副本，无法区分「用户删了」和「规则挡住了」。
+- **生效位置**：`capture.ps1 各镜像删除分支`
+
+### `mirror.deleteCloud` — 取消勾选时删云端副本
+
+- **作用**：「同步内容」里取消勾选某一组/某一项时，是否顺手删掉仓库里那份。
+- **⚠ 风险（反着设会怎样）**：这是破坏性选项：取消勾选本意是「暂时不同步」，打开后会变成「立刻删掉云端」。删了不可逆。
+- **生效位置**：`dsh-sync-common.ps1 Test-SyncDeleteCloud`
+
+## limits · 范围与上限
+
+枚举深度、文件条数、报告条数。0.4.27 之前超限是静默的：文件没进仓库，面板也不说。现在每一条超限都会写一条「被规则跳过」提示，但**文件仍然进不来** —— 所以条数够不够要自己看提示。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `limits.pluginDataMaxFiles` | number | 4000 | 100–200000 | **随同步** |
+| `limits.pluginDataMaxDepth` | number | 8 | 1–32 | **随同步** |
+| `limits.truncationNotice` | bool | 开 | — | **随同步** |
+| `limits.outsideRootMaxConf` | number | 50 | 5–1000 | **随同步** |
+| `limits.outsideRootMaxData` | number | 30 | 5–1000 | **随同步** |
+| `limits.defaultWorkspaceFiles` | bool | 关 | — | **随同步** |
+| `limits.sessionProjcache` | bool | 关 | — | **随同步** |
+
+### `limits.pluginDataMaxFiles` — 插件数据单槽文件上限
+
+- **作用**：每个插件目录最多收多少个文件。
+- **⚠ 风险（反着设会怎样）**：到顶后旧实现直接 return，不 Warn、不记 notice、manifest 里也没有字段 —— 超出的文件无声丢失。现在到顶会记一条 skipped 提示，但文件仍然进不来。
+- **生效位置**：`dsh-sync-common.ps1 Get-PluginDataFiles`
+
+### `limits.pluginDataMaxDepth` — 插件数据目录深度上限
+
+- **作用**：递归枚举插件目录的最大层数。
+- **⚠ 风险（反着设会怎样）**：超过深度的文件不进来，且旧实现同样静默。深层目录（缓存/会话/blob）本身也常在排除名单里。
+- **生效位置**：`dsh-sync-common.ps1 Get-PluginDataFiles`
+
+### `limits.truncationNotice` — 截断时记一条提示
+
+- **作用**：枚举到上限、报告条数到上限时写一条 skipped 提示，而不是静默丢弃。
+- **⚠ 风险（反着设会怎样）**：关掉就回到「什么都没发生」的状态：文件没同步，面板也不说，只能靠对账发现。
+- **生效位置**：`dsh-sync-common.ps1 / capture.ps1`
+
+### `limits.outsideRootMaxConf` — 根外绝对路径报告上限（配置类）
+
+- **作用**：config-sync-absolute-paths.json 里配置类最多记多少条。
+- **⚠ 风险（反着设会怎样）**：超出直接 continue，不提示；换机器后这些路径不会被提醒要改。
+- **生效位置**：`capture.ps1 Write-OutsideRootReport`
+
+### `limits.outsideRootMaxData` — 根外绝对路径报告上限（数据类）
+
+- **作用**：同上，数据类（workspace / conversations）。
+- **⚠ 风险（反着设会怎样）**：同上。
+- **生效位置**：`capture.ps1 Write-OutsideRootReport`
+
+### `limits.defaultWorkspaceFiles` — 默认工作区资料也同步
+
+- **作用**：默认工作区（default-workspace）的资料文件是否也进仓库。
+- **⚠ 风险（反着设会怎样）**：默认工作区目录名由本机 WorkspaceHome 绝对路径编码而来，两台机器天然不同，同步过去会得到一个「文件在、但 DSH 按自己的编码找不到」的目录。要两机资料完全一致才需要开。
+- **生效位置**：`capture.ps1 工作区块 / apply.ps1`
+
+### `limits.sessionProjcache` — 同步会话投影缓存
+
+- **作用**：storages\session_projcache\sessions 是否随配置同步并还原。
+- **⚠ 风险（反着设会怎样）**：打开会把 A 机的 token 计量状态带到 B 机，B 机的 compaction 可能不触发，长会话直接 context overflow。所以默认不同步。
+- **生效位置**：`capture.ps1 会话块 / apply.ps1 会话还原`
+
+## restore · 备份还原
+
+「还原备份」能不能真把同步前的配置写回去。0.4.27 实测：一份 680 个文件的快照只还原了 21 个（3.1%），且零内容校验。这里的默认值全部是「尽量还原 + 写完逐个校验」。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `restore.snapshotTypeGuard` | bool | 开 | — | 仅本机 |
+| `restore.skills` | bool | 开 | — | **随同步** |
+| `restore.presets` | bool | 开 | — | **随同步** |
+| `restore.pluginData` | bool | 开 | — | **随同步** |
+| `restore.extra` | bool | 开 | — | **随同步** |
+| `restore.mnemon` | bool | 开 | — | **随同步** |
+| `restore.rollbackToPoint` | bool | 关 | — | 仅本机 |
+| `restore.verifyAfterWrite` | bool | 开 | — | **随同步** |
+| `restore.settingsSelfBackup` | bool | 开 | — | **随同步** |
+| `restore.pruneBackup` | bool | 开 | — | **随同步** |
+
+### `restore.snapshotTypeGuard` — 校验快照类型
+
+- **作用**：只接受 profile 类快照（package.json 里 name 是 dsh-profile-* 或带 dsh.profile），插件快照直接拒绝。
+- **⚠ 风险（反着设会怎样）**：关掉后 restore.ps1 不指定 -BackupDir 时会取最新一份：本机 41 份备份里 30 份是插件快照，实测会选中 plugin-0.4.27-20261128-175903，把 profile\package.json 的 23 个依赖写成 1 个空依赖、cordis.patch.yml 从 30310 B 写成 862 B，并搬走 34 个文件。
+- **生效位置**：`restore.ps1 来源选择`
+
+### `restore.skills` — 还原 Skills
+
+- **作用**：把备份里的 skills\ 写回 <DshHome>\skills。
+- **⚠ 风险（反着设会怎样）**：旧版完全没有这条路径：备份里 184 个 skills 文件一个都还原不了。
+- **生效位置**：`restore.ps1 还原段`
+
+### `restore.presets` — 还原 Agent 预设
+
+- **作用**：把备份里的 presets\ 写回 <DshHome>\.agent-presets。
+- **⚠ 风险（反着设会怎样）**：同上，旧版无入口。
+- **生效位置**：`restore.ps1 还原段`
+
+### `restore.pluginData` — 还原插件数据
+
+- **作用**：把备份里的 plugin-data-*\ 写回对应插件目录。
+- **⚠ 风险（反着设会怎样）**：旧版无入口：本机一份快照里 467 个插件数据文件（含 308 个 doubao-browser-profile）全都还原不了。
+- **生效位置**：`restore.ps1 还原段`
+
+### `restore.extra` — 还原额外路径
+
+- **作用**：把备份里 extra\ 的内容写回 config-sync-extra.json 登记的路径。
+- **⚠ 风险（反着设会怎样）**：旧版无入口。
+- **生效位置**：`restore.ps1 还原段`
+
+### `restore.mnemon` — 还原记忆数据
+
+- **作用**：把备份里的 mnemon-old\ 写回 <AppRoot>\mnemon。
+- **⚠ 风险（反着设会怎样）**：面板与 post-exit 从来不传 -WithMnemon，所以旧版这份数据永远还原不了。
+- **生效位置**：`restore.ps1 -WithMnemon / post-exit.ps1 / index.js`
+
+### `restore.rollbackToPoint` — 还原后做时点回退
+
+- **作用**：把「快照之后新增」的文件从 profile 移走，并收敛 node_modules 里多余的插件。
+- **⚠ 风险（反着设会怎样）**：post-exit 以前硬编码打开它。实测对一份正确的 config 快照会移走 31 个文件（.dsh-market 状态 5 个 + .plugin-manager 日志 24 个 + 2 个 cordis.patch.yml.bak）；且 settings 写回与回退顺序颠倒，写回的 state.json 会被自己搬走。
+- **生效位置**：`restore.ps1 -RollbackToPoint / post-exit.ps1`
+
+### `restore.verifyAfterWrite` — 写完逐文件校验
+
+- **作用**：还原完成后对每个写回的文件算 SHA256，与快照里的源文件比对。
+- **⚠ 风险（反着设会怎样）**：关掉后 restore.ps1 全程零校验：旧版里 Get-FileHash / Get-NormalizedHash / SHA256 一个都没有，写坏了也 exit 0。
+- **生效位置**：`restore.ps1 校验段`
+
+### `restore.settingsSelfBackup` — 设置文件写回前也备份
+
+- **作用**：settings\ 下 15 个插件设置文件在覆盖前先拷进 manual-<stamp>。
+- **⚠ 风险（反着设会怎样）**：旧版自保备份只拷 7 个文件（profile 5 + home 2），settings 下 14-15 个文件写回前完全没有备份。
+- **生效位置**：`restore.ps1 自保备份`
+
+### `restore.pruneBackup` — 裁剪删除前先备份
+
+- **作用**：-PruneWorkspace / -PruneSkills 删本机文件前先备份。
+- **⚠ 风险（反着设会怎样）**：旧版 -PruneWorkspace 直接 Remove-Item，删除前无任何备份，删掉就找不回来。
+- **生效位置**：`apply.ps1 裁剪段`
+
+## landing · 落地校验
+
+拉取写完之后，核对「仓库里的」和「本机落地的」是不是真的一样。0.4.27 只验 7 条结构，一个字节都不验 —— 文件少了一半也照样报成功。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `landing.contentVerify` | bool | 开 | — | **随同步** |
+| `landing.countCompare` | bool | 开 | — | **随同步** |
+| `landing.blockOnFail` | bool | 关 | — | 仅本机 |
+
+### `landing.contentVerify` — 逐文件哈希比对
+
+- **作用**：对仓库里有、本机也应有 的每一类文件算 SHA256 比对，不一致记 landing 提示。
+- **⚠ 风险（反着设会怎样）**：关掉后内容丢失这类问题落地自检永远发现不了（旧版就是这样）。
+- **生效位置**：`apply.ps1 Test-PullLanding`
+
+### `landing.countCompare` — 文件总量比对
+
+- **作用**：比对「仓库该类文件数」与「本机该类文件数」，差额写进 pull-landing-check.json。
+- **⚠ 风险（反着设会怎样）**：关掉后只剩目录数比对，一个目录里少一半文件也看不出来。
+- **生效位置**：`apply.ps1 Test-PullLanding`
+
+### `landing.blockOnFail` — 校验失败时阻断
+
+- **作用**：落地校验不过时让 apply.ps1 以非零码退出，让 sync.ps1 判为失败。
+- **⚠ 风险（反着设会怎样）**：默认只提示不阻断：阻断会让「一处不一致」挡住整次拉取，DSH 可能停在半落地状态。要求两机完全一致时可以打开。
+- **生效位置**：`apply.ps1 Test-PullLanding`
+
+## notices · 提示与摘要
+
+哪些问题会被记下来、会不会显示出来。0.4.27 的 skipped 一类从来没有人发射，一行摘要还漏了 landing —— 所以「有东西没同步」这件事根本不会出现在窗口里。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `notices.emitSkipped` | bool | 开 | — | **随同步** |
+| `notices.summaryIncludeLanding` | bool | 开 | — | **随同步** |
+| `notices.maxPerGroup` | number | 5 | 1–200 | **随同步** |
+| `notices.crossProcessMerge` | bool | 开 | — | 仅本机 |
+
+### `notices.emitSkipped` — 发射「被规则跳过」提示
+
+- **作用**：枚举截断、报告截断、被规则挡下时写一条 skipped。
+- **⚠ 风险（反着设会怎样）**：关掉后 post-exit 的「按规则跳过」分组恒空 —— 旧版全 runtime 一处都没发射过，这一组永远是空的。
+- **生效位置**：`dsh-sync-common.ps1 / capture.ps1 / apply.ps1`
+
+### `notices.summaryIncludeLanding` — 摘要包含落地检查
+
+- **作用**：一行摘要（Get-SyncNoticesSummary）里也报 landing 数量。
+- **⚠ 风险（反着设会怎样）**：关掉后一行摘要只报 6 类，落地检查失败完全不出现，只剩面板里的详细分组。
+- **生效位置**：`dsh-sync-common.ps1 Get-SyncNoticesSummary`
+
+### `notices.maxPerGroup` — 每组最多打印几条
+
+- **作用**：post-exit 窗口里每类提示最多列几条，其余折叠成「…还有 N 个」。
+- **⚠ 风险（反着设会怎样）**：调小会掩盖问题规模；调大窗口会很长。完整清单始终在 sync-notices.json 与面板里。
+- **生效位置**：`post-exit.ps1 Show-NoticesSummary`
+
+### `notices.crossProcessMerge` — 跨进程合并清单
+
+- **作用**：每次写 sync-notices.json 前重读磁盘上的最新内容再合并，而不是整份覆盖。
+- **⚠ 风险（反着设会怎样）**：关掉后 push 与 pull 并发时，后写的进程会把先写的整份清单抹掉。
+- **生效位置**：`dsh-sync-common.ps1 Add-SyncNotice`
+
+## safety · 同步安全
+
+越权检查、冲突备份、大文件指纹、待推送扫描。这几项决定「同步会不会自作主张」，以及面板上的「待推送」数字准不准。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `safety.forceOverride` | bool | 关 | — | 仅本机 |
+| `safety.conflictBackupHash` | bool | 开 | — | **随同步** |
+| `safety.fingerprintFull` | bool | 开 | — | **随同步** |
+| `safety.localPendingFullScan` | bool | 开 | — | 仅本机 |
+
+### `safety.forceOverride` — 退出后自动同步越过云端领先检查
+
+- **作用**：post-exit 调 sync.ps1 时是否传 -Force（越过「云端比本机领先」的拦截）。
+- **⚠ 风险（反着设会怎样）**：旧版 post-exit.ps1:810 把 Force=$true 硬编码，所以「云端领先」永远拦不住退出后的自动推送：镜像删除会清掉云端独有文件，会话/附件不可再生。
+- **生效位置**：`post-exit.ps1 $syncArgs`
+
+### `safety.conflictBackupHash` — 冲突备份校验哈希
+
+- **作用**：保存本机副本时用 SHA256 校验，而不是只比长度。
+- **⚠ 风险（反着设会怎样）**：关掉后只比长度：长度相同、内容不同的备份会被判成保存成功，用户选「用本机」时写回的是坏副本。
+- **生效位置**：`sync.ps1 New-ConflictReport`
+
+### `safety.fingerprintFull` — 大文件全量指纹
+
+- **作用**：面板「待推送」判定大文件改动时算全文件哈希，不采样。
+- **⚠ 风险（反着设会怎样）**：关掉后按 size + 头 128KB + 中 16KB + 尾 128KB 采样，中间段改动会被判成「没变」，面板显示已同步但实际没推。
+- **生效位置**：`index.js contentFingerprint`
+
+### `safety.localPendingFullScan` — 待推送扫描不做时间预算
+
+- **作用**：去掉 localPending 的 1500ms 预算与 20000 文件上限，扫完为止。
+- **⚠ 风险（反着设会怎样）**：打开会让「点×」的待推送判定变慢（大工作区可能几十秒），但不会再因为扫不完而报出偏少的待推送数。
+- **生效位置**：`index.js localPending`
+
+## selftest · 自检
+
+`tools/selftest.mjs` 到底验什么。0.4.27 的 1936 行 / 404 条断言里，执行 `.ps1` 的次数是 0 —— 全是 grep 源码。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `selftest.endToEnd` | bool | 开 | — | 仅本机 |
+| `selftest.isolatedHome` | bool | 开 | — | 仅本机 |
+| `selftest.repoAutoDetect` | bool | 开 | — | 仅本机 |
+
+### `selftest.endToEnd` — 端到端跑真实脚本
+
+- **作用**：在临时沙箱里真跑 capture.ps1 → apply.ps1，比对两侧文件哈希。
+- **⚠ 风险（反着设会怎样）**：关掉就回到纯字符串断言：只 grep 源码里有没有某一行，运行时行为零覆盖，快筛漏同步、镜像误删、还原缺口一个都测不出来。
+- **生效位置**：`tools/selftest-e2e.mjs`
+
+### `selftest.isolatedHome` — 自检用隔离 DSH_HOME
+
+- **作用**：自检全程在临时目录里跑，不碰真实的 settings / scope / conflict 文件。
+- **⚠ 风险（反着设会怎样）**：关掉后自检会真写用户配置（旧版就是手工备份再还原，没有 try/finally 兜底），中途抛错会把配置留在被改状态。
+- **生效位置**：`tools/selftest-env.mjs`
+
+### `selftest.repoAutoDetect` — 自动探测仓库路径
+
+- **作用**：不传参时自动找 dsh-config 仓库，找不到再报错。
+- **⚠ 风险（反着设会怎样）**：关掉后回到默认值 D:\dsh-config；本机仓库在 G:\dsh-config，默认值不存在会让「执行体副本一致性」整段退化成 SKIP —— 那是唯一真正比对内容的一段。
+- **生效位置**：`tools/selftest.mjs detectRepo()`
+
+## 配方：「两台机器必须完全一致，不允许丢内容」
+
+下面这些是真正决定「会不会丢内容」的项，其余是体验项。
+
+| 开关 | 取值 | 为什么 |
+|---|---|---|
+| `compare.deepVerify` | **开** | 每个文件都算哈希。关掉后同大小 + 旧 mtime 的文件被判「未变」，永远进不了仓库。 |
+| `compare.fastPath` | **关** | size+mtime 快筛。打开即接受漏同步。 |
+| `compare.binaryRawHash` | **开** | 否则 `.zstd` 会话日志被当文本解码，两个不同文件哈希相同。 |
+| `mirror.*`（7 项全） | **关** | 每一项都会删云端副本。文件涨过 100MB 或命中忽略规则时「看起来本机删了」，仓库那份就被清掉。 |
+| `limits.truncationNotice` | **开** | 枚举到上限时至少留一条 skipped 提示，而不是静默。 |
+| `landing.contentVerify` | **开** | 拉取后逐文件比哈希。没有它，落地阶段丢内容完全不可见。 |
+| `landing.countCompare` | **开** | 按区比文件数。没有它，一个目录少一半文件看不出来。 |
+| `landing.blockOnFail` | **开**（可选） | 校验不过直接让拉取失败，而不只是警告。宁可拉取失败也不要半落地时选它。 |
+| `restore.verifyAfterWrite` | **开** | 每个还原的文件都与快照比 SHA256。 |
+| `safety.fingerprintFull` | **开** | 大文件整份算指纹；否则中间段改动被判「没变」。 |
+| `safety.localPendingFullScan` | **开**（这就是默认值） | 去掉 1500ms / 20000 文件预算，待推送数不再少报。 |
+| `notices.emitSkipped` + `notices.summaryIncludeLanding` | **开** | 否则被跳过的活和落地失败永远不显示。 |
+
+## 开关怎么跨机
+
+```
+A 机                                        仓库                                  B 机
+────────────                                ────                                  ─────────
+面板 保存                                                                          
+  → ~/.dsh/config-sync-toggles.json                                                
+  →（只同步 sync 项）    ────────────────→  settings/config-sync-toggles.json      
+                                              │                                    
+                                     git push │                        git pull    
+                                              ▼                                    
+                                                          apply.ps1 → Import-SyncTogglesFromRepo
+                                                                     → ~/.dsh/config-sync-toggles.json
+                                                                     → 仅本机项原样保留
+```
+
+- 仓库那份写的是 **33 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。
+- 导入时只合并这 33 个 id；9 个仅本机 id 保持本机原值。
+- 仓库文件缺失或损坏时直接忽略，本机保持自己的值。
+
+## 重新生成
+
+```
+node tools/gen-toggles-doc.mjs
+```
+
+会用 `toggles-schema.json` 重写 `docs/TOGGLES.md` 与 `docs/TOGGLES.en.md`。手写的导读文字在生成器里（`CAT_INTRO` 与配方表），改那里，不要改这两个文件。

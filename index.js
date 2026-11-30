@@ -148,7 +148,7 @@ function readRegistryAppRoot() {
       "Get-ItemProperty -Path $k -ErrorAction SilentlyContinue | " +
       "Where-Object { $_.DisplayName -like '*DeepSeek Harness*' -and $_.InstallLocation } | " +
       "Select-Object -First 1 -ExpandProperty InstallLocation"
-    const out = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
+    const out = execFileSync(powershellExe(), ['-NoProfile', '-NonInteractive', '-Command', script],
       { windowsHide: true, timeout: 8000, encoding: 'utf8' })
     const value = String(out || '').trim().replace(/[\\/]+$/, '')
     if (value && (isFile(join(value, 'resources', 'app.asar')) || isFile(join(value, 'resources', 'app', 'package.json'))) ) {
@@ -1387,7 +1387,7 @@ function askConfirm(title, text) {
         '[System.Windows.Forms.MessageBoxButtons]::YesNo, [System.Windows.Forms.MessageBoxIcon]::Question)',
       'if ($r -eq [System.Windows.Forms.DialogResult]::Yes) { exit 6 } else { exit 7 }',
     ].join('\n')
-    const ps = spawn('powershell.exe',
+    const ps = spawn(powershellExe(),
       ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
       { windowsHide: true, stdio: 'ignore' })
     ps.on('error', () => resolve(false))
@@ -1399,19 +1399,40 @@ function askConfirm(title, text) {
 }
 
 /**
- * 找 powershell 的绝对路径。
+ * 找 PowerShell 的绝对路径。
  * 不能只写 'powershell.exe' 靠 PATH：Electron 主进程继承的 PATH 可能被裁剪（本机实测就是
  * spawn 返回对象、pid 看着有，但进程根本没起来、post-exit 的日志一行都没落 —— 假成功）。
+ *
+ * 0.4.28（issue #3）：先找 pwsh 7 —— 它原生支持长路径（`LongPathsEnabled` 对 PS 5.1 不生效），
+ * 是「会话目录名超长把 capture 打死」最省事的一条路。找不到再退回 5.1。
+ * 注意：这只是**加分项**，不能当唯一依赖 —— 长路径防护在 runtime 里另有一层
+ * （Get-TreeFiles 逐目录枚举 + `\\?\` 前缀），没装 pwsh 的机器同样不会整轮失败。
  */
+let _pwshExeCache
 function powershellExe() {
+  if (_pwshExeCache !== undefined) return _pwshExeCache
   const root = process.env.SystemRoot || 'C:\\Windows'
-  for (const c of [
+  const cands = []
+  // ① pwsh 7：常见安装位置（安装器默认在 ProgramFiles；Store 版在 WindowsApps）
+  if (process.env.ProgramFiles) cands.push(join(process.env.ProgramFiles, 'PowerShell', '7', 'pwsh.exe'))
+  if (process.env['ProgramFiles(x86)']) cands.push(join(process.env['ProgramFiles(x86)'], 'PowerShell', '7', 'pwsh.exe'))
+  if (process.env.LOCALAPPDATA) cands.push(join(process.env.LOCALAPPDATA, 'Microsoft', 'WindowsApps', 'pwsh.exe'))
+  cands.push('C:\\Program Files\\PowerShell\\7\\pwsh.exe')
+  // ② Windows PowerShell 5.1
+  cands.push(
     join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     join(root, 'Sysnative', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-  ]) {
-    if (isFile(c)) return c
+  )
+  for (const c of cands) {
+    if (isFile(c)) { _pwshExeCache = c; return c }
   }
-  return 'powershell.exe'
+  _pwshExeCache = 'powershell.exe'
+  return _pwshExeCache
+}
+
+/** 当前选中的执行器是不是 pwsh 7（面板/日志里说明「长路径已由 PS7 兜住」用）。 */
+function powershellIsPwsh() {
+  return /pwsh(\.exe)?$/i.test(powershellExe())
 }
 
 /** 记录"起守护进程"这件事本身：成功/失败都留痕，否则失败时只剩一个不存在的 pid。 */
@@ -1863,7 +1884,12 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}) {
   // （真正完成一次同步）重建基线才清除。
   const contentBaseline = readContentBaseline(dshHome, since)
   const baselineValid = Boolean(contentBaseline.lastSyncAt)
-  const deadline = Date.now() + 1500
+  // safety.localPendingFullScan（默认开，0.4.28 起默认值即推荐值）：去掉 1500ms 预算与
+  // 20000 文件上限，扫完为止。关掉才是 0.4.27 的行为：扫描被截断时 pending 数偏少
+  // （truncated 时不重建基线，所以不会洗白），但「点×有待推送」会漏报 —— 要绝对一致就别关。
+  const fullScan = hostToggle(dshHome, 'safety.localPendingFullScan', true)
+  const deadline = fullScan ? Number.MAX_SAFE_INTEGER : Date.now() + 1500
+  const scanCap = fullScan ? Number.MAX_SAFE_INTEGER : 20000
   let scanned = 0
   let pending = 0
   let newest = 0
@@ -1877,7 +1903,7 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}) {
   const rebuildPendingKeys = new Set()
   const baselinePendingKeys = new Set(Array.isArray(contentBaseline.pendingKeys) ? contentBaseline.pendingKeys : [])
   const DETAIL_CAP = 50
-  while (stack.length && scanned < 20000 && Date.now() < deadline) {
+  while (stack.length && scanned < scanCap && Date.now() < deadline) {
     const cur = stack.pop()
     let st
     try { st = statSync(cur) } catch { continue }
@@ -1930,7 +1956,7 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}) {
       if (items.length < DETAIL_CAP && !items.includes(label)) items.push(label)
     }
   }
-  const truncated = scanned >= 20000 || Date.now() >= deadline
+  const truncated = scanned >= scanCap || Date.now() >= deadline
   // 只有「基线缺失/过期 + 本次完整扫描」才重建：此时磁盘内容就是 lastSyncAt 那次同步的内容。
   // 基线有效时绝不更新——否则一直没同步的真实改动会被下一次面板刷新「洗白」成基线。
   if (rebuild && !truncated) {
@@ -1953,7 +1979,7 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}) {
     sample,
     groups,
     profileName: profileName || 'desktop',
-    truncated: scanned >= 20000 || Date.now() >= deadline,
+    truncated: scanned >= scanCap || Date.now() >= deadline,
   }
 }
 
@@ -2010,11 +2036,36 @@ const CONTENT_FULL_HASH_CAP = 67108864 // 64MB：超过则退回采样，避免�
  * 其余大文件/二进制按 size + 头/中/尾字节采样 sha256。
  * 会话日志 zstd、未压缩的大 jsonl 都走采样分支，绝不做 UTF8 解码。
  */
+/**
+ * 宿主侧开关读取（0.4.28）
+ * ----------------------
+ * 只给 index.js 自己那几处硬编码用（大文件指纹、待推送扫描预算），不参与 schema 渲染。
+ * 直接读 <DshHome>\config-sync-toggles.json 的 values 袋；文件缺失/坏了返回调用方给的默认值。
+ * 不做缓存：面板保存后立刻生效，不用重启插件。
+ */
+function hostToggle(dshHome, id, dflt) {
+  try {
+    const p = join(dshHome || (process.env.DSH_HOME || join(homedir(), '.dsh')), 'config-sync-toggles.json')
+    if (!isFile(p)) return dflt
+    const j = JSON.parse(readFileSync(p, 'utf8'))
+    const bag = j?.values && typeof j.values === 'object' ? j.values : (j?.toggles && typeof j.toggles === 'object' ? j.toggles : null)
+    if (!bag || !Object.prototype.hasOwnProperty.call(bag, id)) return dflt
+    const v = bag[id]
+    if (typeof dflt === 'boolean') return v === true
+    const n = Math.floor(Number(v))
+    return Number.isFinite(n) ? n : dflt
+  } catch { return dflt }
+}
+
 function contentFingerprint(file, appRoot) {
   const st = statSync(file)
   const h = createHash('sha256')
   h.update(`size:${st.size}\n`)
-  if (isTextContentFile(file) && st.size <= CONTENT_SAMPLE_BYTES) {
+  // safety.fingerprintFull（默认开）：大文件也算全文，不再采样。
+  // 关掉会回到 0.4.27 的采样（头 128KB + 中 16KB + 尾 128KB）：中间段改动被当成「没变」，
+  // 面板显示已同步、实际没推 —— 这正是「两台机器不一致」的一个来源。
+  const fullHash = hostToggle(null, 'safety.fingerprintFull', true)
+  if (isTextContentFile(file) && (fullHash ? st.size <= CONTENT_FULL_HASH_CAP : st.size <= CONTENT_SAMPLE_BYTES)) {
     h.update(normalizeForContentHash(readFileSync(file, 'utf8'), appRoot))
   } else if (isInPlaceUpdateFile(file) && st.size <= CONTENT_FULL_HASH_CAP) {
     // SQLite / db 是页级原地覆盖：size 不变但中间页可能已改，全量分块读，避免采样漏检。
@@ -2032,7 +2083,13 @@ function contentFingerprint(file, appRoot) {
     const fd = openSync(file, 'r')
     try {
       const n = st.size
-      if (n <= CONTENT_SAMPLE_BYTES) {
+      // 全文模式（safety.fingerprintFull 开）：整份读进来算哈希，不再采样中段
+      if (fullHash && n <= CONTENT_FULL_HASH_CAP) {
+        const buf = Buffer.allocUnsafe(n)
+        let off = 0
+        while (off < n) off += readSync(fd, buf, off, Math.min(1048576, n - off), off)
+        h.update(buf)
+      } else if (n <= CONTENT_SAMPLE_BYTES) {
         const buf = Buffer.allocUnsafe(n)
         let off = 0
         while (off < n) off += readSync(fd, buf, off, Math.min(65536, n - off), off)
@@ -2614,8 +2671,7 @@ async function downloadPackage({ urls, sha256, npmSha256, version, dshHome }) {
 function runInstallPlugin({ version, sha256, urls, dshHome }) {
   const script = join(PLUGIN_DIR, 'runtime', 'install-plugin.ps1')
   if (!isFile(script)) return Promise.resolve({ ok: false, error: t('插件目录里没有 runtime\\install-plugin.ps1', 'runtime\\install-plugin.ps1 is missing from the plugin directory') })
-  const sysRoot = process.env.SystemRoot || 'C:\\Windows'
-  const ps = join(sysRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const ps = powershellExe()
   const args = [
     '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script,
     '-PluginDir', PLUGIN_DIR,
@@ -3366,6 +3422,217 @@ async function handleExtraConfig(req, res, config) {
     }
     const p = saveExtraConfig(dshHome, cur)
     sendJson(res, 200, { ok: true, path: p, config: readExtraConfig(dshHome) })
+  } catch (error) {
+    sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
+/**
+ * 高级开关（0.4.28）
+ * ----------------
+ * 定义源是包根的 toggles-schema.json（分类 + 中英文标签/说明/后果 + 默认值 + 是否随同步）。
+ * 生效值落 <DshHome>\config-sync-toggles.json（只存与默认不同的项）。
+ * sync=true 的项由 capture 导出到 <Repo>\settings\config-sync-toggles.json，apply 反向合并回本机。
+ *
+ * 为什么要有这一层：0.4.27 里「快筛 / 镜像删除 / 4000 条截断 / 时点回退 / Force」全是硬编码，
+ * 用户既看不见也关不掉，而这些正是「两台机器同步后不一致」的来源。
+ */
+const ROUTE_TOGGLES = '/config-sync/toggles'
+const TOGGLES_NAME = 'config-sync-toggles.json'
+
+function togglesPath(dshHome) { return join(dshHome, TOGGLES_NAME) }
+
+/** 读 schema（每次读盘：改 schema 不用重启插件，也避免包被替换后读到旧副本）。 */
+function readToggleSchema() {
+  const p = join(PLUGIN_ROOT, 'toggles-schema.json')
+  if (!isFile(p)) return null
+  try {
+    const j = JSON.parse(readFileSync(p, 'utf8'))
+    if (!j || !Array.isArray(j.categories)) return null
+    return j
+  } catch { return null }
+}
+
+/** schema 展开成 { id: {type,default,min,max,sync,...} }，同时保留分类顺序。 */
+function flattenToggleSchema(schema) {
+  const defs = new Map()
+  const order = []
+  for (const cat of schema?.categories || []) {
+    for (const it of cat.toggles || []) {
+      if (!it || typeof it.id !== 'string' || !it.id) continue
+      const type = it.type === 'number' ? 'number' : (it.type === 'list' ? 'list' : 'bool')
+      const norm = (raw, fb) => type === 'bool' ? (raw === undefined ? fb === true : raw === true)
+        : type === 'number' ? Math.floor(Number(raw === undefined ? fb : raw) || 0)
+          : (Array.isArray(raw === undefined ? fb : raw) ? (raw === undefined ? fb : raw).map(String) : [])
+      const def = {
+        id: it.id,
+        type,
+        category: cat.id,
+        // 默认值就是推荐值（0.4.28）：schema 里不再有单独的 recommend 字段，
+        // 想让两机完全一致该取什么值，出厂默认值本身就是答案。
+        default: norm(it.default, false),
+        min: Number.isFinite(Number(it.min)) ? Math.floor(Number(it.min)) : null,
+        max: Number.isFinite(Number(it.max)) ? Math.floor(Number(it.max)) : null,
+        sync: it.sync !== false,
+        wired: String(it.wired || ''),
+        labelZh: String(it.labelZh || it.id),
+        labelEn: String(it.labelEn || it.id),
+        descZh: String(it.descZh || ''),
+        descEn: String(it.descEn || ''),
+        riskZh: String(it.riskZh || ''),
+        riskEn: String(it.riskEn || ''),
+      }
+      defs.set(def.id, def)
+      order.push(def.id)
+    }
+  }
+  return { defs, order }
+}
+
+/** 读本机生效值：文件里只存差异项，缺的用 schema 默认值补齐并做类型/范围收敛。 */
+function readToggleValues(dshHome, flat) {
+  const out = {}
+  for (const [id, d] of flat.defs) out[id] = Array.isArray(d.default) ? [...d.default] : d.default
+  const p = togglesPath(dshHome)
+  if (!isFile(p)) return out
+  let bag = null
+  try {
+    const j = JSON.parse(readFileSync(p, 'utf8'))
+    bag = j?.values && typeof j.values === 'object' ? j.values : (j?.toggles && typeof j.toggles === 'object' ? j.toggles : null)
+  } catch { return out }
+  if (!bag) return out
+  for (const [id, d] of flat.defs) {
+    if (!Object.prototype.hasOwnProperty.call(bag, id)) continue
+    const v = bag[id]
+    if (d.type === 'bool') { out[id] = v === true; continue }
+    if (d.type === 'number') {
+      const n = Math.floor(Number(v))
+      if (!Number.isFinite(n)) continue
+      let x = n
+      if (d.min !== null && x < d.min) x = d.min
+      if (d.max !== null && x > d.max) x = d.max
+      out[id] = x
+      continue
+    }
+    if (Array.isArray(v)) out[id] = v.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim())
+    else if (typeof v === 'string' && v.trim()) out[id] = [v.trim()]
+  }
+  return out
+}
+
+/** 只写与默认不同的项（文件保持干净，也能看出用户到底改了什么）。 */
+function saveToggleValues(dshHome, flat, values) {
+  const diff = {}
+  for (const [id, d] of flat.defs) {
+    const v = values[id]
+    if (d.type === 'list') {
+      const a = Array.isArray(v) ? v.map(String) : []
+      const b = Array.isArray(d.default) ? d.default.map(String) : []
+      if (a.join('\u0000') !== b.join('\u0000')) diff[id] = a
+      continue
+    }
+    if (d.type === 'bool') { if ((v === true) !== (d.default === true)) diff[id] = v === true; continue }
+    const n = Math.floor(Number(v))
+    const x = Number.isFinite(n) ? n : d.default
+    if (x !== d.default) diff[id] = x
+  }
+  const p = togglesPath(dshHome)
+  writeFileSync(p, JSON.stringify({ version: 1, values: diff }, null, 2) + '\n', 'utf8')
+  return p
+}
+
+async function handleToggles(req, res, config) {
+  const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+  const schema = readToggleSchema()
+  if (!schema) { sendJson(res, 200, { ok: false, error: 'toggles-schema.json 缺失或损坏（包不完整）' }); return }
+  const flat = flattenToggleSchema(schema)
+  try {
+    if (req.method === 'GET') {
+      const values = readToggleValues(dshHome, flat)
+      const repo = resolveRepo(config?.repoPath, dshHome).repo || ''
+      const repoFile = repo ? join(repo, 'settings', TOGGLES_NAME) : ''
+      sendJson(res, 200, {
+        ok: true,
+        path: togglesPath(dshHome),
+        repoPath: repoFile,
+        repoExists: repoFile ? isFile(repoFile) : false,
+        syncedCount: flat.order.filter((id) => flat.defs.get(id).sync).length,
+        localCount: flat.order.filter((id) => !flat.defs.get(id).sync).length,
+        categories: (schema.categories || []).map((c) => ({
+          id: String(c.id || ''),
+          title: t(String(c.titleZh || c.id || ''), String(c.titleEn || c.id || '')),
+          desc: t(String(c.descZh || ''), String(c.descEn || '')),
+          toggles: (c.toggles || []).map((it) => {
+            const d = flat.defs.get(String(it.id || ''))
+            if (!d) return null
+            return {
+              id: d.id,
+              type: d.type,
+              value: values[d.id],
+              default: d.default,
+              min: d.min,
+              max: d.max,
+              sync: d.sync,
+              wired: d.wired,
+              label: t(d.labelZh, d.labelEn),
+              desc: t(d.descZh, d.descEn),
+              risk: t(d.riskZh, d.riskEn),
+            }
+          }).filter(Boolean),
+        })),
+      })
+      return
+    }
+    if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'GET/POST only' }); return }
+    if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+    const raw = await readBody(req)
+    const body = raw.trim() ? JSON.parse(raw) : {}
+    const cur = readToggleValues(dshHome, flat)
+    const src = body && typeof body.values === 'object' && body.values ? body.values : (body || {})
+    let n = 0
+    for (const [id, d] of flat.defs) {
+      if (!Object.prototype.hasOwnProperty.call(src, id)) continue
+      const v = src[id]
+      if (d.type === 'bool') { cur[id] = v === true; n++; continue }
+      if (d.type === 'number') {
+        const x = Math.floor(Number(v))
+        if (!Number.isFinite(x)) continue
+        let y = x
+        if (d.min !== null && y < d.min) y = d.min
+        if (d.max !== null && y > d.max) y = d.max
+        cur[id] = y
+        n++
+        continue
+      }
+      if (Array.isArray(v)) { cur[id] = v.filter((s) => typeof s === 'string' && s.trim()).map((s) => s.trim()); n++ }
+    }
+    const p = saveToggleValues(dshHome, flat, cur)
+    // 保存后立刻把 sync=true 的项写进仓库：面板一保存，另一台机器下次拉取就能拿到同一套策略
+    let exported = 0
+    const repo = resolveRepo(config?.repoPath, dshHome).repo || ''
+    if (repo && isDir(join(repo, '.git'))) {
+      try {
+        const out = {}
+        for (const id of flat.order) { const d = flat.defs.get(id); if (d.sync) out[id] = cur[id] }
+        const target = join(repo, 'settings', TOGGLES_NAME)
+        // 只比 values，不比整个 payload：payload 里带 syncedAt，每毫秒都不同，
+        // 拿它做判据等于「永远不等」——每次保存都重写仓库文件，把仓库弄脏，
+        // 下一次同步就为了一个时间戳推一次。
+        const canon = (obj) => {
+          if (!obj || typeof obj.values !== 'object' || !obj.values) return ''
+          return JSON.stringify(obj.values, Object.keys(obj.values).sort())
+        }
+        let oldCanon = ''
+        try { oldCanon = canon(JSON.parse(readFileSync(target, 'utf8'))) } catch { oldCanon = '' }
+        if (oldCanon !== canon({ values: out })) {
+          const payload = { version: 1, syncedAt: new Date().toISOString(), values: out }
+          mkdirSync(dirname(target), { recursive: true })
+          writeFileSync(target, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+          exported = Object.keys(out).length
+        }
+      } catch { exported = 0 }
+    }
+    sendJson(res, 200, { ok: true, path: p, saved: n, exported, repoPath: repo ? join(repo, 'settings', TOGGLES_NAME) : '' })
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }
@@ -4264,6 +4531,7 @@ async function ghApi(pathname, options = {}) {
 }
 
 function issueToItem(it) {
+  const labels = (Array.isArray(it.labels) ? it.labels : []).map((l) => String((l && l.name) || ''))
   return {
     number: Number(it.number || 0),
     title: String(it.title || ''),
@@ -4274,16 +4542,44 @@ function issueToItem(it) {
     updatedAt: String(it.updated_at || ''),
     user: String((it.user && it.user.login) || ''),
     comments: Number(it.comments || 0),
-    labels: (Array.isArray(it.labels) ? it.labels : []).map((l) => String((l && l.name) || '')),
+    labels,
+    // 来源：插件面板提交的带 feedback 标签，直接在 GitHub 网页开的没有。
+    // 0.4.28 之前列表只查带标签的，于是网页直提的 issue 永远不显示（issue #3 就是这样漏掉的）。
+    viaPlugin: labels.includes(GH_FEEDBACK_LABEL),
   }
 }
 
+/**
+ * 读仓库里的 issue。
+ *
+ * 0.4.28 修掉的坑：原来查询硬编码 `labels=feedback`，所以
+ *   ① 面板永远只显示带 feedback 标签的 issue；
+ *   ② 任何用户绕过面板、直接在 GitHub 网页开的 issue 都不出现（issue #3 就这么被漏掉的）；
+ *   ③ counts.total 跟着少算，看起来像「没人反馈过」。
+ *
+ * 现在查全部 issue（不带 labels 过滤），面板自己按 viaPlugin 区分来源。
+ * state='all' 时一次拿回 open+closed；分页最多 3 页（150 条），够用且不会拖慢面板。
+ */
 async function listIssues(repo, token, state) {
-  const q = `state=${state}&labels=${GH_FEEDBACK_LABEL}&per_page=50&sort=created&direction=desc`
-  const r = await ghApi(`/repos/${repo}/issues?${q}`, { token })
-  if (!r.ok) throw new Error(`${r.status} ${String((r.json && r.json.message) || '').slice(0, 200) || '调用 GitHub 失败'}`)
-  const arr = Array.isArray(r.json) ? r.json : []
-  return arr.filter((x) => !x.pull_request).map(issueToItem)
+  const perPage = 50
+  const maxPages = 3
+  const out = []
+  const seen = new Set()
+  for (let page = 1; page <= maxPages; page++) {
+    const q = `state=${state}&per_page=${perPage}&page=${page}&sort=created&direction=desc`
+    const r = await ghApi(`/repos/${repo}/issues?${q}`, { token })
+    if (!r.ok) throw new Error(`${r.status} ${String((r.json && r.json.message) || '').slice(0, 200) || '调用 GitHub 失败'}`)
+    const arr = Array.isArray(r.json) ? r.json : []
+    for (const x of arr) {
+      if (x.pull_request) continue
+      const n = Number(x.number || 0)
+      if (!n || seen.has(n)) continue
+      seen.add(n)
+      out.push(issueToItem(x))
+    }
+    if (arr.length < perPage) break
+  }
+  return out
 }
 
 /** 正文末尾附一段环境块：在 GitHub 上看反馈时不用再问"你哪个版本、哪台机器"。 */
@@ -4618,6 +4914,10 @@ async function handleFeedback(req, res, config) {
             open: items.filter((x) => x.state === 'open').length,
             closed: items.filter((x) => x.state === 'closed').length,
             total: items.length,
+            // 来源拆分（0.4.28）：插件面板提交的带 feedback 标签，网页直提的没有。
+            // 面板据此把「网页上开的 issue」也显示出来，而不是像 0.4.27 那样整条漏掉。
+            viaPlugin: items.filter((x) => x.viaPlugin).length,
+            viaWeb: items.filter((x) => !x.viaPlugin).length,
           }
           sendJson(res, 200, {
             ...base,
@@ -4787,6 +5087,12 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: ROUTE_EXTRA_CONFIG,
         handler: withLang(handleExtraConfig),
+      }))
+      // 0.4.28：高级开关（8 类 42 项，schema 驱动；sync=true 的项随同步到另一台机器）
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_TOGGLES,
+        handler: withLang(handleToggles),
       }))
       scoped.effect(() => scoped.webServer.register({
         kind: 'exact',

@@ -7,14 +7,87 @@
  *   2. GET /config-sync/status 返回合法 JSON（结构字段齐全）；
  * 不碰 DSH、不写 profile。
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+// 必须排在 ../index.js 之前：这个模块负责读 selftest.isolatedHome 并设好 DSH_HOME。
+// ESM 的 import 是按源码顺序求值的，写到 index.js 后面就白设了（index.js 顶层已经把
+// 真实 .dsh 读进去了，它里面 20 多处 `config?.dshHome || process.env.DSH_HOME || ...`）。
+import { cleanupIsolatedHome, isolatedHomeInfo, realDshHome, tempDshHome } from './selftest-env.mjs'
+import { runEndToEnd } from './selftest-e2e.mjs'
 import { apply } from '../index.js'
 
-const repoArg = process.argv[2] || 'D:\\dsh-config'
+/**
+ * 极早读开关：detectRepo 在模块顶层就要用，那时 envInfo/readToggleBool 都还没定义，
+ * 所以单独一份不依赖任何模块状态的读法（同样要去 BOM）。
+ */
+function toggleBoolEarly(id, dflt) {
+  try {
+    // 读 realDshHome 而不是 process.env.DSH_HOME：selftest-env.mjs 已经把它改成了隔离临时目录，
+    // 从那里读开关永远是默认值（0.4.28 实测：repoAutoDetect=false 不生效）。
+    const raw = readFileSync(join(realDshHome, 'config-sync-toggles.json'), 'utf8').replace(/^\uFEFF/, '')
+    const j = JSON.parse(raw)
+    const bag = j.values || j.toggles || {}
+    return id in bag ? bag[id] === true : dflt
+  } catch { return dflt }
+}
+
+/**
+ * selftest.repoAutoDetect：不传参时自动找「配置仓库」。
+ * 旧版默认值写死 D:\dsh-config，本机仓库其实在 G:\dsh-config —— 默认值不存在，
+ * 「执行体副本一致性」那段唯一的真内容比对就整段退化成 SKIP，而自检照样报全绿。
+ *
+ * 注意要区分两种仓库（0.4.28 踩过）：
+ *   · 发布仓库  G:\dsh-config-sync —— 有 runtime\ 与 index.js，但根目录**没有** apply.ps1 副本
+ *   · 配置仓库  G:\dsh-config      —— 根目录摆着 6 个执行体副本（apply/capture/…），这才是要比的
+ * 判据加上「根目录有 apply.ps1」，否则会选中发布仓库，6 条逐字节断言全部误报「配置仓库没有 apply.ps1」。
+ */
+function detectRepo(arg) {
+  if (arg) return { path: arg, from: 'argv' }
+  if (process.env.DSH_CONFIG_SYNC_REPO) return { path: process.env.DSH_CONFIG_SYNC_REPO, from: 'env' }
+  // 开关关掉时退回旧行为（写死 D:\dsh-config），让用户能复现「默认值不存在 → 逐字节那段 SKIP」
+  if (!toggleBoolEarly('selftest.repoAutoDetect', true)) return { path: 'D:\\dsh-config', from: 'fallback' }
+  const here = dirname(fileURLToPath(import.meta.url))
+  // 配置仓库的判据只看「根目录摆着执行体副本」——它**没有** runtime\（runtime\ 是发布仓库的东西）
+  const isConfigRepo = (c) => existsSync(join(c, '.git'))
+    && existsSync(join(c, 'apply.ps1')) && existsSync(join(c, 'capture.ps1'))
+    && existsSync(join(c, 'dsh-sync-common.ps1'))
+  const candidates = [
+    join(here, '..'),          // 插件自身就在配置仓库里时（tools\ 的上一级）
+    join(here, '..', '..'),
+  ]
+  for (const c of candidates) if (isConfigRepo(c)) return { path: c, from: 'auto' }
+  for (const drive of ['G', 'C', 'D', 'E', 'F']) {
+    const c = `${drive}:\\dsh-config`
+    if (isConfigRepo(c)) return { path: c, from: 'auto' }
+  }
+  // 都找不到：退回「发布仓库」，让逐字节那段自己 SKIP，而不是骗成 OK
+  for (const c of candidates) {
+    if (existsSync(join(c, '.git')) && existsSync(join(c, 'runtime'))) return { path: c, from: 'fallback' }
+  }
+  return { path: 'D:\\dsh-config', from: 'fallback' }
+}
+const repoPick = detectRepo(process.argv[2])
+const repoArg = repoPick.path
 const routes = new Map()
+const envInfo = isolatedHomeInfo()
+const hereSelf2 = () => dirname(fileURLToPath(import.meta.url))
+
+/**
+ * 读开关。始终读**真实** DSH_HOME 的 config-sync-toggles.json（realDshHome），
+ * 不读隔离出来的临时 home —— 隔离只隔离被自检写的配置，用户的开关设置本身要照读，
+ * 否则一隔离所有开关就都回到默认值，面板里关掉也不生效。
+ */
+function readToggleBool(id, dflt) {
+  try {
+    const raw = readFileSync(join(realDshHome, 'config-sync-toggles.json'), 'utf8').replace(/^\uFEFF/, '')
+    const j = JSON.parse(raw)
+    const bag = j.values || j.toggles || {}
+    if (!(id in bag)) return dflt
+    return bag[id] === true
+  } catch { return dflt }
+}
 
 
 const registered = await new Promise((resolve, reject) => {
@@ -89,7 +162,22 @@ function check(label, cond, detail = '') {
 // remoteConfigured 在 body 取到后赋值（见 status 调用之后）。
 
 console.log('== dsh-config-sync-plugin 宿主半身自检 ==')
-check('apply() 注册了路由', routes.size === 12 && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+// --- 自检环境：仓库自动探测 + 隔离 DSH_HOME（两项都能在面板页头「高级开关」弹窗里关） ---
+check('自检：仓库路径已解析', existsSync(repoArg), `${repoArg}（来源 ${repoPick.from}）`)
+if (repoPick.from === 'fallback') {
+  console.log(`  [SKIP] 仓库自动探测 — 没找到带 .git 的 dsh-config 目录，退回默认 ${repoArg}；`)
+  console.log(`         这意味着「执行体副本一致性」那段会整段 SKIP（那是唯一真比内容的一段）。传参或设 DSH_CONFIG_SYNC_REPO 可避免。`)
+}
+if (envInfo.isolated) {
+  check('自检：DSH_HOME 已隔离（不写真实配置）',
+    process.env.DSH_HOME === envInfo.tempHome && envInfo.tempHome !== envInfo.realHome,
+    `${envInfo.tempHome}`)
+} else {
+  // 关掉隔离时不能报「已隔离」——那是在骗人。改成明确的 SKIP + 后果说明。
+  console.log(`  [SKIP] 自检：DSH_HOME 隔离 — selftest.isolatedHome 关着，本套自检直接操作 ${envInfo.realHome}`)
+  console.log(`         会真写 settings / scope / conflict / backups，跑完靠 finally 还原，中途被杀会留下改动。`)
+}
+check('apply() 注册了路由', routes.size === 13 && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
 
 const status = await call('/config-sync/status', { headers: { host: 'localhost:3080' } })
 const body = JSON.parse(status.body || '{}')
@@ -148,8 +236,16 @@ if (!remoteConfigured) {
   check('合法设置保存成功', okSave.statusCode === 200 && okPayload.ok === true, okSave.body.slice(0, 160))
   check('保存后不回写非当前地址（gitRemoteSet=false，自检不动仓库）', okPayload.gitRemoteSet === false, String(okPayload.gitRemoteSet))
 }
-check('保存后设置文件落盘', existsSync(settingsFile), settingsFile)
-check('设置文件含 remoteUrl 字段', existsSync(settingsFile) && readFileSync(settingsFile, 'utf8').includes('remoteUrl'))
+// 「落盘」两条只在保存真的成功时才断言：远端地址未配置时 PUT 会被 400 拒（设计如此），
+// 文件当然不会写——那不是回归。0.4.28 实测：把 selftest.repoAutoDetect 关掉、仓库退回
+// 不存在的 D:\dsh-config 后没有 git remote，remoteUrl 为空，这里就会误报两条 [X]。
+if (okSave.statusCode === 200) {
+  check('保存后设置文件落盘', existsSync(settingsFile), settingsFile)
+  check('设置文件含 remoteUrl 字段', existsSync(settingsFile) && readFileSync(settingsFile, 'utf8').includes('remoteUrl'))
+} else {
+  console.log(`  [SKIP] 保存后设置文件落盘 — 保存被拒（HTTP ${okSave.statusCode}：${(JSON.parse(okSave.body || '{}').error) || '无远端地址'}），没有可断言的落盘`)
+  console.log('  [SKIP] 设置文件含 remoteUrl 字段 — 同上')
+}
 
 
 // 设置里留着一条已失效的路径（目录被移走）时：必须报 exists=false 且不静默回退到自动探测
@@ -566,7 +662,7 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   check('插件数据按 dav 目录枚举，系统/已覆盖目录进默认 skipDirs',
     commonSrc.includes('function Get-PluginDataSlots') && commonSrc.includes("'profiles', 'skills', '.agent-presets', 'storages'"), 'dsh-sync-common.ps1')
   check('抓取写 manifest（路径占位符化，方便另一台展开）',
-    captureSrc.includes("Join-Path $pdDst 'manifest.json'") && captureSrc.includes("src  = (ConvertTo-TokenText $slot.src $pdRoots)"), 'capture.ps1')
+    captureSrc.includes("Join-Path $pdDst 'manifest.json'") && /src\s*=\s*\(ConvertTo-TokenText \$slot\.src \$pdRoots\)/.test(captureSrc), 'capture.ps1')
   check('写回先展开占位符、再逐文件合并并留底',
     /Copy-TreeInto \$slotSrc \$dst \$bk/.test(applySrc) && applySrc.includes('$miss = @(Get-MissingTokens $expanded)'), 'apply.ps1')
   check('面板有 /config-sync/extra-config 接口与规则卡',
@@ -1192,8 +1288,9 @@ console.log('== 0.3.44：工作区与会话的路径也按本机落点推断 =='
   const idx44 = readFileSync(join(pluginRootSelf, 'index.js'), 'utf8')
   check('报告分两类：配置类 + 工作区/会话记录，各自限额',
     cap44.includes('$dataTop') && cap44.includes("'workspace', 'conversations'")
-    && cap44.includes('totalData = $nData') && cap44.includes('$scope = if ($dataTop')
-    && cap44.includes('$nData -ge 30') && cap44.includes('$nConf -ge 50'), 'capture.ps1 的扫描范围')
+    && cap44.includes('totalData = $nData') && cap44.includes("$scope = if ($dataTop -contains")
+    && cap44.includes("limits.outsideRootMaxData") && cap44.includes("limits.outsideRootMaxConf")
+    && cap44.includes('$nDropped++'), 'capture.ps1 的扫描范围')
   check('清单项带 scope，面板才能分两组列',
     idx44.includes("scope: String(it.scope || 'config')"), 'index.js 的 items 结构')
   check('apply 用登记表的 sessionIds 反查本机工作区路径，并交给 helper 改写 projcache',
@@ -1711,7 +1808,7 @@ console.log('== 0.3.98：默认工作区会话同步（稳定名 --default-works
   check('capture 默认工作区 cwd 归一到 {{WORKSPACE_HOME}}/default-workspace',
     /\$cwdToken\[\$defaultRepoDirName\] = \(ConvertTo-WorkspaceToken \$defaultWsPath\)/.test(cap), 'capture.ps1 cwd 归一')
   check('capture 资料按 defaultWorkspaceId 跳过默认工作区（资料不同步、登记保留）',
-    /if \(\$e\.Id -eq \$gDefault\) \{ continue \}/.test(cap), 'capture.ps1 资料跳过')
+    /if \(\$e\.Id -eq \$gDefault -and -not \$includeDefaultWs\) \{ continue \}/.test(cap), 'capture.ps1 资料跳过')
   check('capture 会话镜像不再无条件跳过默认工作区目录',
     /\(Test-DefaultWorkspaceDir \$parts\[0\]\)/.test(cap) && /-not \$b\.Remap/.test(cap), 'capture.ps1 镜像')
   // apply：按本机默认工作区路径重编码 + 注册会话到默认工作区
@@ -1932,5 +2029,54 @@ console.log('== 0.4.24：Windows-MCP 版本状态 + MCP 连接器真实同步 + 
     apS4.includes('$text.Replace($DshHomeToken, $dshFwd)'), 'apply.ps1')
 }
 
+console.log('== 开关接线：schema 里每一项都必须在代码里被引用（防「开关写了、代码没接」）==')
+{
+  // 0.4.28 起 toggles-schema.json 是 8 类 42 项的唯一定义源。面板会把每一项都画出来，
+  // 但「画出来」不等于「接上了」：selftest.* 三项当初就是这样——schema 的 wired 写着
+  // tools/selftest.mjs，selftest.mjs 里却连字符串都搜不到。这条断言让那种情况直接失败。
+  const schemaPath = join(pluginRootSelf, 'toggles-schema.json')
+  if (!existsSync(schemaPath)) {
+    check('开关接线：toggles-schema.json 存在', false, schemaPath)
+  } else {
+    const schemaObj = JSON.parse(readFileSync(schemaPath, 'utf8').replace(/^\uFEFF/, ''))
+    const bodies = [readFileSync(join(pluginRootSelf, 'index.js'), 'utf8'), readFileSync(join(pluginRootSelf, 'client.js'), 'utf8')]
+    for (const d of ['runtime', 'tools']) {
+      const dir = join(pluginRootSelf, d)
+      if (!existsSync(dir)) continue
+      for (const n of readdirSync(dir)) {
+        const p = join(dir, n)
+        if (statSync(p).isFile() && /\.(ps1|mjs|js)$/.test(n)) bodies.push(readFileSync(p, 'utf8'))
+      }
+    }
+    const allBodies = bodies.join('\n')
+    const unwired = []
+    let totalTg = 0
+    for (const c of schemaObj.categories || []) {
+      for (const t of c.toggles || []) {
+        totalTg++
+        if (![`'${t.id}'`, `"${t.id}"`, `\`${t.id}\``].some((q) => allBodies.includes(q))) unwired.push(`${c.id}/${t.id}`)
+      }
+    }
+    check('开关接线：schema 里每一项 id 在代码中都有引用', unwired.length === 0,
+      unwired.length ? `未接线 ${unwired.length} 项：${unwired.slice(0, 8).join(', ')}${unwired.length > 8 ? ' …' : ''}` : '')
+    check('开关接线：schema 项数 ≥ 40（防止误删导致面板变空）', totalTg >= 40, `当前 ${totalTg} 项`)
+  }
+}
+
+console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')
+{
+  const pluginRootForE2e = existsSync(join(hereSelf2(), '..', 'runtime', 'capture.ps1'))
+    ? join(hereSelf2(), '..')
+    : join(hereSelf2(), '..', '..')
+  const e2eOn = readToggleBool('selftest.endToEnd', true)
+  if (!e2eOn) {
+    console.log('  [SKIP] 端到端 — selftest.endToEnd 关着（面板页头「高级开关」→ 自检）；')
+    console.log('         此时本套自检只剩字符串断言，运行时行为零覆盖。')
+  } else {
+    runEndToEnd({ pluginRoot: pluginRootForE2e, check, log: (s) => console.log(s) })
+  }
+}
+
+cleanupIsolatedHome()
 process.exit(failures === 0 ? 0 : 1)
 

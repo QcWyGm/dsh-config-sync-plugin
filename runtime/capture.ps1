@@ -54,10 +54,16 @@ $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
 
+# ---------- 高级开关（0.4.28） ----------
+# 默认值就是「不丢内容」那一侧：深校验开、镜像删除全关、二进制按原始字节。
+# 想换回 0.4.27 的快筛/镜像行为，改 <DshHome>\config-sync-toggles.json，或加 -DeepVerify / -NoMirror*。
+$T = Get-SyncToggles $DshHome
+
 function Get-NormalizedHash($path) {
-  # 文本文件按"去掉 CRLF/LF 差异后的内容"比较，避免换行转换制造假变更；归档文件按原始字节比较
-  $ext = [IO.Path]::GetExtension($path).ToLower()
-  if ($ext -in @('.tgz', '.zip')) {
+  # 文本文件按"去掉 CRLF/LF 差异后的内容"比较，避免换行转换制造假变更。
+  # 二进制（含 .zst/.zstd 会话日志、归档、图片、可执行）一律按原始字节：
+  # UTF8 解码会把非法字节替换成 U+FFFD，两个内容不同的文件会算出同一个哈希（实测碰撞）。
+  if (Test-SyncBinaryPath $path $T) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
   }
   $bytes = [IO.File]::ReadAllBytes($path)
@@ -68,11 +74,13 @@ function Get-NormalizedHash($path) {
 }
 
 # ---------- 大目录文件比较（性能关键路径） ----------
-# 旧写法对每个文件算两次 Get-FileHash（源 + 仓库），5 万个文件实测约 120s。
-# 现在：两个 tree 各枚举一次拿 FileInfo（Length/LastWriteTimeUtc 已在枚举时读好，不再 stat），
-# 内存里比对；只有「大小不同」或「源比仓库新」才对该文件算哈希确认内容。
-# 这与 git 自己的判定策略一致（size+mtime 变了才重算 blob）。
-$script:CmpDeep = [bool]$DeepVerify
+# 0.4.27 的写法只在「大小不同」或「源比仓库新」时算哈希，其余一律判为未变更。
+# 实测：同大小 + 源 mtime 不比仓库新（git checkout / robocopy /COPY:DAT / rsync -t / 还原备份
+# 都会保留旧时间戳）时，内容不同的文件被静默判为未变更、永不入库。
+# 0.4.28 起：compare.fastPath 默认关（全量算哈希），compare.deepVerify 默认开。
+# 两者都关（= 回到旧行为）才会走快筛分支，且仍可用 -DeepVerify 强制打开。
+$script:CmpDeep = [bool]$DeepVerify -or (Test-SyncToggle $T 'compare.deepVerify')
+$script:CmpFast = (Test-SyncToggle $T 'compare.fastPath') -and -not [bool]$DeepVerify
 $script:CmpFileCount = 0
 $script:CmpHashCount = 0
 
@@ -81,19 +89,22 @@ function Test-TreeFileChanged($srcInfo, $dstInfo) {
   $script:CmpFileCount++
   if ($null -eq $dstInfo) { return $true }
   if ($srcInfo.Length -ne $dstInfo.Length) { return $true }
-  if ($script:CmpDeep -or ($srcInfo.LastWriteTimeUtc -gt $dstInfo.LastWriteTimeUtc)) {
-    $script:CmpHashCount++
-    return ((Get-NormalizedHash $srcInfo.FullName) -ne (Get-NormalizedHash $dstInfo.FullName))
+  if ($script:CmpFast -and -not $script:CmpDeep) {
+    # 旧快筛路径（只有显式打开 compare.fastPath 才会进来）
+    if ($srcInfo.LastWriteTimeUtc -le $dstInfo.LastWriteTimeUtc) { return $false }
   }
-  return $false
+  $script:CmpHashCount++
+  return ((Get-NormalizedHash $srcInfo.FullName) -ne (Get-NormalizedHash $dstInfo.FullName))
 }
 
 function Get-TreeCmpSummary {
-  $deep = if ($script:CmpDeep) { '深校验开' } else { '快筛' }
+  $deep = if ($script:CmpFast) { '快筛（compare.fastPath 已开）' } else { '全量哈希' }
   return ('文件比较（{0}）：比对 {1} 个，深哈希 {2} 个' -f $deep, $script:CmpFileCount, $script:CmpHashCount)
 }
 
 if (-not $NoResetNotices) { Reset-SyncNotices $DshHome 'capture' } else { Set-SyncNoticeContext $DshHome 'capture' }
+# 本轮「路径过长/枚举失败」跳过清单（0.4.28，issue #3）：先清空，末尾统一写 notice
+Reset-SyncLongPathSkips
 
 # 客户端可能被卸载重装到别的盘：-AppRoot 先校验，对不上就自动定位（注册表 → 常见位置）。
 $resolvedRoot = Resolve-DshAppRoot $AppRoot
@@ -232,11 +243,13 @@ function Sync-WorkspaceCapture {
   # 被跳过的工作区，其仓库槽也要占位，避免下面「镜像删除」把它当成“本机已不存在”删掉
   foreach ($s in $skipWs) { $slotSet[$s.Slot] = $true }
   $nAdd = 0; $nDel = 0
+  # 默认工作区资料：0.4.27 一律不同步（各机独立）；0.4.28 起由 limits.defaultWorkspaceFiles 决定
+  $includeDefaultWs = Test-SyncToggle $T 'limits.defaultWorkspaceFiles'
+  # 镜像删除总闸：mirror.workspace（默认关 = 仓库里多出来的副本一律保留，绝不因本机删除而丢云端内容）
+  $mirrorWs = Test-SyncToggle $T 'mirror.workspace' -and -not [bool]$NoMirrorWorkspace
   foreach ($e in $entries) {
-    # 默认工作区只同步「会话」、不同步「资料」（资料各机独立）：登记条目已在上面的
-    # workspace-registry.json 里保留（会话归属/sessionIds 合并需要它），这里跳过资料文件
-    # 拷贝，也不给它建槽；镜像删除会把仓库里历史遗留的默认工作区资料槽清掉。
-    if ($e.Id -eq $gDefault) { continue }
+    # 默认工作区：登记条目已在上面的 workspace-registry.json 里保留（会话归属/sessionIds 合并需要它）
+    if ($e.Id -eq $gDefault -and -not $includeDefaultWs) { continue }
     $slotSet[$e.Slot] = $true
     $srcRoot = $e.LocalPath
     $dstRoot = Join-Path $wsDir $e.Slot
@@ -245,14 +258,17 @@ function Sync-WorkspaceCapture {
       continue
     }
     if (-not (Test-Path -LiteralPath $dstRoot)) { New-Item -ItemType Directory -Path $dstRoot -Force | Out-Null }
-    $srcFiles = @(Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force | Where-Object {
+    # $blockedRels 记录「被规则/体积挡掉」的 rel：它们不是“本机没有”，镜像删除时必须放过
+    $blockedRels = @{}
+    $srcFiles = @(Get-TreeFiles -Root $srcRoot -Label ('工作区资料 ' + $e.Title) | Where-Object {
       $rel = Get-RelPath $srcRoot $_.FullName
       if (-not $rel) { return $false }
-      if (Test-WorkspaceIgnored $rel) { return $false }
+      if (Test-WorkspaceIgnored $rel) { $blockedRels[$rel] = $true; return $false }
       # 超过 100MB 的（模型权重 / whl 安装包等）不进仓库：留在本机，同步只搬配置与资料
       if ($_.Length -gt $wsMaxFileBytes) {
         Warn ('文件过大（{0:N1} MB > 100 MB），不参与同步：{1}' -f ($_.Length / 1MB), $rel)
         Add-SyncNotice -Kind 'too-large' -Path $rel -Bytes ([long]$_.Length) -Reason ('{0:N1} MB > 单文件上限 100 MB，未进仓库' -f ($_.Length / 1MB))
+        $blockedRels[$rel] = $true
         return $false
       }
       return $true
@@ -261,7 +277,7 @@ function Sync-WorkspaceCapture {
     foreach ($f in $srcFiles) { $srcRels[(Get-RelPath $srcRoot $f.FullName)] = $f }
     # 仓库侧也枚举一次：拿 FileInfo 在内存里比对（旧写法每文件两次 Get-FileHash，5 万文件要 2 分钟）
     $dstRels = @{}
-    foreach ($rf in @(Get-ChildItem -LiteralPath $dstRoot -Recurse -File -Force)) {
+    foreach ($rf in @(Get-TreeFiles -Root $dstRoot -Quiet)) {
       $rel = Get-RelPath $dstRoot $rf.FullName
       if ($rel) { $dstRels[$rel] = $rf }
     }
@@ -280,18 +296,19 @@ function Sync-WorkspaceCapture {
       $nAdd++
       $dstRels[$rel] = [IO.FileInfo]::new($d)
     }
-    if (-not $NoMirrorWorkspace -and $srcFiles.Count -gt 0) {
+    if ($mirrorWs -and $srcFiles.Count -gt 0) {
       foreach ($rel in @($dstRels.Keys)) {
-        if (-not $srcRels.ContainsKey($rel)) {
-          Remove-Item -LiteralPath $dstRels[$rel].FullName -Force
-          $changed.Add(('workspace/{0}/{1}（删除）' -f $e.Slot, $rel.Replace($BS,'/'))) | Out-Null
-          $nDel++
-        }
+        if ($srcRels.ContainsKey($rel)) { continue }
+        # 被忽略规则/体积挡掉的文件：仓库里的副本必须留着（它可能是云端唯一一份）
+        if (Test-SyncMirrorAllowed $T 'mirror.workspace' ([bool]$blockedRels[$rel])) { continue }
+        Remove-Item -LiteralPath $dstRels[$rel].FullName -Force
+        $changed.Add(('workspace/{0}/{1}（删除）' -f $e.Slot, $rel.Replace($BS,'/'))) | Out-Null
+        $nDel++
       }
     }
   }
   # 镜像删除：仓库里本机已不存在的工作区槽（整目录）；空枚举时保护，避免登记表临时读不到就清空
-  if (-not $NoMirrorWorkspace -and $entries.Count -gt 0) {
+  if ($mirrorWs -and $entries.Count -gt 0) {
     foreach ($dir in @(Get-ChildItem -LiteralPath $wsDir -Directory -Force)) {
       if (-not $slotSet.ContainsKey($dir.Name)) {
         Remove-Item -LiteralPath $dir.FullName -Recurse -Force
@@ -379,7 +396,7 @@ function Sync-ConversationCapture {
     $cands = @(Get-ChildItem -LiteralPath $sessSrc -Directory -Force | Where-Object { $_.Name -eq $imEnc -or $_.Name -like '*-im--' })
     if ($imEnc -and ($cands | Where-Object { $_.Name -eq $imEnc })) { $imDirName = $imEnc }
     elseif ($cands.Count -gt 0) {
-      $imDirName = ($cands | Sort-Object { @(Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue).Count } -Descending | Select-Object -First 1).Name
+      $imDirName = ($cands | Sort-Object { @(Get-TreeFiles -Root $_.FullName -Quiet).Count } -Descending | Select-Object -First 1).Name
     }
   }
   $idxEntries = @()
@@ -460,30 +477,45 @@ function Sync-ConversationCapture {
     @{ Src = (Join-Path $DshHome 'storages\session_projcache\sessions');             Dst = 'session_projcache';                                Remap = $false },
     @{ Src = (Join-Path $DshHome 'storages\vision_router_session_policy\policies');  Dst = 'vision_router_session_policy';                     Remap = $false }
   )
+  # 会话数据块的镜像删除总闸（默认关：本机删掉的会话不会顺手把仓库里那份也删掉）
+  $mirrorSess = Test-SyncToggle $T 'mirror.session'
+  # projcache 抓不抓进仓库（默认抓，保持 0.4.27 行为；apply 端本来就不还原它，见 apply.ps1 会话还原注释）
+  $keepProjcache = Test-SyncToggle $T 'limits.sessionProjcache'
   $nAdd = 0; $nDel = 0
   # 本次真正写入过的会话 id（用来只导出这些会话的 billion-context 压缩状态）
   $touchedSids = [System.Collections.Generic.List[string]]::new()
   foreach ($b in $blocks) {
+    if ($b.Dst -eq 'session_projcache' -and -not $keepProjcache) {
+      Say '  已按开关跳过 session_projcache（limits.sessionProjcache = false）'
+      continue
+    }
     $dstRoot = Join-Path $convDir $b.Dst
     if (-not (Test-Path -LiteralPath $b.Src)) { Warn ('本机没有会话数据块，跳过：{0}' -f $b.Src); continue }
     if (-not (Test-Path -LiteralPath $dstRoot)) { New-Item -ItemType Directory -Path $dstRoot -Force | Out-Null }
+    # 被「默认工作区兜底」或「未勾选同步」挡掉的目录名：不是本机删除，镜像时放过
+    $blockedDirs = @{}
     $srcRels = @{}
-    foreach ($f in @(Get-ChildItem -LiteralPath $b.Src -Recurse -File -Force)) {
+    # 0.4.28（issue #3）：这里原来是 `Get-ChildItem -LiteralPath $b.Src -Recurse -File -Force`，
+    # sessions 下只要有一个超长目录名（DSH 把中文编码成 ~XXXX，单段可达 255 字符），
+    # 在 ErrorActionPreference='Stop' 下抛「指定的路径或文件名太长」→ 整个 capture 中止、
+    # 这一轮 sync 判失败、走不到 commit/push。改成逐目录枚举：坏目录只跳过它自己，
+    # 并写一条 skipped notice（面板能看见「哪个会话这轮没同步」）。
+    foreach ($f in @(Get-TreeFiles -Root $b.Src -Label ('会话数据 ' + $b.Dst) -SkipReparse)) {
       $rel = Get-RelPath $b.Src $f.FullName
       if (-not $rel) { continue }
       $parts = @($rel -split '\\')
       # 默认工作区的「会话」现在也要入库（资料仍不同步）：它在 dirRemap 里已映射成稳定名
       # --default-workspace--，下面会随 Remap 一起改写。只有非 Remap 块仍按原名跳过默认工作区
       # （那些块按 sessionId/hash 平铺，通常也不会出现这种目录名，纯属兜底）。
-      if ((-not $b.Remap) -and (Test-DefaultWorkspaceDir $parts[0])) { continue }
+      if ((-not $b.Remap) -and (Test-DefaultWorkspaceDir $parts[0])) { $blockedDirs[$parts[0]] = $true; continue }
       # 该工作区的会话被取消勾选：整块不抓（目录名保持本机编码，绝不能原样入库）
-      if ($b.Remap -and $skipSessDirs.ContainsKey($parts[0])) { continue }
+      if ($b.Remap -and $skipSessDirs.ContainsKey($parts[0])) { $blockedDirs[$parts[0]] = $true; continue }
       if ($b.Remap -and $dirRemap.ContainsKey($parts[0])) { $parts[0] = $dirRemap[$parts[0]] }
       $rel = ($parts -join '\')
       $srcRels[$rel] = $f
     }
     $dstRels = @{}
-    foreach ($rf in @(Get-ChildItem -LiteralPath $dstRoot -Recurse -File -Force)) {
+    foreach ($rf in @(Get-TreeFiles -Root $dstRoot -Quiet)) {
       $rel = Get-RelPath $dstRoot $rf.FullName
       if ($rel) { $dstRels[$rel] = $rf }
     }
@@ -538,9 +570,12 @@ function Sync-ConversationCapture {
         }
       }
     }
-    # 镜像删除：本机已删的会话文件，仓库里也删
-    foreach ($rel in @($dstRels.Keys)) {
-      if (-not $srcRels.ContainsKey($rel)) {
+    # 镜像删除：本机已删的会话文件，仓库里也删（默认关；被规则挡掉的目录一律放过）
+    if ($mirrorSess) {
+      foreach ($rel in @($dstRels.Keys)) {
+        if ($srcRels.ContainsKey($rel)) { continue }
+        $head = @($rel -split '\\')[0]
+        if (Test-SyncMirrorAllowed $T 'mirror.session' ([bool]$blockedDirs[$head])) { continue }
         Remove-Item -LiteralPath $dstRels[$rel].FullName -Force
         $changed.Add(('conversations/{0}/{1}（删除）' -f $b.Dst, $rel.Replace($BS,'/'))) | Out-Null
         $nDel++
@@ -684,13 +719,15 @@ function Get-TrackedText([string]$path) {
 function NormalizeTree($dir) {
   # 目录镜像后调用：把文本文件统一成 LF，并把客户端安装目录换成占位符，避免 git 因换行/盘符判成"有改动"
   if (-not (Test-Path -LiteralPath $dir)) { return }
-  Get-ChildItem -LiteralPath $dir -Recurse -File -Force | ForEach-Object {
-    $ext = $_.Extension.ToLower()
-    if ($ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm')) { return }
-    $norm = Get-TrackedText $_.FullName
-    $raw = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($_.FullName))
-    if ($raw -ceq $norm.Text) { return }
-    [IO.File]::WriteAllText($_.FullName, $norm.Text, (New-Object Text.UTF8Encoding($norm.Bom, $false)))
+  # 0.4.28：逐目录枚举，超长路径不再打死整轮（这里遍历的是仓库副本，通常不长，但同一份函数也会被别处调）
+  foreach ($fi in @(Get-TreeFiles -Root $dir -Quiet)) {
+    $ext = $fi.Extension.ToLower()
+    if ($ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm')) { continue }
+    $safePath = Get-LongPathSafe $fi.FullName
+    $norm = Get-TrackedText $safePath
+    $raw = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($safePath))
+    if ($raw -ceq $norm.Text) { continue }
+    [IO.File]::WriteAllText($safePath, $norm.Text, (New-Object Text.UTF8Encoding($norm.Bom, $false)))
   }
 }
 function CopyTracked($src, $dst, $label) {
@@ -735,6 +772,10 @@ foreach ($dirName in @('dsh-our-free-model-2.8.0', 'dsh-purge-1.1.92')) {
 # 若把 link:{{APP_ROOT}}/dsh-config-sync-plugin-xxx 同步进仓库，目标机 AppRoot 下没有该目录、
 # local-plugins 也无对应归档 → pnpm 装不上 → bundle "dsh-config-sync-plugin" 解析失败、DSH 起不来。
 # 所以入库存成 npm 版本（读本机已装插件的真实版本），目标机 apply 后 pnpm 从 registry 安装。
+# 0.4.27：归一的不只是 link:，还有「裸版本号」。
+# 原逻辑只把 link: 改写成 npm 版本；如果 package.json 里已经是 0.4.17 这种裸版本号，
+# 就原样入库 —— 于是「插件自更新到 0.4.26 的机器推上去的仍是 0.4.17」，另一台 pull 就装回旧版
+# （真实故障：重新拉取后插件版本回退到 0.4.17）。这里一律按本机 node_modules 里的真实版本改写。
 $cssVer = $null
 $cssPkgLocal = Join-Path $ProfileDir 'node_modules\dsh-config-sync-plugin\package.json'
 if (Test-Path -LiteralPath $cssPkgLocal) {
@@ -743,10 +784,20 @@ if (Test-Path -LiteralPath $cssPkgLocal) {
     if ($cssTxt.Length -gt 0 -and $cssTxt[0] -eq [char]0xFEFF) { $cssTxt = $cssTxt.Substring(1) }
     $cssVer = [string](($cssTxt | ConvertFrom-Json).version)
     if ($cssVer) {
-      $pkgRaw = [regex]::Replace($pkgRaw, '"dsh-config-sync-plugin"\s*:\s*"link:[^"]*"', ('"dsh-config-sync-plugin": "' + $cssVer + '"'))
-      Ok "profile\package.json：dsh-config-sync-plugin 依赖归一为 npm 版本 $cssVer（不再写 link:）"
+      $cssOld = $null
+      $mOld = [regex]::Match($pkgRaw, '"dsh-config-sync-plugin"\s*:\s*"([^"]*)"')
+      if ($mOld.Success) { $cssOld = $mOld.Groups[1].Value }
+      # link: 开发写法 与 裸版本号 都归一到实际已装版本；其它形态（file:/workspace: 等）不动
+      $pkgRaw = [regex]::Replace($pkgRaw, '"dsh-config-sync-plugin"\s*:\s*"(?:link:[^"]*|[0-9][^"]*)"', ('"dsh-config-sync-plugin": "' + $cssVer + '"'))
+      if ($cssOld -and $cssOld -ne $cssVer) {
+        Ok "profile\package.json：dsh-config-sync-plugin 依赖 $cssOld -> $cssVer（按本机已装版本归一）"
+      } elseif ($cssOld -like 'link:*') {
+        Ok "profile\package.json：dsh-config-sync-plugin 依赖归一为 npm 版本 $cssVer（不再写 link:）"
+      } else {
+        Say "  =  profile\package.json：dsh-config-sync-plugin 已是 $cssVer（无需归一）"
+      }
     }
-  } catch { Warn "读不到本机 dsh-config-sync-plugin 版本，保留原 link 写法：$($_.Exception.Message)" }
+  } catch { Warn "读不到本机 dsh-config-sync-plugin 版本，保留原写法：$($_.Exception.Message)" }
 }
 if ($pkgRaw) {
   $norm = $pkgRaw -replace "`r`n", "`n"
@@ -839,7 +890,7 @@ if (Test-Path -LiteralPath $skillsSrc) {
   }
   $count = (Get-ChildItem -LiteralPath $skillsSrc -Directory -Force | Measure-Object).Count
   Ok "已抓取 $count 个 Skill"
-  if (-not $NoMirrorSkills) {
+  if ((Test-SyncToggle $T 'mirror.skills') -and -not $NoMirrorSkills) {
     Get-ChildItem -LiteralPath $skillsDst -Directory -Force | Where-Object {
       -not (Test-Path -LiteralPath (Join-Path $skillsSrc $_.Name))
     } | ForEach-Object {
@@ -947,6 +998,15 @@ if (Test-SyncGroupEnabled $Scope 'settings') {
 
 } else { Skip-SyncGroup $Scope $RepoRoot 'settings' }
 
+# 5.6) 开关随同步走（0.4.28）：把 sync=true 的 33 项导出到仓库 settings\config-sync-toggles.json
+# 0.4.27 的开关文件（scope / extra / toggles）全在 <DshHome> 根、都不进仓库，
+# 于是 A 机调好的策略到 B 机全是默认值 —— 两台机器行为不一致，与"同步后完全一致"直接冲突。
+if (Test-SyncGroupEnabled $Scope 'settings') {
+  $nTg = Export-SyncTogglesToRepo $DshHome $RepoRoot
+  if ($nTg -gt 0) { Ok ('已导出同步开关 {0} 项 → settings\config-sync-toggles.json（随同步到另一台机器）' -f $nTg) }
+  else { Say '  =  settings\config-sync-toggles.json（无变化）' }
+}
+
 # 5.5) MCP 连接器配置（0.4.24 补全：此前面板有组、这里只有建空目录，没有真正抓取）
 # mcp_connector.json 含 OAuth token / API Key，属敏感文件：文本里 token 会被 ConvertTo-TokenText
 # 归一本机路径（若字段里有），但凭据本身原样入库——这是用户要跨机复用授权的明确选择。
@@ -979,21 +1039,22 @@ if (Test-SyncGroupEnabled $Scope 'mnemon') {
 $mnemonSrc = Join-Path $AppRoot 'mnemon'
 $mnemonDst = Join-Path $RepoRoot 'mnemon'
 if (Test-Path -LiteralPath $mnemonSrc) {
-  $mnFiles = Get-ChildItem -LiteralPath $mnemonSrc -Recurse -File -Force
+  # 0.4.28：逐目录枚举（长路径不打死整轮）
+  $mnFiles = @(Get-TreeFiles -Root $mnemonSrc -Label '记忆数据 mnemon')
   foreach ($f in $mnFiles) {
     $rel = Get-RelPath $mnemonSrc $f.FullName
     if (-not $rel) { Warn "跳过（无法求相对路径）：$($f.FullName)"; continue }
     $dstFile = Join-Path $mnemonDst $rel
     $dstDir = Split-Path -Parent $dstFile
     if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
-    CopyTracked $f.FullName $dstFile ("mnemon\" + $rel)
+    CopyTracked (Get-LongPathSafe $f.FullName) (Get-LongPathSafe $dstFile) ("mnemon\" + $rel)
   }
   # 镜像：仓库里本机已不存在的记忆文件要删掉，否则两台机器会对不上
   if (Test-Path -LiteralPath $mnemonDst) {
-    Get-ChildItem -LiteralPath $mnemonDst -Recurse -File -Force | ForEach-Object {
-      $rel = Get-RelPath $mnemonDst $_.FullName
+    foreach ($mf in @(Get-TreeFiles -Root $mnemonDst -Quiet)) {
+      $rel = Get-RelPath $mnemonDst $mf.FullName
       if ($rel -and -not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) {
-        Remove-Item -LiteralPath $_.FullName -Force
+        Remove-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Force
         $changed.Add("mnemon\$rel（删除）") | Out-Null
         Warn "仓库中移除本机已不存在的记忆文件：$rel"
       }
@@ -1092,6 +1153,8 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
   $pdDst = Join-Path $RepoRoot 'plugin-data'
   if (-not (Test-Path -LiteralPath $pdDst)) { New-Item -ItemType Directory -Path $pdDst -Force | Out-Null }
   Reset-SyncExtraSecretSkips
+  Reset-SyncPluginDataTruncated
+  $pdMirror = Test-SyncToggle $T 'mirror.pluginData'
   $pdSlots = New-Object System.Collections.ArrayList
   foreach ($slot in (Get-PluginDataSlots $DshHome $ExtraCfg)) {
     if (-not (Test-SyncItemEnabled $Scope 'plugin-data' $slot.id)) {
@@ -1099,42 +1162,60 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
       continue
     }
     $slotDst = Join-Path $pdDst $slot.id
-    $files = @(Get-PluginDataFiles $slot.src $ExtraCfg)
+    $files = @(Get-PluginDataFiles $slot.src $ExtraCfg '' $T $slot.id)
     $bytes = 0
     foreach ($f in $files) { $bytes += $f.size }
+    $truncated = Get-SyncPluginDataTruncated $slot.id
+    if ($truncated -and (Test-SyncToggle $T 'limits.truncationNotice')) {
+      # 0.4.27 静默截断：到 4000 条/8 层就直接 return，用户以为同步全了
+      $limN = Get-SyncToggleNum $T 'limits.pluginDataMaxFiles'
+      $limD = Get-SyncToggleNum $T 'limits.pluginDataMaxDepth'
+      Warn ('插件数据 ' + $slot.id + '：文件数已达上限（' + $limN + ' 条 / ' + $limD + ' 层），超出的文件本次未入库')
+      Add-SyncNotice -Kind 'skipped' -Path ('plugin-data\' + $slot.id) -Bytes 0 -Reason ('枚举触发上限（' + $limN + ' 条 / ' + $limD + ' 层），超出部分未进仓库；可调高 limits.pluginDataMaxFiles / limits.pluginDataMaxDepth')
+    }
     if ($files.Count -eq 0) {
-      # 本机这个插件目录里没有符合规则的文件（全是大文件/缓存/密钥），仓库里就别留空壳
-      if (Test-Path -LiteralPath $slotDst) {
+      # 本机这个插件目录里没有符合规则的文件（全是大文件/缓存/密钥）
+      # 0.4.27：无条件删掉仓库里的槽 —— 规则一改（比如把某类文件加进 exclude）云端唯一副本就没了
+      # 0.4.28：只有显式打开 mirror.pluginData 才删
+      if ($pdMirror -and (Test-Path -LiteralPath $slotDst)) {
         Remove-Item -LiteralPath $slotDst -Recurse -Force
         $changed.Add('plugin-data\' + $slot.id + '（删除）') | Out-Null
       }
       Say ('  -  ' + $slot.id + '（无可同步文件，跳过）')
       continue
     }
+    $allowed = @{}
     foreach ($f in $files) {
+      $allowed[$f.rel] = $true
       $dstFile = Join-Path $slotDst $f.rel
       $dstDir = Split-Path -Parent $dstFile
       if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
       CopyTrackedTokens $f.full $dstFile ('plugin-data\' + $slot.id + '\' + $f.rel) $pdRoots
     }
-    # 镜像：本机已不存在的文件从仓库删掉（排除名单改过、插件删了配置都会走到这里）
-    if (Test-Path -LiteralPath $slotDst) {
-      Get-ChildItem -LiteralPath $slotDst -Recurse -File -Force | ForEach-Object {
-        $rel = Get-RelPath $slotDst $_.FullName
-        if ($rel -and -not (Test-Path -LiteralPath (Join-Path $slot.src $rel))) {
-          Remove-Item -LiteralPath $_.FullName -Force
-          $changed.Add('plugin-data\' + $slot.id + '\' + $rel + '（删除）') | Out-Null
-          Warn ('仓库中移除本机已不存在的文件：' + $slot.id + '\' + $rel)
-        }
+    # 镜像：本机已不存在的文件从仓库删掉
+    # 关键区分：源文件仍在磁盘上、只是被 exclude/体积/凭据嗅探挡掉 → 属于「被规则挡掉」，不是删除；
+    # 这种文件仓库里的副本可能是唯一一份，默认（mirror.respectRules）一律保留。
+    if ($pdMirror -and (Test-Path -LiteralPath $slotDst)) {
+      foreach ($rf in @(Get-TreeFiles -Root $slotDst -Quiet)) {
+        $rel = Get-RelPath $slotDst $rf.FullName
+        if (-not $rel) { continue }
+        if ($allowed.ContainsKey($rel)) { continue }
+        $onDisk = Test-Path -LiteralPath (Join-Path $slot.src $rel)
+        if (Test-SyncMirrorAllowed $T 'mirror.pluginData' ([bool]$onDisk)) { continue }
+        Remove-Item -LiteralPath (Get-LongPathSafe $rf.FullName) -Force
+        $changed.Add('plugin-data\' + $slot.id + '\' + $rel + '（删除）') | Out-Null
+        Warn ('仓库中移除本机已不存在的文件：' + $slot.id + '\' + $rel)
       }
     }
-    [void]$pdSlots.Add([ordered]@{
-      id   = $slot.id
-      src  = (ConvertTo-TokenText $slot.src $pdRoots)
+    $slotEntry = [ordered]@{
+      id    = $slot.id
+      src   = (ConvertTo-TokenText $slot.src $pdRoots)
       files = $files.Count
       bytes = [int64]$bytes
-    })
-    Ok ('插件数据 ' + $slot.id + '：' + $files.Count + ' 个文件，' + ('{0:N0}' -f ($bytes / 1KB)) + ' KB')
+    }
+    if ($truncated) { $slotEntry['truncated'] = $true }
+    [void]$pdSlots.Add($slotEntry)
+    Ok ('插件数据 ' + $slot.id + '：' + $files.Count + ' 个文件，' + ('{0:N0}' -f ($bytes / 1KB)) + ' KB' + $(if ($truncated) { '（已达枚举上限，有文件未入库）' } else { '' }))
   }
   # manifest 不写时间戳：写了会让每次抓取都产生"有改动"，白白多一个提交
   $pdManifest = [ordered]@{ version = 1; slots = @($pdSlots) }
@@ -1181,24 +1262,36 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra') -or $ExtraCfg.extra.enabled -eq 
     if ($isDir) {
       if ((Test-Path -LiteralPath $itemDst) -and -not (Get-Item -LiteralPath $itemDst -Force).PSIsContainer) { Remove-Item -LiteralPath $itemDst -Force }
       if (-not (Test-Path -LiteralPath $itemDst)) { New-Item -ItemType Directory -Path $itemDst -Force | Out-Null }
-      $files = @(Get-PluginDataFiles $srcPath $ExtraCfg)
+      $files = @(Get-PluginDataFiles $srcPath $ExtraCfg '' $T $p.id)
+      $exTrunc = Get-SyncPluginDataTruncated $p.id
+      $exAllowed = @{}
       foreach ($f in $files) {
+        $exAllowed[$f.rel] = $true
         $dstFile = Join-Path $itemDst $f.rel
         $dstDir = Split-Path -Parent $dstFile
         if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
         CopyTrackedTokens $f.full $dstFile ('extra\' + $p.id + '\' + $f.rel) $exRoots
         $nFiles++; $nBytes += $f.size
       }
-      if (Test-Path -LiteralPath $itemDst) {
-        Get-ChildItem -LiteralPath $itemDst -Recurse -File -Force | ForEach-Object {
-          $rel = Get-RelPath $itemDst $_.FullName
-          if ($rel -and -not (Test-Path -LiteralPath (Join-Path $srcPath $rel))) {
-            Remove-Item -LiteralPath $_.FullName -Force
-            $changed.Add('extra\' + $p.id + '\' + $rel + '（删除）') | Out-Null
-          }
+      if ($exTrunc -and (Test-SyncToggle $T 'limits.truncationNotice')) {
+        $limN = Get-SyncToggleNum $T 'limits.pluginDataMaxFiles'
+        $limD = Get-SyncToggleNum $T 'limits.pluginDataMaxDepth'
+        Warn ('额外路径 ' + $p.id + '：文件数已达上限（' + $limN + ' 条 / ' + $limD + ' 层），超出的文件本次未入库')
+        Add-SyncNotice -Kind 'skipped' -Path ('extra\' + $p.id) -Reason ('枚举触发上限（' + $limN + ' 条 / ' + $limD + ' 层），超出部分未进仓库')
+      }
+      if ((Test-SyncToggle $T 'mirror.extra') -and (Test-Path -LiteralPath $itemDst)) {
+        foreach ($rf in @(Get-TreeFiles -Root $itemDst -Quiet)) {
+          $rel = Get-RelPath $itemDst $rf.FullName
+          if (-not $rel) { continue }
+          if ($exAllowed.ContainsKey($rel)) { continue }
+          # 源文件还在、只是被规则挡掉 → 仓库副本保留（默认 mirror.respectRules）
+          $onDisk = Test-Path -LiteralPath (Join-Path $srcPath $rel)
+          if (Test-SyncMirrorAllowed $T 'mirror.extra' ([bool]$onDisk)) { continue }
+          Remove-Item -LiteralPath (Get-LongPathSafe $rf.FullName) -Force
+          $changed.Add('extra\' + $p.id + '\' + $rel + '（删除）') | Out-Null
         }
       }
-      Ok ('额外路径 ' + $p.id + '：目录，' + $nFiles + ' 个文件')
+      Ok ('额外路径 ' + $p.id + '：目录，' + $nFiles + ' 个文件' + $(if ($exTrunc) { '（已达枚举上限）' } else { '' }))
     } else {
       $itemDst = Join-Path $exDst ($p.id + (Split-Path -Extension $srcPath))
       if ((Test-Path -LiteralPath $itemDst) -and (Get-Item -LiteralPath $itemDst -Force).PSIsContainer) { Remove-Item -LiteralPath $itemDst -Recurse -Force }
@@ -1281,6 +1374,10 @@ function Write-OutsideRootReport {
   }
   $seen = @{}
   $items = New-Object System.Collections.ArrayList
+  # 上限由 limits.outsideRootMaxConf / limits.outsideRootMaxData 控制（0.4.27 写死 50/30 且超出静默丢弃）
+  $maxConf = Get-SyncToggleNum $T 'limits.outsideRootMaxConf'
+  $maxData = Get-SyncToggleNum $T 'limits.outsideRootMaxData'
+  $nDropped = 0
   # 分两类统计：
   #   config —— 真正要跟着机器走的配置（settings/profile/skills/presets/prompt/顶层 json）
   #   data   —— 工作区与会话的登记/缓存（workspace-registry、session-index、session_projcache）
@@ -1289,7 +1386,7 @@ function Write-OutsideRootReport {
   # 会话日志（zstd）和附件（blob）是二进制，不参与文本匹配。
   $confTop = @('settings', 'profile', 'skills', 'presets', 'prompt', 'local-plugins', 'plugin')
   $dataTop = @('workspace', 'conversations')
-  $files = @(Get-ChildItem -LiteralPath $RepoRoot -Recurse -File -Force -ErrorAction SilentlyContinue |
+  $files = @(Get-TreeFiles -Root $RepoRoot -Quiet |
     Where-Object {
       $rel0 = $_.FullName.Substring($RepoRoot.Length).TrimStart('\', '/').Replace('\', '/')
       (($confTop -contains ($rel0 -split '/')[0]) -or ($dataTop -contains ($rel0 -split '/')[0]) -or ($rel0 -notmatch '/')) -and
@@ -1314,8 +1411,8 @@ function Write-OutsideRootReport {
       if ($inside) { continue }
       $key = $rel + '|' + $pn
       if ($seen.ContainsKey($key)) { continue }
-      if ($scope -eq 'config' -and $nConf -ge 50) { continue }
-      if ($scope -eq 'data' -and $nData -ge 30) { continue }
+      if ($scope -eq 'config' -and $nConf -ge $maxConf) { $nDropped++; continue }
+      if ($scope -eq 'data' -and $nData -ge $maxData) { $nDropped++; continue }
       $seen[$key] = $true
       [void]$items.Add([pscustomobject][ordered]@{ file = $rel; path = $p; scope = $scope })
       if ($scope -eq 'config') { $nConf++ } else { $nData++ }
@@ -1350,15 +1447,25 @@ function Write-OutsideRootReport {
     total = $items.Count
     totalConfig = $nConf
     totalData = $nData
+    truncated = ($nDropped -gt 0)
+    dropped = $nDropped
     items = @($items)
   }
   [IO.File]::WriteAllText($reportPath, ($obj | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($false)))
   Warn ("有 {0} 处绝对路径不在任何已确认根下（配置 {1} 处、工作区与会话 {2} 处）：换机器拉取时面板会逐条给出推荐目录。" -f $items.Count, $nConf, $nData)
+  if ($nDropped -gt 0) {
+    Warn ("  另有 {0} 处因清单上限（配置 {1} / 数据 {2}）未列出，可调高 limits.outsideRootMaxConf / limits.outsideRootMaxData。" -f $nDropped, $maxConf, $maxData)
+    Add-SyncNotice -Kind 'skipped' -Path 'config-sync-absolute-paths.json' -Reason ('清单上限（配置 {0} / 数据 {1}）截断，另有 {2} 处未列出' -f $maxConf, $maxData, $nDropped)
+  }
   Warn ("  清单：" + $reportPath + "（面板「本机路径」卡会列出来）")
   foreach ($it in @($items | Select-Object -First 5)) { Warn ("  - " + $it.file + " → " + $it.path) }
   if ($items.Count -gt 5) { Warn ("  …还有 " + ($items.Count - 5) + " 处") }
 }
 
 Write-OutsideRootReport
+
+# 0.4.28（issue #3）：把本轮因「路径过长 / 枚举失败」跳过的目录写成 skipped notice，
+# 面板与退出小结里能看见，而不是让它们静默地没同步。放在最后：所有枚举都跑完了。
+Write-SyncLongPathSkips $DshHome '抓取'
 
 exit 0

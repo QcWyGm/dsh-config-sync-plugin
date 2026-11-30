@@ -277,6 +277,49 @@ pwsh -File runtime\sync.ps1 pull `
 
 「插件更新」卡新增一行 **npm 下载路径**，直接显示实际兜底地址（国内镜像 `registry.npmmirror.com` + 官方 `registry.npmjs.org` 两个源）。GitHub release 整段不通时（国内常见），更新包会自动兜底从 npm 下载；仍按 `version.json` 里的权威 sha256 校验，换源不放宽校验。两个源互为备份：镜像首发同步窗口期会短暂 404，官方源随即兜上。实测 npm tarball 与 GitHub release tgz 是同一份产物、sha256 完全一致。
 
+### 高级开关：8 类 42 项，全部可开关、可随同步（0.4.28）
+
+0.4.27 里「快筛 / 镜像删除 / 4000 条截断 / 时点回退 / Force」全是硬编码：面板看不见，也关不掉，而这些正是「两台机器同步后不一致」的来源。0.4.28 把它们全部提到面板上，并让策略本身跨机。
+
+- **唯一定义源 `toggles-schema.json`**（包根）：8 类 42 项，每项带中英文标签、说明、后果（`riskZh` / `riskEn`）、默认值、范围、`sync` 标记与生效位置（`wired`）。面板与文档都从它生成 —— 改 schema，两边跟着变，不会漂。
+- **面板入口：页头右上角的「高级开关」+ 弹窗**：入口固定在页头（页头在滚动区之外，所以滚动时它始终停在右上角），点开是弹窗——42 项铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。弹窗按类分组，bool 复选框 / number 输入（带 min–max）/ list 展开 textarea；每行带 `随同步` 或 `仅本机` 徽标、`已改` 标记、⚠ 后果行、逐项「默认」按钮；顶部分类胶囊一键跳到那一类；Esc / 点遮罩 / 点「关闭」都能收起。
+- **默认值就是推荐值**：弹窗底部只留「恢复默认」一个按钮——出厂默认值本身就是「两台机器完全一致、不允许丢内容」该取的取值（0.4.28 起不再有单独的「推荐值」按钮，也不再有 `recommend` 字段；`safety.localPendingFullScan` 这类原本「默认关、推荐开」的项，直接把默认值改成了开）。点「恢复默认」只改表单，还要点「保存」才生效。
+- **33 项随同步 / 9 项仅本机**：随同步的项在保存时立刻写进 `<仓库>/settings/config-sync-toggles.json`（写全量值，不是差量 —— 差量叠到另一台机器的默认值上会算错），另一台拉取时 `Import-SyncTogglesFromRepo` 只合并这 33 个 id。仅本机的 9 项（快照类型校验、时点回退、落地阻断、跨进程合并、Force 越权、全量待推送扫描、三项自检）永远保持本机设定。
+- **接线到每一处硬编码**：`compare.deepVerify` / `fastPath` / `binaryRawHash` / `binaryExts` → `capture.ps1` 变更判定；`mirror.*` 7 项 → 各镜像删除分支（`deleteCloud` 与旧 `scope.deleteCloud` 是「与」关系）；`limits.*` → 枚举上限、根外路径报告上限、默认工作区资料、会话投影缓存；`restore.*` 10 项 → 快照类型闸门、补齐还原（skills/presets/plugin-data/extra/mnemon）、写后 SHA256 校验、settings 自保备份、裁剪前备份；`landing.*` → 逐文件哈希比对 + 按区总量比对 + 是否阻断；`notices.*` → skipped 发射、摘要含 landing、每类打印条数、跨进程合并；`safety.*` → Force 越权、冲突备份哈希、大文件全文指纹、待推送全量扫描。
+- **面板外的两处也接了**：`index.js` 的 `contentFingerprint` 走 `safety.fingerprintFull`（关掉退回头 128KB + 中 16KB + 尾 128KB 采样），`localPending` 走 `safety.localPendingFullScan`（打开去掉 1500ms / 20000 文件预算）。
+- **文档**：[`docs/TOGGLES.md`](docs/TOGGLES.md) / [`docs/TOGGLES.en.md`](docs/TOGGLES.en.md)，由 `node tools/gen-toggles-doc.mjs` 从 schema 生成，含每项的说明与后果，以及一份「两台机器必须完全一致、不允许丢内容」的取值配方。
+- **自检不再只 grep 源码**：`selftest.*` 三项开关这次真接上了。`selftest.endToEnd`（`tools/selftest-e2e.mjs`）在临时沙箱里真跑 `capture.ps1` → `apply.ps1`，逐文件比 SHA256：旧版 1936 行 404 条断言执行 ps1 的次数是 0，快筛漏同步、镜像误删、还原缺口一个都测不出来。`selftest.isolatedHome`（`tools/selftest-env.mjs`）在 `import index.js` **之前**把 `DSH_HOME` 指向临时目录 —— 顺序不能反，ESM 会提升静态 import，晚一步 index.js 顶层 20 多处 `config?.dshHome || process.env.DSH_HOME || ...` 已经把真实 `.dsh` 读进去了。`selftest.repoAutoDetect` 自动找**配置仓库**（根目录摆着 6 个执行体副本那个，不是发布仓库），找不到才退回 `D:\dsh-config` 并明确报 SKIP，不再让「执行体副本一致性」整段静默退化成 SKIP 还报全绿。另加一条**开关接线断言**：`toggles-schema.json` 里 42 个 id 必须逐个在 `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` 里被引用，漏一个就 `[X]` —— 这一条正是防住「schema 的 `wired` 写着某文件、那文件里连字符串都没有」这类假接线（`selftest.*` 三项当初就是这样）。同一份检查也能单独跑：`node tools/check-toggles-wired.mjs`。
+
+实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，429 条 OK、0 X、0 SKIP**，其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
+
+### 长路径不再打死整轮同步（0.4.28，对应 issue #3）
+
+用户在 Windows 11 上报：`sessions` 下出现超长目录名时，`capture.ps1` 的 `Get-ChildItem -Recurse` 抛「指定的路径或文件名太长」终止错误，**整个 capture 中止**，这一轮 sync 判定失败、走不到 commit/push，面板只显示「推送失败（改动还在本地，下次再推）」—— 而且面板里取消勾选那个工作区也救不了，因为过滤发生在枚举**之后**。
+
+三处一起改：
+
+- **防御式枚举**：新增 `Get-TreeFiles`（`dsh-sync-common.ps1`）。它不用 `Get-ChildItem -Recurse`，改成栈式逐目录 `[IO.Directory]::EnumerateDirectories` / `EnumerateFiles`，每个目录单独 `try/catch`：某个目录读不动就 Warn + 记一条 `skipped` notice，**只有那个目录这一轮不同步**，整轮照常跑完。`capture.ps1` / `apply.ps1` / `restore.ps1` 里所有递归枚举点（原来 33 处 `Get-ChildItem -Recurse`）全部换掉。
+- **长路径前缀兜底**：新增 `Get-LongPathSafe` / `Get-LongPathPlain` / `Copy-FileSafe`。路径超过 240 字符就加 `\\?\`（UNC 用 `\\?\UNC\`），读、写、复制、删除、算哈希都走它；返回值里的 `FullName` 已去掉前缀，`Get-RelPath` 照旧能算相对路径。所以即使系统没开 `LongPathsEnabled`、或者只有 PowerShell 5.1，超长路径也能同步。
+- **优先用 pwsh 7**：`index.js` 的 `powershellExe()` 候选顺序改成 pwsh 7（`%ProgramFiles%\PowerShell\7`、`%ProgramFiles(x86)%`、`%LOCALAPPDATA%\Microsoft\WindowsApps`、`C:\Program Files\PowerShell\7`）→ 5.1（`System32\WindowsPowerShell\v1.0`、`Sysnative`）→ 兜底 `powershell.exe`；`runtime/post-exit.ps1` 的中继可执行文件同样按这个顺序找。装上 pwsh 7 就自动用它，没装就退回 5.1 —— 两条路都能跑，不会因为找不到 pwsh 就罢工。
+
+顺带修掉 issue 里提的第二个坑：**无凭据机器上 `git add` 被 `CON` 卡死**。git 在没有凭据时会往当前目录写一个名叫 `CON` 的普通文件，之后 `git add -A` 报 `fatal: unable to stat 'CON': No such file or directory`，push 卡在提交阶段。现在 `sync.ps1` 在 `git add` **之前**先跑 `Test-GitRemoteAuth`：① 清掉 `CON` / `NUL` / `AUX` / `PRN` / `COM1` / `LPT1` 这类设备名遗留（坑：`Test-Path` 对它们一律返回 `False`，必须用 `.NET` 枚举看名字，再用 `[IO.File]::Delete` + `\\?\` 删）；② 用 `git ls-remote --heads origin` 探一次凭据，连不上就直接报「本机连不上云端仓库，配好凭据后重跑，本机改动都还在」，不再走到 `git add` 才炸。
+
+长路径相关的跳过项会在窗口小结里以 `skipped` 类列出（路径 + 原因），不再静默丢文件。
+
+实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 429 条 OK / 0 X / 0 SKIP。
+
+### 问题反馈列表不再漏掉网页上提的 issue（0.4.28）
+
+有人直接在 GitHub 网页上开了 issue，插件面板的「问题反馈」里却看不到，`0 待处理 / 共 0` 看着像没人反馈过。
+
+根因是读列表的查询硬编码了 `labels=feedback`：面板提交的 issue 带这个标签，网页直提的不带，于是后者永远不出现，`counts.total` 也跟着少算。
+
+- **查全部 issue**：`listIssues` 去掉 `labels` 过滤，改成按 `state` + 分页读（每页 50 条，最多 3 页 150 条，按 `number` 去重）。PR 仍然跳过。
+- **区分来源**：`issueToItem` 增加 `viaPlugin` 字段（带 `feedback` 标签 = 面板提交），`counts` 里多出 `viaPlugin` / `viaWeb` 两个计数。列表每行右侧标 `面板提交`（灰）或 `GitHub 网页`（黄），一眼能看出这条是插件发的还是网页上写的。
+- **条数上限放开**：列表从「最多读 50 条、显示 20 条」改成「最多读 150 条、显示 30 条」。
+
+实测：`node tools/verify-feedback-list.mjs` 用真路由读真仓库，返回 `total=3`（`viaPlugin=2` / `viaWeb=1`），issue #3 出现在列表里且 `viaPlugin=false`、`labels=[]`。
+
 ### 修复跨机同步三处缺陷（0.4.27）
 
 另一台机器实测报障后逐条定位，三处都已在源头修掉：

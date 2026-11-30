@@ -98,18 +98,38 @@ function Add-SyncNotice {
   param([string]$Kind = 'skipped', [string]$Path = '', [string]$Reason = '', [long]$Bytes = 0)
   if (-not $Path) { return }
   if (-not $script:SyncNoticeHome) { return }
+  $T = Get-SyncToggles $script:SyncNoticeHome
+  $merge = Test-SyncToggle $T 'notices.crossProcessMerge'
   # 先吃进磁盘上别的进程已经写好的条目（capture 与 sync 是两个进程）
-  if (-not $script:SyncNoticeLoaded) {
+  # 0.4.27 只在第一次加载，之后每次 Save 全量覆盖 → push 与 pull 并发时互相抹清单。
+  # 0.4.28：notices.crossProcessMerge（默认开）在每次写入前重新并一次磁盘内容。
+  if ((-not $script:SyncNoticeLoaded) -or $merge) {
     $existing = Read-SyncNotices $script:SyncNoticeHome
     if ($existing -and $existing.items) {
       foreach ($it in @($existing.items)) {
-        [void]$script:SyncNoticeItems.Add([ordered]@{ kind = [string]$it.kind; path = [string]$it.path; bytes = [long]$it.bytes; reason = [string]$it.reason })
+        $ek = [string]$it.kind
+        $ep = [string]$it.path
+        if (-not $ep) { continue }
+        $dup = $false
+        foreach ($cur in $script:SyncNoticeItems) {
+          if ($cur.kind -eq $ek -and $cur.path -eq $ep) { $dup = $true; break }
+        }
+        if (-not $dup) {
+          [void]$script:SyncNoticeItems.Add([ordered]@{ kind = $ek; path = $ep; bytes = [long]$it.bytes; reason = [string]$it.reason })
+        }
       }
     }
     $script:SyncNoticeLoaded = $true
   }
   foreach ($it in $script:SyncNoticeItems) {
-    if ($it.kind -eq $Kind -and $it.path -eq $Path) { return }
+    if ($it.kind -eq $Kind -and $it.path -eq $Path) {
+      # 0.4.27：命中即 return，reason / bytes 永远停在第一条，后面更准确的说明进不来。
+      # 0.4.28：同 key 覆盖成最新的非空值。
+      if ($Reason -and $it.reason -ne $Reason) { $it.reason = $Reason }
+      if ($Bytes -gt 0) { $it.bytes = $Bytes }
+      Save-SyncNotices
+      return
+    }
   }
   [void]$script:SyncNoticeItems.Add([ordered]@{ kind = $Kind; path = $Path; bytes = $Bytes; reason = $Reason })
   Save-SyncNotices
@@ -119,6 +139,7 @@ function Add-SyncNotice {
 function Get-SyncNoticesSummary($notices) {
   if (-not $notices -or -not $notices.items -or @($notices.items).Count -eq 0) { return '' }
   $bk = $notices.byKind
+  $T = Get-SyncToggles $script:SyncNoticeHome
   $parts = @()
   if ($bk.'too-large' -gt 0) { $parts += ("{0} 个超过单文件上限" -f $bk.'too-large') }
   if ($bk.history -gt 0) { $parts += ("{0} 个历史提交里的超限文件" -f $bk.history) }
@@ -126,6 +147,8 @@ function Get-SyncNoticesSummary($notices) {
   if ($bk.failed -gt 0) { $parts += ("{0} 个写入/推送失败" -f $bk.failed) }
   if ($bk.'plugin-missing' -gt 0) { $parts += ("{0} 个插件没装" -f $bk.'plugin-missing') }
   if ($bk.'context-state' -gt 0) { $parts += ("{0} 个会话缺压缩状态" -f $bk.'context-state') }
+  # 0.4.27 漏了 landing：摘要里看不到「落地检查没过」，只有点开面板才知道
+  if ((Test-SyncToggle $T 'notices.summaryIncludeLanding') -and $bk.landing -gt 0) { $parts += ("{0} 个落地检查未通过" -f $bk.landing) }
   return ($parts -join '、')
 }
 
@@ -191,6 +214,157 @@ function Get-RelPath([string]$base, [string]$full) {
   $f = @($full -split '\\' | Where-Object { $_ -ne '' })
   if ($f.Count -le $b.Count) { return $null }
   return ($f[$b.Count..($f.Count - 1)] -join '\')
+}
+
+# ---------- 长路径安全枚举（0.4.28，issue #3） ----------
+#
+# 真实故障（GitHub issue #3，插件 0.4.27）：sessions 下出现超长目录名时，
+# `Get-ChildItem -LiteralPath $src -Recurse -File -Force` 抛「指定的路径或文件名太长」终止错误，
+# 而 capture.ps1 是 ErrorActionPreference='Stop'，于是**整个 capture 中止**，这一轮 sync 判定失败、
+# 一次都走不到 commit/push。面板只显示「推送失败（改动还在本地，下次再推）」，
+# 从仓库侧看像"推不上去"，实际是抓取阶段就挂了。
+#
+# 两条防线：
+#   ① 逐目录枚举（栈式），每个目录单独 try/catch —— 一个坏目录只丢它自己，
+#      把「整轮失败」降级成「那个会话这轮不同步」，并记一条 notice。
+#   ② 路径长度 ≥ 240 时给 `\\?\` 前缀（实测本机 PS 5.1 对 `\\?\` 的
+#      EnumerateFiles / Copy-Item / Get-FileHash / [IO.FileInfo] 全部可用）。
+#
+# 为什么不一刀切改成 pwsh 7：本机与用户机器上都可能只有 5.1（issue 里那台两台都装了，
+# 但 0.4.27 全程硬编码 powershell.exe）。pwsh 优先是**加分项**（见 Select-PowerShellExe），
+# 不能当唯一依赖 —— 否则「没装 pwsh 的机器」这条修复等于没做。
+
+# 路径超长时加 \\?\ 前缀；已经加过或不需要加的原样返回。
+# 注意：\\?\ 只接受反斜杠绝对路径，UNC（\\server\share）要写成 \\?\UNC\server\share。
+function Get-LongPathSafe([string]$path) {
+  if (-not $path) { return $path }
+  if ($path.StartsWith('\\?\')) { return $path }
+  # 240 是保守阈值：Win32 的 260 上限要扣掉 8.3 名与结尾 \0 的余量，
+  # 而单段目录名本身还受 248 限制，留 20 字符缓冲能覆盖绝大多数越界情形。
+  if ($path.Length -lt 240) { return $path }
+  if ($path.StartsWith('\\')) { return '\\?\UNC\' + $path.Substring(2) }
+  if ($path.Length -ge 2 -and $path[1] -eq ':') { return '\\?\' + $path }
+  return $path
+}
+
+# 去掉 \\?\ / \\?\UNC\ 前缀，还原成普通路径（写进 manifest、算相对路径前都要去）
+function Get-LongPathPlain([string]$path) {
+  if (-not $path) { return $path }
+  if ($path.StartsWith('\\?\UNC\')) { return '\\' + $path.Substring(8) }
+  if ($path.StartsWith('\\?\')) { return $path.Substring(4) }
+  return $path
+}
+
+# 本轮枚举里被跳过的目录（供 Add-SyncNotice 汇总；脚本级，由 Reset-SyncLongPathSkips 清空）
+$script:SyncLongPathSkips = New-Object System.Collections.ArrayList
+
+function Reset-SyncLongPathSkips {
+  if ($null -eq $script:SyncLongPathSkips) { $script:SyncLongPathSkips = New-Object System.Collections.ArrayList }
+  $script:SyncLongPathSkips.Clear()
+}
+
+function Get-SyncLongPathSkips { return @($script:SyncLongPathSkips) }
+
+# 把本轮跳过的目录写成 skipped notice：面板/窗口小结里能看见，而不是静默丢内容。
+# $Label 是给人看的分组名（'会话'、'工作区资料' …），$DshHome 为空时只打 Warn 不落 notice。
+function Write-SyncLongPathSkips([string]$DshHome, [string]$Label) {
+  $items = @($script:SyncLongPathSkips)
+  if ($items.Count -eq 0) { return }
+  foreach ($it in $items) {
+    Warn ('  路径过长，本轮跳过（{0}）：{1}（{2}）' -f $Label, [string]$it.Path, [string]$it.Reason)
+    if ($DshHome) {
+      Add-SyncNotice -Kind 'skipped' -Path ([string]$it.Path) -Reason ('路径超过 Windows 260 字符上限，本轮没同步：' + [string]$it.Reason + '。改用 pwsh 7 运行可避免（见 README「长路径」一节）。')
+    }
+  }
+}
+
+<#
+  .SYNOPSIS
+  逐目录栈式枚举文件，单目录失败只跳过该目录（长路径 / 权限 / 占用都不再打死整轮）。
+  .DESCRIPTION
+  返回 FileInfo 列表（FullName 可能带 \\?\ 前缀，用 Get-LongPathPlain 还原）。
+  与 Get-ChildItem -Recurse 的差异只有一点：坏目录降级为「跳过 + 记录」，不抛终止错误。
+  -MaxDepth 0 表示不限；-SkipReparse 默认跳过 junction/符号链接（跟着链走会抓走外部文件）。
+#>
+function Get-TreeFiles {
+  param(
+    [string]$Root,
+    [int]$MaxDepth = 0,
+    [switch]$SkipReparse,
+    [string]$Label = '',
+    [switch]$Quiet
+  )
+  $out = New-Object System.Collections.ArrayList
+  if (-not $Root) { return @() }
+  if (-not (Test-Path -LiteralPath $Root)) { return @() }
+  $stack = New-Object System.Collections.Stack
+  $stack.Push(@{ Path = $Root; Depth = 0 })
+  while ($stack.Count -gt 0) {
+    $cur = $stack.Pop()
+    $dir = [string]$cur.Path
+    $depth = [int]$cur.Depth
+    $probe = Get-LongPathSafe $dir
+    try {
+      $subDirs = @([IO.Directory]::EnumerateDirectories($probe))
+    } catch {
+      # 连目录都列不出来：记一条跳过，继续下一目录（绝不向上抛）
+      [void]$script:SyncLongPathSkips.Add([ordered]@{ Path = (Get-LongPathPlain $dir); Reason = ('枚举目录失败：' + $_.Exception.Message) })
+      if (-not $Quiet) { Warn ('  跳过目录（枚举失败）：{0} — {1}' -f $dir, $_.Exception.Message) }
+      continue
+    }
+    try {
+      foreach ($f in @([IO.Directory]::EnumerateFiles($probe))) {
+        try {
+          $fi = [IO.FileInfo]::new($f)
+          [void]$out.Add([pscustomobject]@{
+            FullName = (Get-LongPathPlain $fi.FullName)
+            Name     = $fi.Name
+            Length   = [long]$fi.Length
+            LastWriteTimeUtc = $fi.LastWriteTimeUtc
+            Extension = $fi.Extension
+          })
+        } catch {
+          # 单个文件读不到属性（正在被写 / 名字非法）：跳过它，不影响其它文件
+          [void]$script:SyncLongPathSkips.Add([ordered]@{ Path = (Get-LongPathPlain $f); Reason = ('读取文件属性失败：' + $_.Exception.Message) })
+        }
+      }
+    } catch {
+      [void]$script:SyncLongPathSkips.Add([ordered]@{ Path = (Get-LongPathPlain $dir); Reason = ('枚举文件失败：' + $_.Exception.Message) })
+    }
+    if ($MaxDepth -gt 0 -and $depth -ge $MaxDepth) { continue }
+    foreach ($d in $subDirs) {
+      if ($SkipReparse) {
+        try {
+          $attr = [IO.File]::GetAttributes((Get-LongPathSafe $d))
+          if ($attr -band [IO.FileAttributes]::ReparsePoint) { continue }
+        } catch { continue }
+      }
+      $stack.Push(@{ Path = (Get-LongPathPlain $d); Depth = ($depth + 1) })
+    }
+  }
+  return @($out)
+}
+
+# 只要顶层子目录名（等价 Get-ChildItem -Directory，但坏目录不抛错）
+function Get-TreeDirs {
+  param([string]$Root, [switch]$Quiet)
+  $out = New-Object System.Collections.ArrayList
+  if (-not $Root -or -not (Test-Path -LiteralPath $Root)) { return @() }
+  try {
+    foreach ($d in @([IO.Directory]::EnumerateDirectories((Get-LongPathSafe $Root)))) {
+      $plain = Get-LongPathPlain $d
+      [void]$out.Add([pscustomobject]@{ FullName = $plain; Name = ([IO.Path]::GetFileName($plain)) })
+    }
+  } catch {
+    [void]$script:SyncLongPathSkips.Add([ordered]@{ Path = $Root; Reason = ('枚举子目录失败：' + $_.Exception.Message) })
+    if (-not $Quiet) { Warn ('  跳过目录（枚举失败）：{0} — {1}' -f $Root, $_.Exception.Message) }
+  }
+  return @($out)
+}
+
+# 复制单文件，源/目标任一侧超长时自动加 \\?\ 前缀（Copy-Item 实测支持带前缀的 -LiteralPath）。
+function Copy-FileSafe([string]$src, [string]$dst) {
+  Copy-Item -LiteralPath (Get-LongPathSafe $src) -Destination (Get-LongPathSafe $dst) -Force
 }
 
 # 把 $srcDir 的内容合并进 $dstDir：目标已存在同名子目录时不能再用 Copy-Item -Recurse（会套娃成 x\x）
@@ -726,24 +900,40 @@ function Get-PluginDataSlots([string]$DshHome, $cfg) {
   return @($out)
 }
 
-# 递归枚举一个槽里「规则允许」的文件（depth 上限 8、条数上限 4000，避免面板读一次就卡住）
-function Get-PluginDataFiles([string]$slotDir, $cfg, [string]$baseDir = '') {
+# 递归枚举一个槽里「规则允许」的文件
+# 0.4.27：depth 上限 8、条数上限 4000，到顶直接 return —— 不 Warn、不记 notice、manifest 无字段，
+#         超限的文件无声消失（用户看到"已同步"却少了内容）。
+# 0.4.28：上限改由 limits.pluginDataMaxFiles / limits.pluginDataMaxDepth 控制；
+#         一旦触发截断，把槽 id 记进 $script:SyncPluginDataTruncated，由调用方 Warn + 记 notice + 写 manifest。
+$script:SyncPluginDataTruncated = @{}
+
+function Reset-SyncPluginDataTruncated { $script:SyncPluginDataTruncated = @{} }
+
+function Get-SyncPluginDataTruncated([string]$slotId) {
+  if (-not $slotId) { return $false }
+  return [bool]$script:SyncPluginDataTruncated[$slotId]
+}
+
+function Get-PluginDataFiles([string]$slotDir, $cfg, [string]$baseDir = '', $T = $null, [string]$slotId = '') {
   $files = New-Object System.Collections.ArrayList
-  $limit = 4000
+  if (-not $T) { $T = Get-SyncToggles '' }
+  $limit = Get-SyncToggleNum $T 'limits.pluginDataMaxFiles'
+  $maxDepth = Get-SyncToggleNum $T 'limits.pluginDataMaxDepth'
+  $script:SyncPluginDataTruncHit = $false
   if (-not $baseDir) { $baseDir = $slotDir }
   function Get-FilesInner([string]$dir, [int]$depth) {
-    if ($depth -gt 8 -or $files.Count -ge $limit) { return }
+    if ($depth -gt $maxDepth -or $files.Count -ge $limit) { $script:SyncPluginDataTruncHit = $true; return }
     foreach ($f in (Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue)) {
-      if ($files.Count -ge $limit) { return }
+      if ($files.Count -ge $limit) { $script:SyncPluginDataTruncHit = $true; return }
       $rel = Get-RelPath $baseDir $f.FullName
       if (Test-SyncExtraSkip $rel ([long]$f.Length) $cfg) { continue }
       if (Test-SyncExtraSecret $f.FullName) { [void]$script:SyncExtraSecretSkips.Add($rel); continue }
       [void]$files.Add([pscustomobject]@{ rel = $rel; full = $f.FullName; size = [long]$f.Length })
     }
     foreach ($sub in (Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue)) {
-      if ($files.Count -ge $limit) { return }
+      if ($files.Count -ge $limit) { $script:SyncPluginDataTruncHit = $true; return }
       # junction / 符号链接一律不跟：pocs、imports 这类目录常是指到别处（甚至别的盘）的链接，
-      # 跟进会把几千个外部文件当成"插件数据"抓走，还会一路撞到 4000 上限被截断
+      # 跟进会把几千个外部文件当成"插件数据"抓走，还会一路撞到上限被截断
       if ($sub.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
       if (Test-SyncExtraSkip $sub.Name 0 $cfg) {
         # 目录段命中排除名单时不再下去（node_modules / .git / *cache* 这类）
@@ -759,6 +949,7 @@ function Get-PluginDataFiles([string]$slotDir, $cfg, [string]$baseDir = '') {
     }
   }
   Get-FilesInner $slotDir 0
+  if ($script:SyncPluginDataTruncHit -and $slotId) { $script:SyncPluginDataTruncated[$slotId] = $true }
   return @($files)
 }
 
@@ -827,9 +1018,15 @@ function Test-SyncDeleteCloud($Scope) {
 }
 
 # 整组被跳过时调用：deleteCloud 打开就把仓库里那份删掉；默认什么都不做（留着，以后勾回来接着用）
+# 0.4.28：mirror.deleteCloud 开关与 scope.deleteCloud 是「与」关系 —— 两个都开才真删。
+# 开关默认关，所以即使旧 scope 文件里留着 deleteCloud:true，也不会再把仓库副本删掉。
 function Skip-SyncGroup($Scope, [string]$RepoRoot, [string]$Group) {
   Warn ("跳过（未勾选同步）：" + $Group)
   if (-not (Test-SyncDeleteCloud $Scope)) { return }
+  if (-not (Test-SyncToggle (Get-SyncToggles $script:SyncToggleHome) 'mirror.deleteCloud')) {
+    Warn ('  （scope.deleteCloud 已开，但 mirror.deleteCloud 开关关闭 → 保留仓库副本 ' + $Group + '）')
+    return
+  }
   $target = Join-Path $RepoRoot $Group
   if (Test-Path -LiteralPath $target) {
     Remove-Item -LiteralPath $target -Recurse -Force
@@ -840,11 +1037,309 @@ function Skip-SyncGroup($Scope, [string]$RepoRoot, [string]$Group) {
 # 组内单项被跳过时调用（item 是仓库里的相对路径，如 skills\foo、settings\x.json）
 function Skip-SyncItem($Scope, [string]$RepoRoot, [string]$Group, [string]$Item, [string]$RepoRel) {
   if (-not (Test-SyncDeleteCloud $Scope) -or -not $RepoRel) { return }
+  if (-not (Test-SyncToggle (Get-SyncToggles $script:SyncToggleHome) 'mirror.deleteCloud')) {
+    Warn ('  （scope.deleteCloud 已开，但 mirror.deleteCloud 开关关闭 → 保留仓库副本 ' + $RepoRel + '）')
+    return
+  }
   $target = Join-Path $RepoRoot $RepoRel
   if (Test-Path -LiteralPath $target) {
     Remove-Item -LiteralPath $target -Recurse -Force
     Warn ("已按「删除云端副本」移除仓库里的 " + $RepoRel)
   }
+}
+
+# ============================================================
+# 高级开关（config-sync-toggles.json）—— 0.4.28
+# -----------------------------------------------------------
+# 落点：<DshHome>\config-sync-toggles.json，结构 { version:1, values:{ <id>: <值> } }。
+# 定义源（含中英文说明与后果）在包根的 toggles-schema.json；这里只放**默认值表**，
+# 由 tools/selftest.mjs 断言两边一致，避免 schema 与实现漂移。
+#
+# 纪律：
+#   1) 读不到文件 / 字段缺失 = 用默认值（默认值必须等于「不丢内容」那一侧）。
+#   2) 这里的开关只决定「怎么做」，不决定「要不要同步」——后者是 config-sync-scope.json。
+#   3) sync=true 的项会进仓库 settings\config-sync-toggles.json，随同步到另一台机器；
+#      sync=false 的项是本机行为开关（自检、阻断、越权检查），不进仓库。
+# ============================================================
+$SyncTogglesVersion = 1
+
+$SyncToggleDefaults = [ordered]@{
+  'compare.deepVerify'            = $true
+  'compare.fastPath'              = $false
+  'compare.binaryRawHash'         = $true
+  'compare.binaryExts'            = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db')
+  'mirror.workspace'              = $false
+  'mirror.session'                = $false
+  'mirror.skills'                 = $false
+  'mirror.pluginData'             = $false
+  'mirror.extra'                  = $false
+  'mirror.respectRules'           = $true
+  'mirror.deleteCloud'            = $false
+  'limits.pluginDataMaxFiles'     = 4000
+  'limits.pluginDataMaxDepth'     = 8
+  'limits.truncationNotice'       = $true
+  'limits.outsideRootMaxConf'     = 50
+  'limits.outsideRootMaxData'     = 30
+  'limits.defaultWorkspaceFiles'  = $false
+  'limits.sessionProjcache'       = $false
+  'restore.snapshotTypeGuard'     = $true
+  'restore.skills'                = $true
+  'restore.presets'               = $true
+  'restore.pluginData'            = $true
+  'restore.extra'                 = $true
+  'restore.mnemon'                = $true
+  'restore.rollbackToPoint'       = $false
+  'restore.verifyAfterWrite'      = $true
+  'restore.settingsSelfBackup'    = $true
+  'restore.pruneBackup'           = $true
+  'landing.contentVerify'         = $true
+  'landing.countCompare'          = $true
+  'landing.blockOnFail'           = $false
+  'notices.emitSkipped'           = $true
+  'notices.summaryIncludeLanding' = $true
+  'notices.maxPerGroup'           = 5
+  'notices.crossProcessMerge'     = $true
+  'safety.forceOverride'          = $false
+  'safety.conflictBackupHash'     = $true
+  'safety.fingerprintFull'        = $true
+  'safety.localPendingFullScan'   = $true
+  'selftest.endToEnd'             = $true
+  'selftest.isolatedHome'         = $true
+  'selftest.repoAutoDetect'       = $true
+}
+
+# 数字型开关的上下限（与 toggles-schema.json 的 min/max 一致）
+$SyncToggleRanges = @{
+  'limits.pluginDataMaxFiles' = @(100, 200000)
+  'limits.pluginDataMaxDepth' = @(1, 32)
+  'limits.outsideRootMaxConf' = @(5, 1000)
+  'limits.outsideRootMaxData' = @(5, 1000)
+  'notices.maxPerGroup'       = @(1, 200)
+}
+
+$script:SyncToggleCache = $null
+$script:SyncToggleHome = ''
+
+function Get-SyncTogglesPath([string]$DshHome) { return (Join-Path $DshHome 'config-sync-toggles.json') }
+
+function Reset-SyncToggleCache {
+  $script:SyncToggleCache = $null
+  $script:SyncToggleHome = ''
+}
+
+function Get-SyncToggles([string]$DshHome) {
+  if ($script:SyncToggleCache -and $script:SyncToggleHome -eq $DshHome) { return $script:SyncToggleCache }
+  $vals = [ordered]@{}
+  foreach ($k in $SyncToggleDefaults.Keys) { $vals[$k] = $SyncToggleDefaults[$k] }
+  $path = if ($DshHome) { Get-SyncTogglesPath $DshHome } else { '' }
+  if ($path -and (Test-Path -LiteralPath $path)) {
+    try {
+      $raw = Get-Content -LiteralPath $path -Raw -Encoding utf8
+      if ($raw -and $raw.Trim()) {
+        $obj = $raw | ConvertFrom-Json
+        $bag = $null
+        if ($null -ne $obj.PSObject.Properties['values']) { $bag = $obj.values }
+        elseif ($null -ne $obj.PSObject.Properties['toggles']) { $bag = $obj.toggles }
+        if ($bag) {
+          foreach ($p in $bag.PSObject.Properties) {
+            $id = [string]$p.Name
+            if (-not $vals.Contains($id)) { continue }
+            $dv = $SyncToggleDefaults[$id]
+            $raw2 = $p.Value
+            if ($dv -is [bool]) {
+              if ($null -eq $raw2) { continue }
+              $vals[$id] = [bool]$raw2
+            } elseif ($dv -is [int] -or $dv -is [long]) {
+              $n = 0
+              if ([int64]::TryParse([string]$raw2, [ref]$n)) {
+                $lo = 0; $hi = [int64]::MaxValue
+                if ($SyncToggleRanges.ContainsKey($id)) { $lo = [int64]$SyncToggleRanges[$id][0]; $hi = [int64]$SyncToggleRanges[$id][1] }
+                if ($n -lt $lo) { $n = $lo }
+                if ($n -gt $hi) { $n = $hi }
+                $vals[$id] = [int]$n
+              }
+            } elseif ($dv -is [array]) {
+              if ($raw2 -is [array]) {
+                $vals[$id] = @($raw2 | ForEach-Object { [string]$_ } | Where-Object { $_ })
+              } elseif ($null -ne $raw2) {
+                $s = [string]$raw2
+                if ($s) { $vals[$id] = @($s) }
+              }
+            } else {
+              $vals[$id] = $raw2
+            }
+          }
+        }
+      }
+    } catch {
+      Warn ("config-sync-toggles.json 解析失败，按默认值处理：" + $_.Exception.Message)
+    }
+  }
+  $script:SyncToggleCache = $vals
+  $script:SyncToggleHome = $DshHome
+  return $vals
+}
+
+function Test-SyncToggle($T, [string]$Id) {
+  if (-not $T -or -not $T.Contains($Id)) { return [bool]$SyncToggleDefaults[$Id] }
+  return [bool]$T[$Id]
+}
+
+function Get-SyncToggleNum($T, [string]$Id) {
+  if (-not $T -or -not $T.Contains($Id)) { return [int]$SyncToggleDefaults[$Id] }
+  return [int]$T[$Id]
+}
+
+function Get-SyncToggleList($T, [string]$Id) {
+  if (-not $T -or -not $T.Contains($Id)) { return @($SyncToggleDefaults[$Id]) }
+  return @($T[$Id])
+}
+
+# 把生效值写进 config-sync-toggles.json（面板保存用；只写与默认不同的项，手改起来清爽）
+function Save-SyncToggles([string]$DshHome, $Values) {
+  $out = [ordered]@{}
+  foreach ($k in $SyncToggleDefaults.Keys) {
+    if (-not $Values -or -not $Values.Contains($k)) { continue }
+    $v = $Values[$k]
+    $dv = $SyncToggleDefaults[$k]
+    if ($dv -is [array]) {
+      $a = @($v | ForEach-Object { [string]$_ } | Where-Object { $_ })
+      if (($a -join '|') -ne (@($dv) -join '|')) { $out[$k] = $a }
+    } elseif ($dv -is [bool]) {
+      if ([bool]$v -ne [bool]$dv) { $out[$k] = [bool]$v }
+    } else {
+      if ([int]$v -ne [int]$dv) { $out[$k] = [int]$v }
+    }
+  }
+  $payload = [ordered]@{ version = $SyncTogglesVersion; values = $out }
+  $f = Get-SyncTogglesPath $DshHome
+  $dir = Split-Path -Parent $f
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  [IO.File]::WriteAllText($f, ($payload | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+  Reset-SyncToggleCache
+  return $f
+}
+
+# 二进制判定：统一入口，避免 .zstd 这类压缩流在文本归一化里失真
+function Test-SyncBinaryPath([string]$path, $T) {
+  $exts = Get-SyncToggleList $T 'compare.binaryExts'
+  $e = [IO.Path]::GetExtension($path).ToLower()
+  if (-not $e) { return $false }
+  return ($exts -contains $e)
+}
+
+# 镜像删除前的统一闸门：开关 + 「被规则挡掉的不算删除」
+# $Blocked 为 $true 表示这个 rel 在本次枚举里被忽略规则/体积/凭据嗅探挡下（不是真的不在本机）
+function Test-SyncMirrorAllowed($T, [string]$ToggleId, [bool]$Blocked) {
+  if (-not (Test-SyncToggle $T $ToggleId)) { return $false }
+  if ($Blocked -and (Test-SyncToggle $T 'mirror.respectRules')) { return $false }
+  return $true
+}
+
+# ============================================================
+# 开关随同步走（0.4.28）
+# -----------------------------------------------------------
+# 问题：config-sync-scope.json / config-sync-extra.json / config-sync-toggles.json 都在
+# <DshHome> 根，**都不在仓库里** —— A 机调好的同步策略到了 B 机全是默认值，两台机器行为不一致，
+# 而「两台机器同步后要完全一致」正是这套插件的目的。
+# 做法：sync=true 的开关（33 项）导出成仓库里的 settings\config-sync-toggles.json，
+# 拉取时反向合并回本机。sync=false 的 9 项（自检、阻断、越权检查、回退）是本机策略，不跨机。
+# ============================================================
+$SyncToggleSyncIds = @(
+  'compare.deepVerify', 'compare.fastPath', 'compare.binaryRawHash', 'compare.binaryExts',
+  'mirror.workspace', 'mirror.session', 'mirror.skills', 'mirror.pluginData', 'mirror.extra',
+  'mirror.respectRules', 'mirror.deleteCloud',
+  'limits.pluginDataMaxFiles', 'limits.pluginDataMaxDepth', 'limits.truncationNotice',
+  'limits.outsideRootMaxConf', 'limits.outsideRootMaxData', 'limits.defaultWorkspaceFiles',
+  'limits.sessionProjcache',
+  'restore.skills', 'restore.presets', 'restore.pluginData', 'restore.extra', 'restore.mnemon',
+  'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup',
+  'landing.contentVerify', 'landing.countCompare',
+  'notices.emitSkipped', 'notices.summaryIncludeLanding', 'notices.maxPerGroup',
+  'safety.conflictBackupHash', 'safety.fingerprintFull'
+)
+
+function Get-SyncTogglesRepoPath([string]$RepoRoot) { return (Join-Path $RepoRoot 'settings\config-sync-toggles.json') }
+
+# 把本机生效值导出到仓库（只写 sync=true 的项，写全量值而不是差量：
+# 差量文件在另一台机器上叠加到它自己的默认值上会算出不同结果）
+function Export-SyncTogglesToRepo([string]$DshHome, [string]$RepoRoot) {
+  if (-not $DshHome -or -not $RepoRoot) { return 0 }
+  $T = Get-SyncToggles $DshHome
+  $out = [ordered]@{}
+  foreach ($id in $SyncToggleSyncIds) {
+    if (-not $T.Contains($id)) { continue }
+    $out[$id] = $T[$id]
+  }
+  $payload = [ordered]@{ version = $SyncTogglesVersion; syncedAt = (Get-Date).ToString('o'); values = $out }
+  $f = Get-SyncTogglesRepoPath $RepoRoot
+  $dir = Split-Path -Parent $f
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  $json = $payload | ConvertTo-Json -Depth 6
+  $old = ''
+  if (Test-Path -LiteralPath $f) { try { $old = [IO.File]::ReadAllText($f) } catch { $old = '' } }
+  if ($old -and (($old -replace "`r`n", "`n") -eq ($json -replace "`r`n", "`n"))) { return 0 }
+  [IO.File]::WriteAllText($f, $json, (New-Object Text.UTF8Encoding($false)))
+  return $SyncToggleSyncIds.Count
+}
+
+# 从仓库合并回本机（sync=true 的项以仓库为准，本机 sync=false 的项一律不动）
+function Import-SyncTogglesFromRepo([string]$DshHome, [string]$RepoRoot) {
+  if (-not $DshHome -or -not $RepoRoot) { return 0 }
+  $f = Get-SyncTogglesRepoPath $RepoRoot
+  if (-not (Test-Path -LiteralPath $f)) { return 0 }
+  $repoBag = $null
+  try {
+    $obj = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
+    if ($null -ne $obj.PSObject.Properties['values']) { $repoBag = $obj.values }
+    elseif ($null -ne $obj.PSObject.Properties['toggles']) { $repoBag = $obj.toggles }
+  } catch {
+    Warn ('仓库里的 settings\config-sync-toggles.json 解析失败，跳过开关同步：' + $_.Exception.Message)
+    return 0
+  }
+  if (-not $repoBag) { return 0 }
+  $cur = Get-SyncToggles $DshHome
+  $merged = [ordered]@{}
+  foreach ($k in $SyncToggleDefaults.Keys) { $merged[$k] = $cur[$k] }
+  $n = 0
+  foreach ($p in $repoBag.PSObject.Properties) {
+    $id = [string]$p.Name
+    if ($SyncToggleSyncIds -notcontains $id) { continue }
+    if (-not $merged.Contains($id)) { continue }
+    $dv = $SyncToggleDefaults[$id]
+    $raw = $p.Value
+    if ($dv -is [bool]) {
+      if ($null -eq $raw) { continue }
+      $merged[$id] = [bool]$raw
+    } elseif ($dv -is [int] -or $dv -is [long]) {
+      $nv = 0
+      if (-not [int64]::TryParse([string]$raw, [ref]$nv)) { continue }
+      $lo = 0; $hi = [int64]::MaxValue
+      if ($SyncToggleRanges.ContainsKey($id)) { $lo = [int64]$SyncToggleRanges[$id][0]; $hi = [int64]$SyncToggleRanges[$id][1] }
+      if ($nv -lt $lo) { $nv = $lo }
+      if ($nv -gt $hi) { $nv = $hi }
+      $merged[$id] = [int]$nv
+    } elseif ($dv -is [array]) {
+      if ($raw -is [array]) { $merged[$id] = @($raw | ForEach-Object { [string]$_ } | Where-Object { $_ }) }
+      elseif ($null -ne $raw -and [string]$raw) { $merged[$id] = @([string]$raw) }
+    } else {
+      $merged[$id] = $raw
+    }
+    $n++
+  }
+  if ($n -eq 0) { return 0 }
+  # 只写「与默认不同」的项，保持本机文件干净；sync=false 的项已经在 $cur 里被保留
+  $changed = 0
+  foreach ($id in $SyncToggleDefaults.Keys) {
+    $dv = $SyncToggleDefaults[$id]
+    $lv = $cur[$id]
+    $mv = $merged[$id]
+    if ($dv -is [array]) { if ((@($lv) -join '|') -ne (@($mv) -join '|')) { $changed++ } }
+    elseif ($dv -is [bool]) { if ([bool]$lv -ne [bool]$mv) { $changed++ } }
+    else { if ([int]$lv -ne [int]$mv) { $changed++ } }
+  }
+  Save-SyncToggles $DshHome $merged | Out-Null
+  return $changed
 }
 
 # ============================================================
@@ -927,6 +1422,78 @@ function Get-RemoteAuthHint([string]$Url) {
   }
   if ($hostName) { return ("先自检 SSH：ssh -T git@" + $hostName) }
   return '先自检 SSH：用 origin 里的真实主机名（ssh -T git@<host>）'
+}
+
+<#
+  提交前先探一次远端凭据（issue #3 的第二个观察）。
+
+  真实事故：**没有可用凭据**的机器上，git 想打开控制台设备 CON 让用户输用户名；
+  进程没有 console 时，Git for Windows 会在**当前工作目录创建一个名为 CON 的普通文件**
+  （内容就是 "Username for 'https://github.com'..."）。之后 `git add -A` 报
+  `fatal: unable to stat 'CON': No such file or directory`，把后续所有 push 卡死在提交阶段 ——
+  一次「连不上云端」的失败，升级成「仓库里留了个删不掉的怪文件」。
+
+  两道防线：
+    ① 进 git add 之前先 `ls-remote --heads origin`：失败就明确说「本机缺凭据」，
+       不去动索引（此时仓库状态仍是干净的，用户配好凭据重跑即可）。
+    ② 顺手清掉历史遗留的 CON 文件（`\\?\` 路径才能删，普通 Remove-Item 会打不开）。
+
+  返回 [ordered]@{ Ok; Skipped; Reason; Purged }
+#>
+function Test-GitRemoteAuth {
+  param(
+    [string]$RepoRoot,
+    [string]$GitExe = '',
+    [int]$TimeoutSeconds = 25
+  )
+  $res = [ordered]@{ Ok = $false; Skipped = $true; Reason = ''; Purged = @() }
+  if (-not $RepoRoot) { $res.Reason = '没有仓库路径'; return $res }
+  if (-not $GitExe) { $GitExe = Get-GitExe }
+  if (-not $GitExe) { $res.Reason = '找不到 git.exe'; return $res }
+
+  # ② 先清 CON 遗留：它会让 add 直接失败，而且普通路径删不掉（\\?\ 才打得开）。
+  # 坑：`Test-Path -LiteralPath <repo>\CON` 对这种设备名一律返回 False（哪怕文件真在），
+  # 所以必须用 .NET 枚举看名字，再用 [IO.File]::Delete + \\?\ 前缀删（实测这三步都可行）。
+  $weirdNames = @('CON', 'con', 'NUL', 'nul', 'AUX', 'aux', 'PRN', 'prn', 'COM1', 'LPT1')
+  try {
+    foreach ($f in @([IO.Directory]::EnumerateFiles((Get-LongPathSafe $RepoRoot), '*', [IO.SearchOption]::TopDirectoryOnly))) {
+      $leaf = [IO.Path]::GetFileName($f)
+      if ($weirdNames -notcontains $leaf) { continue }
+      try {
+        [IO.File]::Delete((Get-LongPathSafe $f))
+        $res.Purged += $leaf
+      } catch { }
+    }
+  } catch { }
+
+  $remote = ''
+  try {
+    $remote = (& "$env:ComSpec" /c ('"' + $GitExe + '" -C "' + $RepoRoot + '" remote get-url origin 2>nul') | Out-String).Trim()
+  } catch { }
+  if (-not $remote) { $res.Reason = '仓库没有 origin'; return $res }
+
+  # ① 探一次（ls-remote 只读，不写本地 refs，失败也不留半截状态）
+  $job = Start-Job -ScriptBlock {
+    param($g, $r)
+    $o = (& "$env:ComSpec" /c ('"' + $g + '" -C "' + $r + '" ls-remote --heads origin 2>&1') | Out-String)
+    [pscustomobject]@{ Code = $LASTEXITCODE; Out = $o }
+  } -ArgumentList $GitExe, $RepoRoot
+  $done = $job | Wait-Job -Timeout $TimeoutSeconds
+  if (-not $done) {
+    Stop-Job $job -ErrorAction SilentlyContinue
+    Remove-Job $job -Force -ErrorAction SilentlyContinue
+    $res.Reason = ('ls-remote 超过 {0} 秒没返回（网络或凭据交互卡住）' -f $TimeoutSeconds)
+    return $res
+  }
+  $r = @(Receive-Job $job -ErrorAction SilentlyContinue)
+  Remove-Job $job -Force -ErrorAction SilentlyContinue
+  $code = if ($r.Count -gt 0) { [int]$r[0].Code } else { 1 }
+  $out = if ($r.Count -gt 0) { [string]$r[0].Out } else { '' }
+  if ($code -eq 0) { $res.Ok = $true; $res.Skipped = $false; return $res }
+  $res.Skipped = $false
+  $tail = ($out -split "`n" | Where-Object { $_.Trim() } | Select-Object -Last 2) -join ' / '
+  $res.Reason = ('ls-remote 退出码 {0}：{1}' -f $code, $tail)
+  return $res
 }
 
 # ---------- 跨机路径根（0.3.30 起） ----------

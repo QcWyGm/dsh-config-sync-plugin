@@ -42,9 +42,51 @@ param(
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
 
+# ---------- 高级开关（0.4.28） ----------
+$T = Get-SyncToggles $DshHome
+
+# 这次还原「刚写回」的、落在 profile 目录内的相对路径（相对 $ProfileDir）。
+# 用途：-RollbackToPoint 必须放过这些文件，否则刚写回就被当成「快照之后新增」搬走。
+$script:RestoredRels = @{}
+
 $ProfileDir = Join-Path $DshHome ('profiles\' + $ProfileName)
 $ProfileFiles = @('package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'cordis.yml', 'cordis.patch.yml')
 $HomeFiles = @('AGENTS.md', 'prompt-inject.md')
+
+# ---------- 快照类型判定（0.4.28） ----------
+# 0.4.27 只判「顶层有没有 package.json」就当成配置快照 —— plugin 快照顶层同样有 package.json，
+# 于是「不指定 -BackupDir」时会选中 plugin-0.4.27-* 那份，把 profile\package.json 写成
+# dsh-config-sync-plugin 的包描述（deps 23 → 1）、cordis.patch.yml 写成 862 B 的插件补丁，
+# 再配 -RollbackToPoint 就从 profile 搬走 34 个文件 / 4055 KB。实测过。
+# 判据与 index.js 的 classifySnapshot 对齐（那边分类是对的，只是 restore 不复用）：
+#   profile：包名 dsh-profile-* 或带 dsh.profile；plugin：包名 dsh-config-sync-plugin 或带 dsh.bundle；
+#   有 dependencies 也算 profile；都没有则按目录结构/名字兜底。
+function Get-SnapshotKind([string]$dir) {
+  if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return 'other' }
+  $pkgPath = Join-Path $dir 'package.json'
+  $pkg = $null
+  if (Test-Path -LiteralPath $pkgPath) {
+    try { $pkg = Get-Content -LiteralPath $pkgPath -Raw -Encoding utf8 | ConvertFrom-Json } catch { $pkg = $null }
+  }
+  $name = if ($pkg -and $pkg.name) { [string]$pkg.name } else { '' }
+  if ($name -match '^dsh-profile-') { return 'profile' }
+  if ($pkg -and $pkg.dsh -and $pkg.dsh.profile) { return 'profile' }
+  if ($name -eq 'dsh-config-sync-plugin') { return 'plugin' }
+  if ($pkg -and $pkg.dependencies -and @($pkg.dependencies.PSObject.Properties).Count -gt 0) { return 'profile' }
+  if ($pkg -and $pkg.dsh -and $pkg.dsh.bundle) { return 'plugin' }
+  if ($pkg) { return 'profile' }
+  $leaf = Split-Path -Leaf $dir
+  if ($leaf -match '^plugin-') { return 'plugin' }
+  if ($leaf -match '^(session|manual|config)-') { return 'profile' }
+  return 'other'
+}
+
+function Get-SnapshotProfileFileCount([string]$dir) {
+  if (-not $dir) { return 0 }
+  $n = 0
+  foreach ($f in $ProfileFiles) { if (Test-Path -LiteralPath (Join-Path $dir $f)) { $n++ } }
+  return $n
+}
 
 # 客户端根：优先复用主链路 Resolve-DshAppRoot（显式参数 → $env:DSH_APP_ROOT → 注册表 → 多盘候选）；
 # 实在找不到时保留 restore 原有的 D:\DeepSeekHarness 默认路径兜底，避免旧行为报错。
@@ -232,13 +274,25 @@ if ($FromCommit) {
     }
     # 新机器首次拉取时本机还没有 profile 文件，apply 会留下一个空快照；这类快照不能用来还原
     # （否则还原会"一个 profile 文件都没有"直接失败），所以按时间倒序找第一份带 profile 的快照。
-    $usable = @($cands | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'package.json') })
+    # 0.4.28：判据从「有 package.json」升级为「快照类型是 profile 且至少有一个 profile 文件」——
+    # plugin 快照（plugin-<ver>-<stamp>）顶层也有 package.json，0.4.27 会把它当成配置快照选中。
+    $guard = Test-SyncToggle $T 'restore.snapshotTypeGuard'
+    if ($guard) {
+      $usable = @($cands | Where-Object { (Get-SnapshotKind $_.FullName) -eq 'profile' -and (Get-SnapshotProfileFileCount $_.FullName) -gt 0 })
+      $rejected = @($cands | Where-Object { (Get-SnapshotKind $_.FullName) -ne 'profile' })
+    } else {
+      $usable = @($cands | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'package.json') })
+      $rejected = @()
+    }
     if ($usable.Count -eq 0) {
-      Die ("$bkRoot 下 {0} 份快照里都没有 profile 文件（package.json），无法还原配置。全新机器本来就没有旧配置可退：如需回到某个提交的配置，用 -FromCommit。" -f $cands.Count)
+      Die ("$bkRoot 下 {0} 份快照里都没有可用的配置快照（profile 类型且含 package.json 等文件），无法还原配置。全新机器本来就没有旧配置可退：如需回到某个提交的配置，用 -FromCommit。" -f $cands.Count)
     }
     $BackupDir = $usable[0].FullName
+    if ($rejected.Count -gt 0) {
+      Warn ("已按快照类型跳过 {0} 份非配置快照（插件/会话备份，不能当配置还原）：{1}" -f $rejected.Count, (($rejected | Select-Object -First 3 | ForEach-Object { $_.Name }) -join '、'))
+    }
     if ($usable[0].Name -ne $cands[0].Name) {
-      Warn ("最新一份 {0} 里没有 profile 文件（新机器首次拉取时本机无配置可备份），已改用 {1}" -f $cands[0].Name, $usable[0].Name)
+      Warn ("最新一份 {0} 不是可用的配置快照（新机器首次拉取时本机无配置可备份），已改用 {1}" -f $cands[0].Name, $usable[0].Name)
     } else {
       Warn "未指定备份点，取最新一份：$BackupDir"
     }
@@ -252,6 +306,7 @@ Say ""
 # ---------- 2. 自保：先把当前状态另存一份 ----------
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $safety = Join-Path $DshHome ('backups\manual-' + $stamp)
+$selfBkSettings = Test-SyncToggle $T 'restore.settingsSelfBackup'
 if (-not $DryRun) {
   New-Item -ItemType Directory -Path $safety -Force | Out-Null
   $n = 0
@@ -262,6 +317,28 @@ if (-not $DryRun) {
   foreach ($f in $HomeFiles) {
     $src = Join-Path $DshHome $f
     if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $safety $f) -Force; $n++ }
+  }
+  # 0.4.27 只备份上面这 7 个文件，settings 下 14-15 个插件设置文件写回前完全没有自保；
+  # 还原写错版本（或写回后 DSH 重建了它们）就再也回不到"还原前"那一版。
+  # 0.4.28：restore.settingsSelfBackup（默认开）把 settings 命中的当前文件一并存进 manual 快照。
+  if ($selfBkSettings) {
+    $curSettings = @(
+      'settings\dsh-windows-mcp.versions.json', 'settings\dsh-market.json', 'settings\dsh-session-manager.json',
+      'settings\dsh-pet.json', 'settings\dsh-purge.json', 'settings\our-free-model.json', 'settings\redteam.json',
+      'settings\task-board.json', 'settings\integrations.json', 'settings\channel-pack.json', 'settings\cache.json',
+      'settings\data.json', 'settings\doubao-browser-profile.json', 'settings\dsh-browser.json'
+    )
+    foreach ($rel in $curSettings) {
+      $src = Join-Path $DshHome $rel
+      if (-not (Test-Path -LiteralPath $src)) { continue }
+      $dst = Join-Path $safety $rel
+      $dstDir = Split-Path -Parent $dst
+      try {
+        if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+        Copy-Item -LiteralPath $src -Destination $dst -Force
+        $n++
+      } catch { Warn ('自保备份失败（继续）：' + $rel + ' → ' + $_.Exception.Message) }
+    }
   }
   if ($n -gt 0) { Ok "已把当前状态另存到 $safety（$n 个文件），回退错了还能再回退" }
   else { Warn "当前没有可备份的配置（全新机器？），继续" }
@@ -318,6 +395,16 @@ if ($mode -eq 'git') {
         $destDir = Split-Path -Parent $dest
         if ($destDir -and -not (Test-Path -LiteralPath $destDir)) { New-Item -ItemType Directory -Path $destDir -Force | Out-Null }
         Copy-Item -LiteralPath $_.FullName -Destination $dest -Force
+        # 0.4.28：记下"这次刚写回去"的相对路径。有的设置文件落在 profile 目录里
+        # （settings 清单里 state.json → profiles\desktop\.dsh-market\state.json），
+        # 0.4.27 写回后又被 -RollbackToPoint 当成「快照之后新增」搬到 rollback\files，
+        # 等于还原完立刻失效 —— 顺序 bug，实测过。
+        if ($destDir) {
+          $profPrefix = $ProfileDir.TrimEnd([char]92, [char]47) + [char]92
+          if ($dest.StartsWith($profPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            $script:RestoredRels[$dest.Substring($profPrefix.Length)] = $true
+          }
+        }
         $cnt++
       }
       Ok "已写回 settings 下 $cnt 个插件设置文件到各自原位"
@@ -332,8 +419,17 @@ Say ""
   profile 里多出来的文件（例如新插件的 cordis 补丁、新版本的 lock）和 node_modules 里多出来的插件，
   会跟着还原后的 package.json 一起被加载，看起来就像"没还原"。
   这里把它们移进 manual 备份的 rollback 子目录并写 rollback-manifest.json —— 全部可再还原，绝不物理删除。
+
+  0.4.28：这一段整体由开关 restore.rollbackToPoint 控制，**默认关闭**。
+  0.4.27 面板走"退出后还原"时 post-exit.ps1 硬编码 RollbackToPoint=$true，于是每次还原都会
+  从 profile 里搬走东西（对一份正确 config 快照实测搬走 31 个：.dsh-market 状态 5 个 +
+  .plugin-manager 日志 24 个 + 2 个 cordis.patch.yml.bak-*），用户只是想还原配置却被顺带清状态。
 #>
-if ($RollbackToPoint) {
+$doRollback = [bool]$RollbackToPoint -and (Test-SyncToggle $T 'restore.rollbackToPoint')
+if ($RollbackToPoint -and -not $doRollback) {
+  Warn '已跳过时点回退（restore.rollbackToPoint 关闭）：只写回快照内容，不动快照之后新增的文件与插件'
+}
+if ($doRollback) {
   $rbRoot = Join-Path $safety 'rollback'
   $rbFiles = Join-Path $rbRoot 'files'
   $rbPlugins = Join-Path $rbRoot 'plugins'
@@ -354,9 +450,9 @@ if ($RollbackToPoint) {
   $profFull = (Get-Item -LiteralPath $ProfileDir -Force).FullName
   $snapSet = @{}
   if ($mode -eq 'backup') {
-    Get-ChildItem -LiteralPath $snapFull -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
-      $rel = $_.FullName.Substring($snapFull.Length + 1)
-      $snapSet[$rel] = $true
+    foreach ($sf in @(Get-TreeFiles -Root $snapFull -Quiet)) {
+      $rel = Get-RelPath $snapFull $sf.FullName
+      if ($rel) { $snapSet[$rel] = $true }
     }
   }
   # git 模式没有"快照目录"，时点回退无从比较，明确跳过而不是瞎猜
@@ -365,12 +461,17 @@ if ($RollbackToPoint) {
   } else {
     $nmPrefix = (Join-Path $profFull 'node_modules') + '\'
     $extra = @()
-    foreach ($f in @(Get-ChildItem -LiteralPath $profFull -Recurse -File -Force -ErrorAction SilentlyContinue)) {
-      $rel = $f.FullName.Substring($profFull.Length + 1)
+    $keptRestored = 0
+    foreach ($f in @(Get-TreeFiles -Root $profFull -Quiet)) {
+      $rel = Get-RelPath $profFull $f.FullName
+      if (-not $rel) { continue }
       if ($f.FullName.StartsWith($nmPrefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
       if ($snapSet.ContainsKey($rel)) { continue }
+      # 0.4.28：本次还原刚写回 profile 内的文件不算「快照之后新增」
+      if ($script:RestoredRels.ContainsKey($rel)) { $keptRestored++; continue }
       $extra += ,@($f.FullName, $rel)
     }
+    if ($keptRestored -gt 0) { Say ("  跳过 {0} 个本次刚写回的文件（不算快照之后新增）" -f $keptRestored) }
 
     if ($extra.Count -gt 0) {
       if ($DryRun) {
@@ -466,12 +567,144 @@ if ($RollbackToPoint) {
   Say ""
 }
 
+# ---------- 3.2 补齐还原：Skills / 预设 / 插件数据 / 额外路径（0.4.28 新增） ----------
+<#
+  0.4.27 的还原只覆盖 profile 5 个 + home 2 个 + settings 14 个 = 21 个文件。
+  而 apply 生成的快照里实际有 680 个文件（config-20261126-093814 实测），
+  skills 184 个、plugin-data-doubao-browser-profile 308 个、plugin-data-our-free-model 103 个……
+  全都被备份了却没有任何还原入口 —— 备份覆盖率 100%，还原覆盖率 3.1%。
+  这里按开关逐类补齐，落点规则与 apply.ps1 的铺开逻辑保持一致（skills→<DshHome>\skills、
+  预设→<DshHome>\.agent-presets、插件数据/额外路径→按仓库 manifest 里的 src 展开）。
+  全部先备份当前状态再写回，绝不物理删除。
+#>
+function Expand-RestoreTokens([string]$text) {
+  $roots = Get-SyncRoots $DshHome $AppRoot ''
+  return (Expand-TokenText $text $roots)
+}
+
+function Expand-RestoreTree([string]$dir) {
+  if (-not (Test-Path -LiteralPath $dir)) { return }
+  $roots = Get-SyncRoots $DshHome $AppRoot ''
+  $binExt = @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zst', '.zstd')
+  foreach ($fi in @(Get-TreeFiles -Root $dir -Quiet)) {
+    if ($binExt -contains ([IO.Path]::GetExtension($fi.Name).ToLower())) { continue }
+    $safe = Get-LongPathSafe $fi.FullName
+    try {
+      $raw = Read-TextPreserveBom $safe
+      if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
+        Write-TextPreserveBom $safe (Expand-TokenText $raw $roots)
+      }
+    } catch { }
+  }
+}
+
+$restoredExtra = 0
+foreach ($pair in @(
+    @{ On = 'restore.skills'; Src = 'skills'; Dst = (Join-Path $DshHome 'skills'); Name = 'Skills' },
+    @{ On = 'restore.presets'; Src = 'presets'; Dst = (Join-Path $DshHome '.agent-presets'); Name = 'Agent 预设' })) {
+  if (-not (Test-SyncToggle $T $pair.On)) { continue }
+  $srcDir = Join-Path $BackupDir $pair.Src
+  if (-not (Test-Path -LiteralPath $srcDir)) { continue }
+  $dirs = @(Get-ChildItem -LiteralPath $srcDir -Directory -Force -ErrorAction SilentlyContinue)
+  if ($dirs.Count -eq 0) { continue }
+  if ($DryRun) {
+    Say ("  将写回 {0}：{1} 个目录 → {2}" -f $pair.Name, $dirs.Count, $pair.Dst)
+    continue
+  }
+  if (-not (Test-Path -LiteralPath $pair.Dst)) { New-Item -ItemType Directory -Path $pair.Dst -Force | Out-Null }
+  $bkRoot = Join-Path $safety $pair.Src
+  $n = 0
+  foreach ($d in $dirs) {
+    $dstDir = Join-Path $pair.Dst $d.Name
+    if (Test-Path -LiteralPath $dstDir) {
+      $bkDst = Join-Path $bkRoot $d.Name
+      if (-not (Test-Path -LiteralPath $bkRoot)) { New-Item -ItemType Directory -Path $bkRoot -Force | Out-Null }
+      try { Copy-Item -LiteralPath $dstDir -Destination $bkDst -Recurse -Force } catch { Warn ('备份现有目录失败（继续）：' + $d.Name) }
+    }
+    Copy-Item -LiteralPath $d.FullName -Destination $dstDir -Recurse -Force
+    $n++
+  }
+  Expand-RestoreTree $pair.Dst
+  Ok ("已写回 {0} {1} 个目录 → {2}（原状态在 {3}）" -f $pair.Name, $n, $pair.Dst, $bkRoot)
+  $restoredExtra += $n
+}
+
+# 插件数据：备份名 plugin-data-<slotId>，落点从仓库 plugin-data\manifest.json 的 src 展开
+if (Test-SyncToggle $T 'restore.pluginData') {
+  $pdMf = Join-Path $RepoRoot 'plugin-data\manifest.json'
+  $slots = @()
+  if (Test-Path -LiteralPath $pdMf) {
+    try { $slots = @((Get-Content -LiteralPath $pdMf -Raw -Encoding utf8 | ConvertFrom-Json).slots) } catch { $slots = @() }
+  } else {
+    Warn '仓库里没有 plugin-data\manifest.json：只能按备份目录名猜落点，已跳过插件数据还原'
+  }
+  $pdN = 0
+  foreach ($slot in $slots) {
+    if (-not $slot.id -or -not $slot.src) { continue }
+    $srcDir = Join-Path $BackupDir ('plugin-data-' + $slot.id)
+    if (-not (Test-Path -LiteralPath $srcDir)) { continue }
+    $expanded = Expand-RestoreTokens ([string]$slot.src)
+    $miss = @(Get-MissingTokens $expanded)
+    if ($miss.Count -gt 0) { Warn ('插件数据 ' + $slot.id + ' 的落点展开后仍有未配置占位符：' + ($miss -join ',')); continue }
+    $dst = $expanded.Replace('/', $BS)
+    if (-not $dst) { continue }
+    if ($DryRun) { Say ("  将写回插件数据 {0} → {1}" -f $slot.id, $dst); continue }
+    if (-not (Test-Path -LiteralPath $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
+    $bk = Join-Path $safety ('plugin-data-' + $slot.id)
+    CopyMerge $srcDir $dst
+    if (Test-Path -LiteralPath $dst) {
+      try { CopyMerge $dst $bk } catch { }
+    }
+    Expand-RestoreTree $dst
+    Ok ('已写回插件数据 ' + $slot.id + ' → ' + $dst)
+    $pdN++
+  }
+  if ($pdN -eq 0) { Say '  插件数据：快照里没有可还原的槽' }
+  $restoredExtra += $pdN
+}
+
+# 额外路径：备份名 extra-<id>，落点从仓库 extra\manifest.json 的 src 展开
+if (Test-SyncToggle $T 'restore.extra') {
+  $exMf = Join-Path $RepoRoot 'extra\manifest.json'
+  $items = @()
+  if (Test-Path -LiteralPath $exMf) {
+    try { $items = @((Get-Content -LiteralPath $exMf -Raw -Encoding utf8 | ConvertFrom-Json).items) } catch { $items = @() }
+  }
+  $exN = 0
+  foreach ($it in $items) {
+    if (-not $it.id -or -not $it.src) { continue }
+    $srcDir = Join-Path $BackupDir ('extra-' + $it.id)
+    if (-not (Test-Path -LiteralPath $srcDir)) { continue }
+    $expanded = Expand-RestoreTokens ([string]$it.src)
+    $miss = @(Get-MissingTokens $expanded)
+    if ($miss.Count -gt 0) { Warn ('额外路径 ' + $it.id + ' 的落点展开后仍有未配置占位符：' + ($miss -join ',')); continue }
+    $dst = $expanded.Replace('/', $BS)
+    if (-not $dst) { continue }
+    if ($DryRun) { Say ("  将写回额外路径 {0} → {1}" -f $it.id, $dst); continue }
+    $dstParent = Split-Path -Parent $dst
+    if ($dstParent -and -not (Test-Path -LiteralPath $dstParent)) { New-Item -ItemType Directory -Path $dstParent -Force | Out-Null }
+    CopyMerge $srcDir $dst
+    $bk = Join-Path $safety ('extra-' + $it.id)
+    if (Test-Path -LiteralPath $dst) { try { CopyMerge $dst $bk } catch { } }
+    Expand-RestoreTree $dst
+    Ok ('已写回额外路径 ' + $it.id + ' → ' + $dst)
+    $exN++
+  }
+  if ($exN -eq 0) { Say '  额外路径：快照里没有可还原的项' }
+  $restoredExtra += $exN
+}
+if ($restoredExtra -gt 0) { Say ("  补齐还原合计 {0} 项（0.4.27 这些全都没有还原入口）" -f $restoredExtra) }
+Say ""
+
 # ---------- 4. 可选：记忆数据 mnemon ----------
-if ($WithMnemon) {
+# 0.4.27 面板与 post-exit 都不传 -WithMnemon，mnemon-old 永远还原不了。
+# 0.4.28：restore.mnemon 开时即使没传 -WithMnemon 也走这一步（有快照才动手）。
+$wantMnemon = [bool]$WithMnemon -or (Test-SyncToggle $T 'restore.mnemon')
+if ($wantMnemon) {
   $mnSrc = Join-Path $BackupDir 'mnemon-old'
   $mnDst = Join-Path $AppRoot 'mnemon'
   if (-not (Test-Path -LiteralPath $mnSrc)) {
-    Warn "快照里没有 mnemon-old，跳过记忆数据（-FromCommit 模式下也不支持）"
+    if ($WithMnemon) { Warn "快照里没有 mnemon-old，跳过记忆数据（-FromCommit 模式下也不支持）" }
   } elseif ($DryRun) {
     Say "  将用 $mnSrc 覆盖 $mnDst"
   } else {
@@ -482,6 +715,64 @@ if ($WithMnemon) {
     }
     CopyMerge $mnSrc $mnDst
     Ok "已还原记忆数据到 $mnDst"
+  }
+  Say ""
+}
+
+# ---------- 4.5 写后校验（0.4.28 新增） ----------
+<#
+  0.4.27 的 restore.ps1 里 Get-FileHash / Get-NormalizedHash / sha256 全部 0 命中 —— 完全没有内容校验。
+  写回动作本身只要有一个 Copy-Item 被占用/权限挡掉，脚本照样报「已写回」然后 exit 0。
+  这里按开关 restore.verifyAfterWrite（默认开）对刚写回的每一类文件做哈希比对，
+  不一致就逐条 Warn 并写进 manual 快照的 restore-verify.json，让人知道"哪些没真落地"。
+#>
+if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode -eq 'backup') {
+  $vStat = [ordered]@{ at = (Get-Date).ToString('o'); snapshot = $BackupDir; checked = 0; mismatch = @(); missing = @() }
+  $pairs = New-Object System.Collections.ArrayList
+  foreach ($f in $ProfileFiles) { [void]$pairs.Add(@((Join-Path $BackupDir $f), (Join-Path $ProfileDir $f))) }
+  foreach ($f in $HomeFiles) { [void]$pairs.Add(@((Join-Path $BackupDir $f), (Join-Path $DshHome $f))) }
+  if (Test-SyncToggle $T 'restore.skills') {
+    $s = Join-Path $BackupDir 'skills'
+    if (Test-Path -LiteralPath $s) {
+      $sfx = (Get-Item -LiteralPath $s -Force).FullName
+      foreach ($sf in @(Get-TreeFiles -Root $sfx -Quiet)) {
+        $rr = Get-RelPath $sfx $sf.FullName
+        if ($rr) { [void]$pairs.Add(@($sf.FullName, (Join-Path (Join-Path $DshHome 'skills') $rr))) }
+      }
+    }
+  }
+  if (Test-SyncToggle $T 'restore.presets') {
+    $s = Join-Path $BackupDir 'presets'
+    if (Test-Path -LiteralPath $s) {
+      $sfx = (Get-Item -LiteralPath $s -Force).FullName
+      foreach ($sf in @(Get-TreeFiles -Root $sfx -Quiet)) {
+        $rr = Get-RelPath $sfx $sf.FullName
+        if ($rr) { [void]$pairs.Add(@($sf.FullName, (Join-Path (Join-Path $DshHome '.agent-presets') $rr))) }
+      }
+    }
+  }
+  foreach ($pr in $pairs) {
+    $src = [string]$pr[0]; $dst = [string]$pr[1]
+    if (-not (Test-Path -LiteralPath $src)) { continue }
+    if (-not (Test-Path -LiteralPath $dst)) { [void]$vStat.missing.Add($dst); continue }
+    $vStat.checked++
+    try {
+      $h1 = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
+      $h2 = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
+      if ($h1 -ne $h2) { [void]$vStat.mismatch.Add($dst) }
+    } catch { [void]$vStat.mismatch.Add($dst) }
+  }
+  $bad = @($vStat.mismatch).Count + @($vStat.missing).Count
+  if ($bad -eq 0) {
+    Ok ("写后校验通过：已核 {0} 个文件，与快照逐字节一致" -f $vStat.checked)
+  } else {
+    Warn ("写后校验发现 {0} 处不一致（哈希不符 {1}、文件缺失 {2}），详见 restore-verify.json" -f $bad, @($vStat.mismatch).Count, @($vStat.missing).Count)
+    $shown = 0
+    foreach ($m in @($vStat.mismatch)) { if ($shown -ge 8) { break }; Warn ('  哈希不符：' + $m); $shown++ }
+    foreach ($m in @($vStat.missing)) { if ($shown -ge 12) { break }; Warn ('  文件缺失：' + $m); $shown++ }
+    try {
+      [IO.File]::WriteAllText((Join-Path $safety 'restore-verify.json'), ($vStat | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
+    } catch { }
   }
   Say ""
 }

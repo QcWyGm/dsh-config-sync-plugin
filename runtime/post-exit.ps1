@@ -141,8 +141,16 @@ if ($Phase -eq 'wait') {
   }
   # 进程刚退时文件句柄还没释放，留一点余量再交给可见实例
   Start-Sleep -Seconds 2
-  $pwshExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-  if (-not (Test-Path -LiteralPath $pwshExe)) { $pwshExe = 'powershell.exe' }
+  # 0.4.28（issue #3）：中继优先用 pwsh 7（原生支持长路径），找不到再退回 Windows PowerShell 5.1。
+  # 变量名保持 $pwshExe 不变，避免牵连下面的 relay 参数拼装。
+  $pwshExe = ''
+  foreach ($cand in @(
+      (Join-Path $env:ProgramFiles 'PowerShell\7\pwsh.exe'),
+      $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\pwsh.exe' }),
+      (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'))) {
+    if ($cand -and (Test-Path -LiteralPath $cand)) { $pwshExe = $cand; break }
+  }
+  if (-not $pwshExe) { $pwshExe = 'powershell.exe' }
   $relay = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath,
     '-Mode', $Mode, '-WatchPid', '0', '-Phase', 'run', '-DshHome', $DshHome)
   if ($RepoRoot) { $relay += @('-RepoRoot', $RepoRoot) }
@@ -225,9 +233,13 @@ function Show-NoticesSummary {
   $n = $null
   try { $n = Get-Content -LiteralPath $np -Raw -Encoding utf8 | ConvertFrom-Json } catch { return }
   if (-not $n -or [int]$n.total -le 0) { return }
+  # 0.4.27：补上 landing。apply 的落地自检（工作区登记表/projcache/bundle/link）写的也是
+  # notices，但这里原来没有 landing 分组 -> 只有 landing 一条时，标题打「未同步的文件 1 个」、
+  # 下面一条明细都不打印，只剩「清单文件：…」页脚，看起来像"清单文件本身没同步"（真实故障）。
   $groups = @(
     @{ Kind = 'plugin-missing'; Title = '插件没装在本机（先装插件，再重新拉取一次）' }
     @{ Kind = 'context-state';  Title = '会话缺 billion-context 压缩状态（可能报上下文超长）' }
+    @{ Kind = 'landing';   Title = '落地自检未通过（配置已铺好，但 DSH 读不出来，见下方原因）' }
     @{ Kind = 'history';   Title = '历史提交里的超限文件（远端会拒收，需换仓库或清史）' }
     @{ Kind = 'too-large'; Title = '超过单文件上限，未进仓库' }
     @{ Kind = 'failed';    Title = '写入/推送失败' }
@@ -235,18 +247,30 @@ function Show-NoticesSummary {
   )
   Write-Host ''
   Write-Host ("---------------- 未同步的文件 {0} 个 ----------------" -f $n.total) -ForegroundColor Yellow
+  # 0.4.28：每类最多打印几条改由 notices.maxPerGroup 控制（默认 5，与 0.4.27 一致）。
+  $maxPer = 5
+  try {
+    $tp = Join-Path $DshHome 'config-sync-toggles.json'
+    if (Test-Path -LiteralPath $tp) {
+      $tObj = (Get-Content -LiteralPath $tp -Raw -Encoding utf8) | ConvertFrom-Json
+      $tBag = if ($tObj.PSObject.Properties['values']) { $tObj.values } elseif ($tObj.PSObject.Properties['toggles']) { $tObj.toggles } else { $tObj }
+      $tProp = if ($tBag) { $tBag.PSObject.Properties['notices.maxPerGroup'] } else { $null }
+      if ($tProp -and $tProp.Value) { $maxPer = [int]$tProp.Value }
+    }
+  } catch { }
+  if ($maxPer -lt 1) { $maxPer = 1 }
   foreach ($g in $groups) {
     $items = @($n.items | Where-Object { $_.kind -eq $g.Kind })
     if ($items.Count -eq 0) { continue }
     Write-Host ("  [{0}] {1}" -f $items.Count, $g.Title) -ForegroundColor Yellow
     $i = 0
     foreach ($it in $items) {
-      if ($i -ge 5) { break }
+      if ($i -ge $maxPer) { break }
       $size = if ($it.bytes) { '（{0:N1} MB）' -f ([double]$it.bytes / 1MB) } else { '' }
       Write-Host ("    - {0}{1}：{2}" -f $it.path, $size, $it.reason)
       $i++
     }
-    if ($items.Count -gt 5) { Write-Host ("    …还有 {0} 个，完整清单：{1}" -f ($items.Count - 5), $np) }
+    if ($items.Count -gt $maxPer) { Write-Host ("    …还有 {0} 个，完整清单：{1}" -f ($items.Count - $maxPer), $np) }
   }
   Write-Host ("  清单文件：{0}" -f $np)
   Write-Host '--------------------------------------------------------' -ForegroundColor Yellow
@@ -325,6 +349,24 @@ if (-not (Get-Command Get-GitExe -ErrorAction SilentlyContinue)) {
     if ($c) { return $c.Source }
     return $null
   }
+}
+
+# 开关读取：同样不能依赖 common（仓库可能残缺）。只读 config-sync-toggles.json 的 values 袋，
+# 读不到或解析失败一律返回 $Default —— 保证「仓库/插件残了也能等退出并重启」这条底线不变。
+function Get-ExitToggle([string]$Id, [bool]$Default) {
+  try {
+    $p = Join-Path $DshHome 'config-sync-toggles.json'
+    if (-not (Test-Path -LiteralPath $p)) { return $Default }
+    $raw = Get-Content -LiteralPath $p -Raw -Encoding utf8
+    if (-not $raw) { return $Default }
+    $obj = $raw | ConvertFrom-Json
+    $bag = if ($obj.PSObject.Properties['values']) { $obj.values } elseif ($obj.PSObject.Properties['toggles']) { $obj.toggles } else { $obj }
+    if (-not $bag) { return $Default }
+    $prop = $bag.PSObject.Properties[$Id]
+    if (-not $prop) { return $Default }
+    if ($null -eq $prop.Value) { return $Default }
+    return [bool]$prop.Value
+  } catch { return $Default }
 }
 
 Log ("开始：mode={0} watchPid={1}" -f $Mode, $WatchPid)
@@ -650,6 +692,33 @@ if ($Mode -eq 'update') {
     }
     $installed = (Get-Content -LiteralPath (Join-Path $PluginDir 'package.json') -Raw -Encoding utf8 | ConvertFrom-Json).version
     Log ("安装完成，插件目录现在指向版本 {0}" -f $installed)
+    # 0.4.27：profile\package.json 里的依赖版本必须跟着走。
+    # 原来只覆盖插件目录、不动 profile 的依赖声明 -> profile 仍钉旧版本（如 0.4.17），
+    # 下一次 pull 的 pnpm install 按 lockfile 把插件装回旧版（真实故障：拉取后版本回退）。
+    # 这里只改 package.json；lock 的 integrity 与新版本不匹配，硬改会让 pnpm 校验失败，
+    # 交给 apply.ps1 已有的 --no-frozen-lockfile 兜底去重写。
+    try {
+      $profRoot = Join-Path $DshHome 'profiles'
+      $profDirs = @()
+      if (Test-Path -LiteralPath $profRoot) { $profDirs = @(Get-ChildItem -LiteralPath $profRoot -Directory -Force) }
+      $touched = 0
+      foreach ($pd in $profDirs) {
+        $pp = Join-Path $pd.FullName 'package.json'
+        if (-not (Test-Path -LiteralPath $pp)) { continue }
+        $ptxt = [IO.File]::ReadAllText($pp)
+        $hadBom = ($ptxt.Length -gt 0 -and $ptxt[0] -eq [char]0xFEFF)
+        if ($hadBom) { $ptxt = $ptxt.Substring(1) }
+        if ($ptxt -notmatch '"dsh-config-sync-plugin"\s*:\s*"') { continue }
+        $mCur = [regex]::Match($ptxt, '"dsh-config-sync-plugin"\s*:\s*"([^"]*)"')
+        $curVer = if ($mCur.Success) { $mCur.Groups[1].Value } else { '' }
+        if ($curVer -eq $installed) { continue }
+        $ptxt2 = [regex]::Replace($ptxt, '"dsh-config-sync-plugin"\s*:\s*"[^"]*"', ('"dsh-config-sync-plugin": "' + $installed + '"'))
+        [IO.File]::WriteAllText($pp, $ptxt2, (New-Object Text.UTF8Encoding($hadBom)))
+        $touched++
+        Log ("profile 依赖已回写：{0}（{1} -> {2}）" -f $pd.Name, $curVer, $installed)
+      }
+      if ($touched -eq 0) { Log 'profile 依赖版本无需回写' }
+    } catch { Log ("回写 profile 依赖版本失败（不影响插件本体）：{0}" -f $_.Exception.Message) }
   } catch { $installError = $_.Exception.Message }
   if ($installError) {
     Write-Result $false 7 ("插件更新失败：写入失败（" + $installError + "），旧版备份在 " + $backup) $false
@@ -718,8 +787,18 @@ if ($Mode -eq 'restore') {
     Force = $true
   }
   # 只有 profile 快照是「时点还原」：插件/会话备份只做「备份当前 → 写回」，不撤走任何东西
-  if ($SnapshotKind -eq 'profile') { $rargs['RollbackToPoint'] = $true }
-  else {
+  # 0.4.28：时点回退改由开关 restore.rollbackToPoint 决定（默认关）。
+  # 0.4.27 这里硬编码 $true，于是面板每点一次「还原」都会顺带搬走快照之后新增的文件
+  # （对一份正确 config 快照实测搬走 31 个：.dsh-market 状态 5 个 + .plugin-manager 日志 24 个
+  #  + 2 个 cordis.patch.yml.bak-*），用户只想还原配置却被清了状态。
+  if ($SnapshotKind -eq 'profile') {
+    if (Get-ExitToggle 'restore.rollbackToPoint' $false) {
+      $rargs['RollbackToPoint'] = $true
+      Log '时点回退：开（restore.rollbackToPoint=true，快照之后新增的文件与插件会被移进 rollback\）'
+    } else {
+      Log '时点回退：关（restore.rollbackToPoint=false，只写回快照内容，不动快照之后新增的东西）'
+    }
+  } else {
     $rargs['SnapshotKind'] = $SnapshotKind
     Log ("备份类型：{0}" -f $SnapshotKind)
   }
@@ -781,6 +860,15 @@ $syncArgs = @{
   RepoRoot = $RepoRoot
   DshHome = $DshHome
   Force = $true
+}
+# 0.4.28：Force 不再无条件硬编码。safety.forceOverride（默认关）关掉时，push/pull 会走
+# sync.ps1 的「云端领先就停」检查（0.4.27 面板永远越过它：镜像删除可能清掉云端独有文件，
+# 会话/附件不可再生）。restore 分支的 Force 仍恒为真——那里只是"DSH 还开着也允许还原"。
+if ($Mode -ne 'restore' -and -not (Get-ExitToggle 'safety.forceOverride' $false)) {
+  $syncArgs['Force'] = $false
+  Log 'Force：关（safety.forceOverride=false，云端领先时 sync.ps1 会停下等你确认）'
+} elseif ($Mode -ne 'restore') {
+  Log 'Force：开（safety.forceOverride=true，云端领先也照样覆盖）'
 }
 if ($AppRoot) { $syncArgs['AppRoot'] = $AppRoot }
 

@@ -119,6 +119,7 @@ window.__ModuleLoader__.load({
     }
 
     // 分区章节号：页头眉标与 Section 眉标共用同一套序号，顺序即页面顺序
+    // 高级开关（0.4.28 起）不在页面分区里：入口固定在页头右上角，点开是弹窗，所以不占章节号。
     const CHAPTER_LABEL = {
       overview: ['01 · 状态', '01 · Status'],
       conflict: ['02 · 冲突', '02 · Conflict'],
@@ -317,6 +318,36 @@ window.__ModuleLoader__.load({
         borderRadius: '8px', border: '1px solid transparent',
         background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
         fontFamily: 'var(--cs-font-mono)',
+      },
+      // 高级开关弹窗：遮罩铺满可视区，面板限高 + 内部滚动（42 项也不会把弹窗顶出屏幕）
+      modalOverlay: {
+        position: 'fixed', inset: 0, zIndex: 9000,
+        background: 'rgba(0, 0, 0, 0.34)',
+        display: 'flex', alignItems: 'center', justifyContent: 'center',
+        padding: '28px 20px', boxSizing: 'border-box',
+      },
+      modalPanel: {
+        display: 'flex', flexDirection: 'column',
+        width: 'min(920px, 100%)', maxHeight: '100%',
+        borderRadius: '16px', overflow: 'hidden',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        background: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-base))',
+        color: 'var(--dsw-alias-label-primary)',
+        boxShadow: '0 24px 64px rgba(0, 0, 0, 0.28)',
+      },
+      modalHead: {
+        flex: '0 0 auto', display: 'flex', alignItems: 'flex-start', gap: '12px',
+        padding: '16px 20px 13px',
+        borderBottom: '1px solid var(--dsw-alias-border-l1)',
+      },
+      modalBody: {
+        flex: '1 1 auto', minHeight: 0, overflowY: 'auto',
+        padding: '4px 20px 16px', boxSizing: 'border-box',
+      },
+      modalFoot: {
+        flex: '0 0 auto', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap',
+        padding: '12px 20px', borderTop: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-bg-secondary, var(--dsw-alias-bg-base))',
       },
     }
 
@@ -542,8 +573,30 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 高级开关（0.4.28）：GET 取 schema 展开后的 8 类开关与当前值，POST 保存。
+     * 保存后服务端立刻把 sync=true 的项写进 <Repo>\settings\config-sync-toggles.json，
+     * 所以另一台机器下次拉取就能拿到同一套策略。
+     */
+    async function callToggles(payload) {
+      const res = await fetch('/config-sync/toggles', payload
+        ? {
+          method: 'POST',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: jsonHeaders(),
+          body: JSON.stringify(payload),
+        }
+        : { cache: 'no-store', credentials: 'same-origin', headers: langHeaders() })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
+    /**
      * 同步冲突：GET 取清单（两侧预览 + 每项当前选择），POST 存选择 / 还原单项 / 放弃清单。
-     * 落地由 sync.ps1 在下次拉取时按同一份 JSON 执行，这里只改文件不动仓库。
+     * 落地由 sync.ps1 在下次拉取时按同一份规则执行，这里只改文件不动仓库。
      */
     async function callConflict(payload) {
       const res = await fetch('/config-sync/conflict', payload
@@ -1645,6 +1698,247 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * 高级开关卡（0.4.28）
+     * -------------------
+     * 8 类 42 项，全部由包根 toggles-schema.json 驱动：分类标题、每项标签、说明、后果都从 schema 读，
+     * 这里只负责渲染与保存。每项右侧标「随同步」= 会写进仓库 settings\config-sync-toggles.json，
+     * 另一台机器拉取后自动变成同一套策略；没标的项是本机策略（自检、阻断、越权、回退），不跨机。
+     *
+     * 只读态与其它卡片一致：点右上「修改」才能改，「取消」丢弃草稿。
+     */
+    /**
+     * 高级开关弹窗（0.4.28）。
+     *
+     * 为什么从「页面里的第 09 个分区」改成弹窗：42 项开关铺在页面里会把整页拉长三倍，
+     * 而它属于「一年改一次」的设置。改成页头右上角固定入口 + 弹窗后，滚动时入口始终在，
+     * 点开才占屏幕。
+     *
+     * 两个按钮的分工：
+     *   恢复默认 —— 填回 schema 的 default。默认值本身就是「两台机器完全一致」该取的
+     *            值（0.4.28 起不再有单独的「推荐值」，出厂默认就是推荐）。
+     *   保存 —— 写 <DshHome>\config-sync-toggles.json；标「随同步」的项同时写进仓库
+     *            settings\config-sync-toggles.json，另一台机器下次拉取自动一致。
+     */
+    function TogglesCard(props) {
+      const onClose = (props && props.onClose) || (() => { })
+      const [data, setData] = react.useState(null)
+      const [draft, setDraft] = react.useState(null)
+      const [busy, setBusy] = react.useState(false)
+      const [err, setErr] = react.useState('')
+      const [msg, setMsg] = react.useState('')
+      // 列表类开关的展开态（键名不用 open：那是弹窗自己的开合，两回事）
+      const [openList, setOpenList] = react.useState({})
+      // 分类锚点：点上面的分类胶囊跳到对应分组
+      const jumpTo = (cid) => {
+        if (typeof document === 'undefined') return
+        const el = document.getElementById('cs-toggle-cat-' + cid)
+        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+
+      const toDraft = (d) => {
+        const v = {}
+        for (const c of d.categories || []) for (const t of c.toggles || []) v[t.id] = t.type === 'list' ? [...t.value] : t.value
+        return v
+      }
+
+      const load = async () => {
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          const r = await callToggles()
+          setData(r)
+          setDraft(toDraft(r))
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
+      }
+      react.useEffect(() => { load() }, [])
+
+      // Esc 关弹窗。预览环境没有真 window（替身里没有 addEventListener），所以先探测再用。
+      react.useEffect(() => {
+        const w = typeof window !== 'undefined' && window && typeof window.addEventListener === 'function' ? window : null
+        if (!w) return
+        const onKey = (e) => { if (e && (e.key === 'Escape' || e.key === 'Esc')) onClose() }
+        w.addEventListener('keydown', onKey)
+        return () => { try { w.removeEventListener('keydown', onKey) } catch { } }
+      }, [onClose])
+
+      const save = async () => {
+        if (!draft) return
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          const r = await callToggles({ values: draft })
+          const fresh = await callToggles()
+          setData(fresh)
+          setDraft(toDraft(fresh))
+          setMsg(r.exported > 0
+            ? M(`已保存 ${r.saved} 项，并把 ${r.exported} 项随同步写进仓库（另一台机器拉取后生效）`, `Saved ${r.saved}; ${r.exported} synced values written to the repo for the other machine`)
+            : M(`已保存 ${r.saved} 项（随同步项与仓库一致，未重复写）`, `Saved ${r.saved} (synced values already match the repo)`))
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
+      }
+
+      // 一次填回默认值
+      const fillAll = (which) => {
+        if (!data || !draft) return
+        const next = { ...draft }
+        let n = 0
+        for (const c of data.categories || []) {
+          for (const t of c.toggles || []) {
+            const target = t.default
+            const v = t.type === 'list' ? [...(target || [])] : target
+            const same = t.type === 'list' ? (draft[t.id] || []).join('\u0000') === (v || []).join('\u0000') : draft[t.id] === v
+            if (!same) { next[t.id] = v; n++ }
+          }
+        }
+        setDraft(next)
+        setErr('')
+        setMsg(n === 0
+          ? M('当前已是默认值，没有需要改的项', 'Already at the defaults')
+          : M(`已填回默认值：${n} 项待保存（还要点「保存」才生效）`, `Restored ${n} value(s) — click Save to apply`))
+      }
+
+      const resetOne = (t) => {
+        if (!draft) return
+        setDraft({ ...draft, [t.id]: t.type === 'list' ? [...t.default] : t.default })
+        setMsg(M('已填回默认值（还要点保存才生效）', 'Default restored in the form (click Save to apply)'))
+      }
+
+      const total = data ? (data.categories || []).reduce((n, c) => n + (c.toggles || []).length, 0) : 0
+      const changed = (() => {
+        if (!data || !draft) return 0
+        let n = 0
+        for (const c of data.categories || []) {
+          for (const t of c.toggles || []) {
+            const a = t.type === 'list' ? (draft[t.id] || []).join('\u0000') : draft[t.id]
+            const b = t.type === 'list' ? (t.default || []).join('\u0000') : t.default
+            if (a !== b) n++
+          }
+        }
+        return n
+      })()
+
+      const renderToggle = (t) => {
+        const val = draft ? draft[t.id] : t.value
+        const isDefault = t.type === 'list'
+          ? (val || []).join('\u0000') === (t.default || []).join('\u0000')
+          : val === t.default
+        const row = []        // 左：控件
+        if (t.type === 'bool') {
+          row.push(h('input', {
+            key: 'c', type: 'checkbox', disabled: busy, checked: val === true,
+            onChange: (e) => setDraft({ ...draft, [t.id]: e.target.checked }),
+            style: { marginTop: '2px', flex: '0 0 auto' },
+          }))
+        } else if (t.type === 'number') {
+          row.push(h('input', {
+            key: 'n', type: 'number', disabled: busy, value: val,
+            min: t.min === null ? undefined : t.min, max: t.max === null ? undefined : t.max,
+            onChange: (e) => setDraft({ ...draft, [t.id]: e.target.value }),
+            style: { width: '96px', padding: '2px 6px', fontSize: '12px', flex: '0 0 auto' },
+          }))
+        } else {
+          row.push(h('button', {
+            key: 'l', type: 'button', style: { ...S.btn, flex: '0 0 auto', padding: '1px 8px' },
+            onClick: () => setOpenList({ ...openList, [t.id]: !openList[t.id] }),
+          }, (openList[t.id] ? '▾ ' : '▸ ') + M(`${(val || []).length} 项`, `${(val || []).length} items`)))
+        }
+        // 中：标签 + 说明 + 后果
+        const body = [
+          h('div', { key: 'l', style: { display: 'flex', gap: '6px', alignItems: 'baseline', flexWrap: 'wrap' } },
+            h('span', { style: { fontSize: '12px', fontWeight: 600 } }, t.label),
+            t.sync
+              ? h('span', { style: { fontSize: '10px', padding: '0 5px', borderRadius: '3px', background: 'var(--dsw-alias-bg-secondary, #f0f0f2)', color: 'var(--dsw-alias-label-secondary)' } },
+                M('随同步', 'synced'))
+              : h('span', { style: { fontSize: '10px', padding: '0 5px', borderRadius: '3px', background: 'var(--dsw-alias-bg-secondary, #f0f0f2)', color: 'var(--dsw-alias-label-secondary)' } },
+                M('仅本机', 'local only')),
+            !isDefault ? h('span', { key: 'd', style: { fontSize: '10px', color: 'var(--dsw-alias-state-warning-primary, #bf8700)' } }, M('已改', 'changed')) : null,
+            t.wired ? h('span', { key: 'w', style: { fontSize: '10px', color: 'var(--dsw-alias-label-secondary)', fontFamily: 'var(--cs-font-mono)' } }, t.wired) : null,
+          ),
+          h('div', { key: 'd', style: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)', lineHeight: '16px' } }, t.desc),
+          t.risk ? h('div', { key: 'r', style: { fontSize: '11px', color: 'var(--dsw-alias-state-warning-primary, #bf8700)', lineHeight: '16px' } }, '⚠ ' + t.risk) : null,
+        ]
+        row.push(h('div', { key: 'b', style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' } }, body))
+        // 右：恢复默认
+        row.push(!isDefault
+          ? h('button', { key: 'r', type: 'button', style: { ...S.btn, flex: '0 0 auto', padding: '1px 8px' }, onClick: () => resetOne(t) }, M('默认', 'Default'))
+          : null)
+        const box = h('div', { key: t.id, style: { display: 'flex', gap: '8px', alignItems: 'flex-start', padding: '6px 0', borderTop: '1px solid var(--dsw-alias-border-secondary, #ececee)' } }, row)
+        if (t.type !== 'list' || !openList[t.id]) return box
+        // 列表展开：一行一项
+        return h('div', { key: t.id },
+          box,
+          h('textarea', {
+            key: 'ta', value: (val || []).join('\n'), spellCheck: false, readOnly: busy,
+            onChange: (e) => setDraft({ ...draft, [t.id]: e.target.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean) }),
+            style: {
+              width: '100%', boxSizing: 'border-box', minHeight: '84px', marginBottom: '6px',
+              fontFamily: 'var(--cs-font-mono)', fontSize: '12px', lineHeight: '16px',
+            },
+          }))
+      }
+
+      const body = (!data || !draft)
+        ? h('div', { style: { ...S.hint, padding: '26px 2px' } },
+          err ? M(`读取失败：${err}`, `Read failed: ${err}`) : M('正在读取开关…', 'Loading toggles…'))
+        : [
+          h('div', { key: 'p', style: S.footnote },
+            `${data.path}${data.repoPath ? '  ·  ' + data.repoPath + (data.repoExists ? '' : M('（仓库里还没有，下次推送生成）', ' (not in the repo yet; created on next push)')) : ''}`),
+          // 分类胶囊：42 项一屏放不下，点胶囊直接跳到那一类
+          h('div', { key: 'chips', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '10px 0 4px' } },
+            (data.categories || []).map((c) => h('button', {
+              key: c.id, type: 'button',
+              style: { ...S.btn, padding: '2px 10px', fontSize: '11.5px' },
+              onClick: () => jumpTo(c.id),
+            }, c.title + ' · ' + (c.toggles || []).length))),
+          msg ? h('div', { key: 'm', style: { ...S.hint, color: 'var(--dsw-alias-state-success-primary, #1a7f37)', marginTop: '6px' } }, msg) : null,
+          err ? h('div', { key: 'e', style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)', marginTop: '6px' } }, err) : null,
+          (data.categories || []).map((c) => h('div', { key: c.id, id: 'cs-toggle-cat-' + c.id, style: { marginTop: '14px', scrollMarginTop: '8px' } },
+            h('div', { style: { display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' } },
+              h('div', { style: { fontSize: '12.5px', fontWeight: 700 } }, c.title),
+              h('div', { style: { ...S.footnote, flex: 1, minWidth: '160px' } }, c.desc)),
+            (c.toggles || []).map(renderToggle))),
+        ]
+
+      return h('div', {
+        style: S.modalOverlay,
+        // 点遮罩关闭：只在点到遮罩本身（不是面板内部）时生效
+        onClick: (e) => { if (e && e.target === e.currentTarget) onClose() },
+      },
+        h('div', { style: S.modalPanel, role: 'dialog', 'aria-modal': 'true' },
+          // 头部：标题 + 计数 + 关闭
+          h('div', { style: S.modalHead },
+            h('div', { style: { flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h('div', { style: { display: 'flex', alignItems: 'baseline', gap: '10px', flexWrap: 'wrap' } },
+                h('div', { style: { fontFamily: 'var(--cs-font-display)', fontSize: '17px', lineHeight: '24px', fontWeight: 700, letterSpacing: '-0.3px' } },
+                  M('高级开关', 'Advanced toggles')),
+                h('div', { style: { ...S.footnote, fontFamily: 'var(--cs-font-mono)' } },
+                  M(`${total} 项 · ${data ? data.syncedCount : '?'} 项随同步 · ${data ? data.localCount : '?'} 项仅本机 · 已改 ${changed} 项`,
+                    `${total} toggles · ${data ? data.syncedCount : '?'} synced · ${data ? data.localCount : '?'} local-only · ${changed} changed`)),
+              ),
+              h('div', { style: S.footnote },
+                M('改完点「保存」：写本机 config-sync-toggles.json；标「随同步」的项同时写进仓库，另一台机器拉取后自动一致。默认值就是两机一致该取的取值。',
+                  'Click Save: writes this machine\'s config-sync-toggles.json; "synced" items also go to the repo so the other machine matches on its next pull. The defaults are the values that keep both machines identical.')),
+            ),
+            h('button', {
+              type: 'button',
+              style: { ...S.btn, flex: '0 0 auto', padding: '4px 10px' },
+              title: M('关闭（Esc）', 'Close (Esc)'),
+              onClick: onClose,
+            }, M('关闭', 'Close')),
+          ),
+          // 主体：内部滚动，42 项不会把弹窗顶出屏幕
+          h('div', { style: S.modalBody }, body),
+          // 底部：恢复默认 / 取消 / 保存
+          h('div', { style: S.modalFoot },
+            h('button', { type: 'button', style: S.btn, disabled: busy || !data, onClick: () => fillAll('default') },
+              M('恢复默认', 'Reset to defaults')),
+            h('div', { style: { flex: 1 } }),
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: onClose }, M('取消', 'Cancel')),
+            h('button', { type: 'button', style: S.btnPrimary, disabled: busy || !data || changed === 0, onClick: save },
+              busy ? M('保存中…', 'Saving…') : M(`保存${changed ? `（${changed} 项）` : ''}`, `Save${changed ? ` (${changed})` : ''}`)),
+          ),
+        ),
+      )
+    }
+
     function WorkspaceViewCard() {
       const [data, setData] = react.useState(null)
       const [err, setErr] = react.useState('')
@@ -2299,6 +2593,9 @@ window.__ModuleLoader__.load({
       // 「本机路径」平时不占版面：只在标题行按钮被点开时才渲染；按钮本身在
       // 「根外路径 / 被覆盖的配置」两类告警下变橙并带数字（待确认路径不算告警）。
       const [showRoots, setShowRoots] = react.useState(false)
+      // 高级开关改成弹窗：入口固定在页头右上角，滚动时始终在；点开才占屏幕。
+      // 42 项铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。
+      const [showToggles, setShowToggles] = react.useState(false)
       // 待办明细展开态：按分组 id 记，点分组标题即展开/收起该组的具体名称（会话记录名 / 本机 profile 文件）
       const [pendingOpen, setPendingOpen] = react.useState({})
       // 待办卡总开关：默认展开，让具体会话记录名 / 本机 profile 一进来就可见
@@ -2803,6 +3100,9 @@ window.__ModuleLoader__.load({
       // 「同步内容」卡自己拉 /config-sync/scope，不依赖 status（status 读的是仓库与本机，跟勾选无关）
       const scopeCard = h(ScopeCard, {})
       const extraCard = h(ExtraCard, {})
+      // 「高级开关」改成页头右上角的固定入口 + 弹窗（0.4.28）：不再占页面分区，
+      // 只有 showToggles 为真时才挂载弹窗（未打开就不发 /config-sync/toggles 请求）。
+      const togglesModal = showToggles ? h(TogglesCard, { onClose: () => setShowToggles(false) }) : null
       // 「本机路径」与「问题反馈」自己持有数据（roots 文件是本机私有，feedback 在仓库里）
       // 这一区平时不进页面：只有标题行的按钮被点开才渲染。
       // 三类都算告警（待确认路径 / 根外绝对路径 / 被覆盖的配置），数量挂在按钮上。
@@ -2854,6 +3154,14 @@ window.__ModuleLoader__.load({
                   'Configs flow between this machine, the repo and the cloud. Edits apply at once; write-back and restore run after the client quits.')),
             ),
             h('div', { style: S.headerActions },
+              // 「高级开关」固定入口：页头在滚动区之外，滚动时它始终停在右上角。
+              // 有改动过的项时带数字，一眼能看出「策略被调过」。
+              h('button', {
+                type: 'button',
+                style: S.btn,
+                title: M('打开高级开关（8 类 42 项，可随同步到另一台机器）', 'Open advanced toggles (8 groups, 42 switches, syncable to the other machine)'),
+                onClick: () => setShowToggles(true),
+              }, M('高级开关', 'Toggles')),
               // 「本机路径」区唯一的入口：平时普通按钮，只有根外路径/被覆盖这两类告警才变橙并带数字
               h('button', {
                 type: 'button',
@@ -2943,12 +3251,15 @@ window.__ModuleLoader__.load({
           Section(M('还原备份', 'Restore backup'), M('点快照 → 确认差异 → 排队还原（退出客户端后执行）', 'Pick a snapshot → confirm the diff → queued restore (runs after the client quits)'), [restoreCard].filter(Boolean), 'restore'),
           Section(M('同步内容', 'Sync content'), M('十二组内容，默认全勾；必需组锁定', 'Twelve groups, all checked; required groups are locked'), [scopeCard], 'scope'),
           Section(M('插件数据与额外路径', 'Plugin data & extra paths'), M('插件自己的配置与数据：默认自动收，可改排除名单与体积上限', 'A plugin\'s own config and data: collected automatically, with editable exclusions and a size cap'), [extraCard], 'extra'),
+          // 高级开关不再是页面分区：入口固定在页头右上角，点开是弹窗（见 togglesModal）
           // 需求4：工作区显示卡片移到「问题反馈」前
           Section(M('工作区显示', 'Workspace visibility'), M('点工作区展开会话，点「修改」后才可切换状态；工作区与会话独立操作', 'Click a workspace to expand; click Edit to change states; workspaces and sections are independent'), [workspaceViewCard], 'workspace'),
           // 反馈放在最后一区
           Section(M('问题反馈', 'Feedback'), M('提交即建 GitHub Issue，跨机器共用；离线先排队', 'Each report becomes a GitHub Issue, shared across machines; offline reports queue locally'), [feedbackCard], 'feedback'),
           ),
         ),
+        // 弹窗挂在滚动区之外（position: fixed 铺满可视区），这样滚动页面时它不会跟着动
+        togglesModal,
       )
     }
 
@@ -3427,10 +3738,10 @@ window.__ModuleLoader__.load({
               kw ? h('button', { type: 'button', style: S.btn, onClick: () => setKw('') }, M('清空', 'Clear')) : null,
             ),
             h('div', { style: S.footnote },
-              M(`显示 ${shown.length} / ${filter === 'all' ? total : (filter === 'open' ? open : closed)} 条${kw ? `（关键词「${kw}」）` : ''}；列表最多读 50 条，更早的请点 GitHub 页`,
-                `${shown.length} of ${filter === 'all' ? total : (filter === 'open' ? open : closed)} shown${kw ? ` (keyword "${kw}")` : ''}; at most 50 read, older ones on the GitHub page`)),
+              M(`显示 ${shown.length} / ${filter === 'all' ? total : (filter === 'open' ? open : closed)} 条${kw ? `（关键词「${kw}」）` : ''}；列表最多读 150 条，更早的请点 GitHub 页`,
+                `${shown.length} of ${filter === 'all' ? total : (filter === 'open' ? open : closed)} shown${kw ? ` (keyword "${kw}")` : ''}; at most 150 read, older ones on the GitHub page`)),
             shown.length
-              ? shown.slice(0, 20).map((it) => h('div', { key: it.number, style: S.kvRow },
+              ? shown.slice(0, 30).map((it) => h('div', { key: it.number, style: S.kvRow },
                 h('div', { style: { ...S.kvKey, width: '42px', minWidth: '42px' } }, `#${it.number}`),
                 h('div', { style: S.kvVal },
                   h('a', {
@@ -3438,7 +3749,12 @@ window.__ModuleLoader__.load({
                     style: { color: 'inherit', textDecoration: 'none', cursor: 'pointer' },
                   }, it.title || '(无标题)'),
                   h('div', { style: S.footnote },
-                    `${it.state} · ${fmt(it.createdAt)}${it.user ? ` · ${it.user}` : ''}${it.comments ? ` · ${it.comments} 条评论` : ''}`)),
+                    `${it.state} · ${fmt(it.createdAt)}${it.user ? ` · ${it.user}` : ''}${it.comments ? ` · ${it.comments} 条评论` : ''}`,
+                    // 0.4.28：标出这条是插件提交的还是网页直接开的。
+                    // 之前列表只查带 feedback 标签的 issue，网页直提的（issue #3）根本不会出现在这里。
+                    it.viaPlugin
+                      ? h('span', { style: { marginLeft: '6px', fontSize: '10px', padding: '0 5px', borderRadius: '3px', background: 'var(--dsw-alias-bg-secondary, #f0f0f2)', color: 'var(--dsw-alias-label-secondary)' } }, M('面板提交', 'from panel'))
+                      : h('span', { style: { marginLeft: '6px', fontSize: '10px', padding: '0 5px', borderRadius: '3px', background: 'var(--dsw-alias-state-warn-tertiary, #fef3c7)', color: 'var(--dsw-alias-state-warning-primary, #bf8700)' } }, M('GitHub 网页', 'opened on GitHub')))),
                 h('button', {
                   type: 'button',
                   style: S.btn,

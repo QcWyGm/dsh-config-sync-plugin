@@ -60,6 +60,9 @@ $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
 
+# ---------- 高级开关（0.4.28） ----------
+$T = Get-SyncToggles $DshHome
+
 if (-not $NoResetNotices) { Reset-SyncNotices $DshHome 'pull' } else { Set-SyncNoticeContext $DshHome 'pull' }
 
 # 客户端可能被卸载重装到别的盘：传进来的 -AppRoot 先校验，对不上就自动定位（注册表 → 常见位置）。
@@ -107,9 +110,11 @@ function Expand-AppRootFile([string]$path, [string]$rootFwd) {
 function Expand-AppRootTree([string]$dir, [string]$rootFwd) {
   # 目录里所有文本文件都做一次占位符展开（mnemon 记忆库、插件设置这类被整目录复制的内容）
   if (-not (Test-Path -LiteralPath $dir)) { return }
-  Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue |
-    Where-Object { $_.Extension -in @('.json', '.jsonc', '.yaml', '.yml', '.md', '.txt') } |
-    ForEach-Object { Expand-AppRootFile $_.FullName $rootFwd | Out-Null }
+  # 0.4.28（issue #3）：逐目录枚举，超长路径只跳过它自己而不是打死整轮拉取
+  foreach ($fi in @(Get-TreeFiles -Root $dir -Quiet)) {
+    if ($fi.Extension -notin @('.json', '.jsonc', '.yaml', '.yml', '.md', '.txt')) { continue }
+    Expand-AppRootFile (Get-LongPathSafe $fi.FullName) $rootFwd | Out-Null
+  }
 }
 
 # ---------- 工作区资料同步 ----------
@@ -191,7 +196,7 @@ function Sync-WorkspaceApply {
       continue
     }
     $repoRels = @{}
-    foreach ($f in @(Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force)) {
+    foreach ($f in @(Get-TreeFiles -Root $srcRoot -Label ('工作区资料 ' + $e.Title) -SkipReparse)) {
       $rel = Get-RelPath $srcRoot $f.FullName
       if (-not $rel) { continue }
       # 老仓库里可能还留着模型权重/whl 这类大文件：不铺到本机（本机自己那份才是原件）
@@ -228,13 +233,28 @@ function Sync-WorkspaceApply {
     }
     # 本机多出的文件：默认不动只提示，加 -PruneWorkspace 才删
     $extra = [System.Collections.Generic.List[string]]::new()
-    foreach ($lf in @(Get-ChildItem -LiteralPath $e.LocalPath -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+    foreach ($lf in @(Get-TreeFiles -Root $e.LocalPath -Quiet)) {
       $rel = Get-RelPath $e.LocalPath $lf.FullName
       if ($rel -and -not $repoRels.ContainsKey($rel) -and -not (Test-WorkspaceIgnored $rel)) { $extra.Add([string]$lf.FullName) }
     }
     if ($extra.Count -gt 0) {
       if ($PruneWorkspace) {
-        foreach ($x in $extra) { Remove-Item -LiteralPath $x -Force; $nDel++ }
+        # 0.4.27：直接 Remove-Item，删前无任何备份（-PruneMnemon 有 mnemon-old，这里没有）。
+        # 0.4.28：restore.pruneBackup 默认开 —— 删除前先拷进备份点，删错了能捞回来。
+        $pruneBk = Test-SyncToggle $T 'restore.pruneBackup'
+        foreach ($x in $extra) {
+          if ($pruneBk) {
+            $relx = Get-RelPath $e.LocalPath $x
+            $bx = Join-Path (Join-Path $BackupDir ("pruned-workspace\" + $e.Slot)) $relx
+            $bxd = Split-Path -Parent $bx
+            try {
+              if (-not (Test-Path -LiteralPath $bxd)) { New-Item -ItemType Directory -Path $bxd -Force | Out-Null }
+              Copy-Item -LiteralPath $x -Destination $bx -Force
+            } catch { Warn ('剪除前备份失败（继续删除）：' + $x + ' → ' + $_.Exception.Message) }
+          }
+          Remove-Item -LiteralPath $x -Force; $nDel++
+        }
+        if ($pruneBk) { Ok ('已剪除本机多余文件 {0} 个（删除前已备份到 {1}）' -f $nDel, (Join-Path $BackupDir 'pruned-workspace')) }
       } else {
         Warn ('工作区「{0}」本机另有 {1} 个仓库里没有的文件（未动，加 -PruneWorkspace 才删）：{2}' -f $e.Title, $extra.Count, (($extra | Select-Object -First 3) -join '、'))
       }
@@ -681,7 +701,7 @@ function Sync-ConversationApply {
     $srcRoot = Join-Path $convDir $b.Repo
     if (-not (Test-Path -LiteralPath $srcRoot)) { continue }
     if (-not (Test-Path -LiteralPath $b.Dst)) { New-Item -ItemType Directory -Path $b.Dst -Force | Out-Null }
-    foreach ($f in @(Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force)) {
+    foreach ($f in @(Get-TreeFiles -Root $srcRoot -Label ('会话数据 ' + $b.Repo) -SkipReparse)) {
       $rel = Get-RelPath $srcRoot $f.FullName
       if (-not $rel) { continue }
       if ($b.Remap) {
@@ -1222,6 +1242,14 @@ foreach ($m in $settingsMap) {
 Ok "已还原插件设置 / 工作流 / 各插件配置"
 } else { Warn '跳过（未勾选同步）：插件设置 / 工作流 / 各插件配置' }
 
+# 5.6) 开关随同步走（0.4.28）：把仓库 settings\config-sync-toggles.json 里 sync=true 的项合并回本机
+# 只覆盖 sync=true 的 33 项；本机专属的 9 项（自检/阻断/越权/回退）保持本机设定不动。
+if (Test-SyncGroupEnabled $Scope 'settings') {
+  $nImp = Import-SyncTogglesFromRepo $DshHome $RepoRoot
+  if ($nImp -gt 0) { Ok ('已按仓库同步开关 {0} 项生效（settings\config-sync-toggles.json）' -f $nImp) }
+  else { Say '  =  settings\config-sync-toggles.json（与仓库一致或仓库里还没有）' }
+}
+
 # 5.5) MCP 连接器配置还原（0.4.24 补全：此前 apply 完全没有 mcp 相关代码）
 if (Test-SyncGroupEnabled $Scope 'mcp-connectors') {
   $mcpSrcRepo = Join-Path $RepoRoot 'mcp-connectors\mcp_connector.json'
@@ -1282,7 +1310,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   Warn '跳过（未勾选同步）：记忆数据（mnemon）'
 } elseif ($SkipMnemon) {
   Warn "已指定 -SkipMnemon，跳过记忆数据（mnemon）还原"
-} elseif ((Test-Path -LiteralPath $mnemonSrc) -and ((Get-ChildItem -LiteralPath $mnemonSrc -Recurse -File -Force | Measure-Object).Count -gt 0)) {
+} elseif ((Test-Path -LiteralPath $mnemonSrc) -and ((@(Get-TreeFiles -Root $mnemonSrc -Quiet)).Count -gt 0)) {
   if (Test-Path -LiteralPath $mnemonDst) {
     # 目标不存在时 Copy-Item 才按目录名落地，不会再套一层 mnemon\mnemon
     $mnBackup = Join-Path $BackupDir 'mnemon-old'
@@ -1297,19 +1325,19 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   Expand-AppRootTree $mnemonDst $appRootFwd
   # 本机有、仓库没有的记忆文件：默认保留并提示（它可能是本机新写的、还没 capture 的记忆）
   $extra = @()
-  Get-ChildItem -LiteralPath $mnemonDst -Recurse -File -Force | ForEach-Object {
-    $rel = Get-RelPath $mnemonDst $_.FullName
+  foreach ($mf in @(Get-TreeFiles -Root $mnemonDst -Quiet)) {
+    $rel = Get-RelPath $mnemonDst $mf.FullName
     if ($rel -and -not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) { $extra += $rel }
   }
   if ($extra.Count -gt 0) {
     if ($PruneMnemon) {
-      $extra | ForEach-Object { Remove-Item -LiteralPath (Join-Path $mnemonDst $_) -Force }
+      $extra | ForEach-Object { Remove-Item -LiteralPath (Get-LongPathSafe (Join-Path $mnemonDst $_)) -Force }
       Warn ("已按 -PruneMnemon 删除本机多出的 {0} 个记忆文件：{1}" -f $extra.Count, ($extra -join ', '))
     } else {
       Warn ("本机另有 {0} 个仓库里没有的记忆文件（未动，建议稍后在主力机 capture：{1}）" -f $extra.Count, ($extra -join ', '))
     }
   }
-  $mnCount = (Get-ChildItem -LiteralPath $mnemonDst -Recurse -File -Force | Measure-Object).Count
+  $mnCount = (@(Get-TreeFiles -Root $mnemonDst -Quiet)).Count
   Ok "已还原记忆数据（mnemon）$mnCount 个文件到 $mnemonDst"
 } else {
   Warn "仓库里没有 mnemon 数据，跳过记忆目录还原"
@@ -1321,11 +1349,12 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
 function Expand-TokenTree([string]$dir, $roots) {
   if (-not (Test-Path -LiteralPath $dir)) { return }
   $binExt = @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
-  Get-ChildItem -LiteralPath $dir -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
-    if ($_.Extension.ToLower() -in $binExt) { return }
-    $raw = Read-TextPreserveBom $_.FullName
+  foreach ($fi in @(Get-TreeFiles -Root $dir -Quiet)) {
+    if ($fi.Extension.ToLower() -in $binExt) { continue }
+    $safe = Get-LongPathSafe $fi.FullName
+    $raw = Read-TextPreserveBom $safe
     if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
-      Write-TextPreserveBom $_.FullName (Expand-TokenText $raw $roots)
+      Write-TextPreserveBom $safe (Expand-TokenText $raw $roots)
     }
   }
 }
@@ -1334,9 +1363,9 @@ function Copy-TreeInto([string]$srcRoot, [string]$dstRoot, [string]$backupRoot) 
   # 逐文件合并：目标已有同名文件先备份到 backupRoot，再覆盖（-Recurse 到已存在目录会套娃，所以不用它）
   $n = 0
   if (-not (Test-Path -LiteralPath $srcRoot)) { return 0 }
-  Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Force -ErrorAction SilentlyContinue | ForEach-Object {
-    $rel = Get-RelPath $srcRoot $_.FullName
-    if (-not $rel) { return }
+  foreach ($fi in @(Get-TreeFiles -Root $srcRoot -Quiet)) {
+    $rel = Get-RelPath $srcRoot $fi.FullName
+    if (-not $rel) { continue }
     $dst = Join-Path $dstRoot $rel
     $dstParent = Split-Path -Parent $dst
     if (-not (Test-Path -LiteralPath $dstParent)) { New-Item -ItemType Directory -Path $dstParent -Force | Out-Null }
@@ -1344,9 +1373,9 @@ function Copy-TreeInto([string]$srcRoot, [string]$dstRoot, [string]$backupRoot) 
       $bk = Join-Path $backupRoot $rel
       $bkParent = Split-Path -Parent $bk
       if (-not (Test-Path -LiteralPath $bkParent)) { New-Item -ItemType Directory -Path $bkParent -Force | Out-Null }
-      Copy-Item -LiteralPath $dst -Destination $bk -Force
+      Copy-FileSafe $dst $bk
     }
-    Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
+    Copy-FileSafe $fi.FullName $dst
     $n++
   }
   return $n
@@ -1518,8 +1547,9 @@ foreach ($dirName in $localPluginMap.Keys) {
       if ($null -ne $cmpVer) { $hasNewVersion = ($cmpVer -gt 0) } else { $hasNewVersion = ($archVer -ne $depVer) }
     } elseif (Test-Path -LiteralPath $arch) {
       # 读不到版本（老归档、结构异常）时退回 mtime，但要求比已部署目录新 10 秒以上，避免每轮误判
-      $archTime = (Get-Item -LiteralPath $arch).LastWriteTime
-      $depTime = (Get-ChildItem -LiteralPath $target -Recurse -File -Force | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
+      $depTime = (@(Get-TreeFiles -Root $target -Quiet) | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1).LastWriteTimeUtc
+      if (-not $depTime) { $depTime = [datetime]::MinValue }
+      $archTime = (Get-Item -LiteralPath $arch).LastWriteTimeUtc
       $hasNewVersion = $archTime -gt $depTime.AddSeconds(10)
     }
     if ($hasNewVersion) {
@@ -1720,6 +1750,140 @@ if (Test-SyncGroupEnabled $Scope 'profile') {
     if ($bm -eq 0) { Ok '插件备份无需清理' }
   }
 }
+function Invoke-PullContentVerify {
+  # 0.4.28：逐文件核对「仓库 → 本机」的内容一致性。
+  # 0.4.27 的落地检查只有结构判据，没有一条能发现「文件没落地 / 落地了但内容不同」。
+  # 这里对四个数据区（settings / skills / presets / plugin-data / extra / workspace / conversations）
+  # 枚举仓库侧文件，逐个确认本机存在且哈希相同；并做总量比对。
+  # 只读：不修、不删、不覆盖，结果进 pull-landing-check.json。
+  $stat = [ordered]@{ checked = 0; missing = 0; diff = 0; skipped = 0; issues = [System.Collections.Generic.List[string]]::new() }
+  $pairs = @(
+    @{ Repo = 'skills';        Dst = (Join-Path $DshHome 'skills');         Label = 'skills' },
+    @{ Repo = 'presets';       Dst = (Join-Path $DshHome '.agent-presets'); Label = 'presets' },
+    @{ Repo = 'settings';      Dst = $DshHome;                              Label = 'settings' },
+    @{ Repo = 'plugin-data';   Dst = $DshHome;                              Label = 'plugin-data' },
+    @{ Repo = 'extra';         Dst = $DshHome;                              Label = 'extra' }
+  )
+  $maxReport = 12
+  foreach ($p in $pairs) {
+    $srcRoot = Join-Path $RepoRoot $p.Repo
+    if (-not (Test-Path -LiteralPath $srcRoot)) { continue }
+    # settings / plugin-data / extra 的仓库结构带一层「逻辑路径」，本机落点不同（manifest 决定），
+    # 这里只核 skills / presets 这种「仓库目录 ↔ 本机同名目录」的直映关系，其余靠 apply 自己的计数。
+    if ($p.Label -eq 'settings' -or $p.Label -eq 'plugin-data' -or $p.Label -eq 'extra') { continue }
+    foreach ($f in @(Get-TreeFiles -Root $srcRoot -Quiet)) {
+      $rel = Get-RelPath $srcRoot $f.FullName
+      if (-not $rel) { continue }
+      $dst = Join-Path $p.Dst $rel
+      if (-not (Test-Path -LiteralPath $dst)) {
+        $stat.missing++
+        if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('missing:' + $p.Label + '/' + $rel)) | Out-Null }
+        continue
+      }
+      $stat.checked++
+      if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
+        $stat.diff++
+        if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
+      }
+    }
+  }
+  # 工作区：仓库 workspace\<slot>\ ↔ 本机登记表里的 path（自己从 workspace-registry.json 复算落点，
+  # 不复用 Sync-WorkspaceApply 的局部 $plan —— 那是函数内作用域）
+  $wsRoot = Join-Path $RepoRoot 'workspace'
+  $wsRegPath = Join-Path $wsRoot 'workspace-registry.json'
+  if ((Test-Path -LiteralPath $wsRoot) -and (Test-Path -LiteralPath $wsRegPath)) {
+    $appRootFwd = $AppRoot.Replace($BS, '/').TrimEnd('/')
+    $wsHomeFwd = $WorkspaceHome.Replace($BS, '/').TrimEnd('/')
+    $wreg = $null
+    try { $wreg = Get-Content -LiteralPath $wsRegPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $wreg = $null }
+    foreach ($w in @(if ($wreg) { $wreg.workspaces } else { @() })) {
+      if (-not $w) { continue }
+      if (-not (Test-SyncItemEnabled $Scope 'workspace' ([string]$w.id))) { continue }
+      $slot = [string]$w.slot
+      if (-not $slot) { continue }
+      $slotRoot = Join-Path $wsRoot $slot
+      if (-not (Test-Path -LiteralPath $slotRoot)) { continue }
+      $lp = ([string]$w.path).Replace($BS, '/').Replace($AppRootToken, $appRootFwd).Replace($WorkspaceHomeToken, $wsHomeFwd)
+      $localPath = $lp.TrimEnd('/').Replace('/', $BS)
+      if (-not $localPath) { continue }
+      foreach ($f in @(Get-TreeFiles -Root $slotRoot -Quiet)) {
+        $rel = Get-RelPath $slotRoot $f.FullName
+        if (-not $rel) { continue }
+        if (Test-WorkspaceIgnored $rel) { $stat.skipped++; continue }
+        if ($f.Length -gt $wsMaxFileBytes) { $stat.skipped++; continue }
+        $dst = Join-Path $localPath $rel
+        if (-not (Test-Path -LiteralPath $dst)) {
+          $stat.missing++
+          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('missing:workspace/' + $slot + '/' + $rel)) | Out-Null }
+          continue
+        }
+        $stat.checked++
+        if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
+          $stat.diff++
+          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null }
+        }
+      }
+    }
+  }
+  # 总量比对（landing.countCompare，默认开）：0.4.27 唯一的计数比对是「会话目录数 > 0」，
+  # 一个目录里少一半文件完全看不出来。这里按区统计「仓库文件数 vs 本机应有文件数」，
+  # 差额写进 pull-landing-check.json 的 counts 段。只报告，不阻断。
+  $counts = [ordered]@{}
+  if (Test-SyncToggle $T 'landing.countCompare') {
+    foreach ($p in @(
+        @{ Key = 'skills'; Repo = 'skills'; Dst = (Join-Path $DshHome 'skills') },
+        @{ Key = 'presets'; Repo = 'presets'; Dst = (Join-Path $DshHome '.agent-presets') }
+      )) {
+      $cSrc = Join-Path $RepoRoot $p.Repo
+      if (-not (Test-Path -LiteralPath $cSrc)) { continue }
+      $repoN = @(Get-TreeFiles -Root $cSrc -Quiet).Count
+      $localN = 0
+      if (Test-Path -LiteralPath $p.Dst) { $localN = @(Get-TreeFiles -Root $p.Dst -Quiet).Count }
+      $counts[$p.Key] = [ordered]@{ repo = $repoN; local = $localN; delta = ($repoN - $localN) }
+      if ($repoN -gt $localN) {
+        $stat.issues.Add(('count-short:' + $p.Key)) | Out-Null
+        Add-SyncNotice -Kind 'landing' -Path ('count/' + $p.Key) -Reason ('仓库 {0} 个文件，本机只有 {1} 个（差 {2} 个）' -f $repoN, $localN, ($repoN - $localN))
+      }
+    }
+    # 工作区：按 slot 逐个比（本机落点由登记表算）
+    $cWsRoot = Join-Path $RepoRoot 'workspace'
+    $cWsReg = Join-Path $cWsRoot 'workspace-registry.json'
+    if ((Test-Path -LiteralPath $cWsRoot) -and (Test-Path -LiteralPath $cWsReg)) {
+      $cReg = $null
+      try { $cReg = Get-Content -LiteralPath $cWsReg -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $cReg = $null }
+      $cAppFwd = $AppRoot.Replace($BS, '/').TrimEnd('/')
+      $cHomeFwd = $WorkspaceHome.Replace($BS, '/').TrimEnd('/')
+      foreach ($w in @(if ($cReg) { $cReg.workspaces } else { @() })) {
+        if (-not $w) { continue }
+        $slot = [string]$w.slot
+        if (-not $slot) { continue }
+        $slotRoot = Join-Path $cWsRoot $slot
+        if (-not (Test-Path -LiteralPath $slotRoot)) { continue }
+        $lp = ([string]$w.path).Replace($BS, '/').Replace($AppRootToken, $cAppFwd).Replace($WorkspaceHomeToken, $cHomeFwd)
+        $localPath = $lp.TrimEnd('/').Replace('/', $BS)
+        if (-not $localPath) { continue }
+        $repoN = @(Get-TreeFiles -Root $slotRoot -Quiet | Where-Object { -not (Test-WorkspaceIgnored (Get-RelPath $slotRoot $_.FullName)) }).Count
+        $localN = 0
+        if (Test-Path -LiteralPath $localPath) {
+          $localN = @(Get-TreeFiles -Root $localPath -Quiet | Where-Object { -not (Test-WorkspaceIgnored (Get-RelPath $localPath $_.FullName)) }).Count
+        }
+        $counts[('workspace/' + $slot)] = [ordered]@{ repo = $repoN; local = $localN; delta = ($repoN - $localN) }
+        if ($repoN -gt $localN) {
+          $stat.issues.Add(('count-short:workspace/' + $slot)) | Out-Null
+          Add-SyncNotice -Kind 'landing' -Path ('count/workspace/' + $slot) -Reason ('仓库 {0} 个文件，本机只有 {1} 个（差 {2} 个）' -f $repoN, $localN, ($repoN - $localN))
+        }
+      }
+    }
+  }
+  $stat['counts'] = $counts
+  if ($stat.missing -gt 0 -or $stat.diff -gt 0) {
+    Add-SyncNotice -Kind 'landing' -Path 'content-verify' -Reason ('内容核对：仓库里 {0} 个文件本机没有、{1} 个内容不同（已核 {2} 个，跳过 {3} 个）' -f $stat.missing, $stat.diff, $stat.checked, $stat.skipped)
+  } else {
+    Ok ('内容核对通过：已核 {0} 个文件与仓库完全一致（跳过 {1} 个按规则不同步的）' -f $stat.checked, $stat.skipped)
+  }
+  return $stat
+}
+
 function Test-PullLanding {
   # 0.4.17 落地后验证：「同步成功」和「DSH 真能读出来」之间还差最后一步。按 DSH 的登记表
   # 判据逐条核对，任何一条不过都写 pull-landing-check.json + notice，把"上层取不到数据"的
@@ -1783,18 +1947,23 @@ function Test-PullLanding {
   }
   # 5) projcache 占位符残留：apply 故意不同步 projcache（让 DSH 从 session log 重建），
   #    但本机若留着带占位符的旧缓存，投影同样取不到数据 —— 只提示、不阻断。
+  # 0.4.27：只认 record.identity.cwd 里的占位符，不再扫整个文件正文。
+  # 原实现拿 '\{\{(APP_ROOT|WORKSPACE_HOME|DSH_HOME)\}\}' 匹配全文，可 projcache 里存的是
+  # **会话对话内容** —— 用户贴的日志、apply.ps1 的注释、selftest 的输出里都带着 {{APP_ROOT}} 字样。
+  # 于是每台有这类会话的机器都会常驻一条「落地检查」提示，而且永远清不掉
+  # （真实故障：拉取后提示「上次同步有 1 项没处理完 / [落地检查] storages/session_projcache/sessions」）。
   $pc = Join-Path $DshHome 'storages\session_projcache\sessions'
   if (Test-Path -LiteralPath $pc) {
     $bad = 0
-    foreach ($f in @(Get-ChildItem -LiteralPath $pc -Recurse -File -Filter '*.json' -ErrorAction SilentlyContinue)) {
-      $raw = Get-Content -LiteralPath $f.FullName -Raw
-      if ($raw -match '\{\{(APP_ROOT|WORKSPACE_HOME|DSH_HOME)\}\}') { $bad++ }
+    foreach ($f in @(Get-TreeFiles -Root $pc -Quiet | Where-Object { $_.Extension -eq '.json' })) {
+      $raw = Get-Content -LiteralPath (Get-LongPathSafe $f.FullName) -Raw
+      if ($raw -match '"cwd"\s*:\s*"[^"]*\{\{(APP_ROOT|WORKSPACE_HOME|DSH_HOME|ROOT:)') { $bad++ }
     }
     if ($bad -gt 0) {
       $issues += 'projcache-token'
       # 0.4.20：$bad 是 int，int+string 拼接在本机 PTC/StrictMode 场景会抛终止错误
       # （"无法将值…转换为类型 System.Int32"），把整个 pull 收尾打成失败。一律 -f 格式化。
-      Add-SyncNotice -Kind 'landing' -Path 'storages/session_projcache/sessions' -Reason ("{0} 个会话投影缓存仍含占位符，DSH 启动时会重建。" -f $bad)
+      Add-SyncNotice -Kind 'landing' -Path 'storages/session_projcache/sessions' -Reason ("{0} 个会话投影缓存的 cwd 仍是占位符，DSH 启动时会重建。" -f $bad)
     }
   }
   # 6) bundle / link：复用刚才自检段算出的 $unresolved
@@ -1822,6 +1991,14 @@ function Test-PullLanding {
       }
     } catch { }
   }
+  # 8) 内容一致性（0.4.28 新增）：0.4.27 的落地检查只验结构（7 类判据），
+  #    "仓库 N 个文件、本机只落地 M 个"这类内容丢失完全看不见。
+  #    这里按「仓库有 → 本机也有 → 哈希相同」逐文件核对，并做总量比对。
+  $verifyStat = $null
+  if (Test-SyncToggle $T 'landing.contentVerify') {
+    $verifyStat = Invoke-PullContentVerify
+    foreach ($v in @($verifyStat.issues)) { $issues += $v }
+  }
   $out = [ordered]@{
     at                 = (Get-Date).ToString('o')
     ok                 = ($issues.Count -eq 0)
@@ -1830,10 +2007,25 @@ function Test-PullLanding {
     sessionDirs        = $localDirs
     issues             = @($issues)
   }
+  if ($verifyStat) {
+    $out['verify'] = [ordered]@{
+      checked  = $verifyStat.checked
+      missing  = $verifyStat.missing
+      diff     = $verifyStat.diff
+      skipped  = $verifyStat.skipped
+      ok       = ($verifyStat.issues.Count -eq 0)
+    }
+    if ($verifyStat.Contains('counts')) { $out['verify']['counts'] = $verifyStat.counts }
+  }
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'pull-landing-check.json'), ($out | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
   } catch { Warn ('写 pull-landing-check.json 失败：' + $_.Exception.Message) }
-  if ($issues.Count -gt 0) { Warn ("落地后验证未通过：" + ($issues -join '、') + "（详见 " + $DshHome + "\pull-landing-check.json）") }
+  if ($issues.Count -gt 0) {
+    Warn ("落地后验证未通过：" + ($issues -join '、') + "（详见 " + $DshHome + "\pull-landing-check.json）")
+    if (Test-SyncToggle $T 'landing.blockOnFail') {
+      Die ("落地后验证未通过，已按 landing.blockOnFail 中止（备份点仍在 " + $BackupDir + "）：" + ($issues -join '、'))
+    }
+  }
   else { Ok '落地后验证通过：工作区/会话/登记表齐备，DSH 可读取' }
   return $issues
 }
