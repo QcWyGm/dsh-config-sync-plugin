@@ -10,7 +10,7 @@
  *   2. POST 后 <DshHome>\config-sync-toggles.json 只含与默认不同的项（填默认值时应为空）；
  *   3. <Repo>\settings\config-sync-toggles.json 只含 sync=true 的项，且不含任何仅本机项；
  *   4. 再 POST 一次相同的值，exported=0（内容没变就不重复写盘）；
- *   5. 改一个同步项后仓库文件跟着变，exported=33。
+ *   5. 改一个同步项后仓库文件跟着变，exported=37。
  */
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -81,8 +81,8 @@ function call(method, path, body) {
 
 console.log('== 默认值即推荐值 + 保存链路 ==')
 const got = await call('GET', '/config-sync/toggles')
-check('GET 返回 8 类 42 项', (got.json.categories || []).length === 8
-  && (got.json.categories || []).reduce((a, c) => a + c.toggles.length, 0) === 42,
+check('GET 返回 8 类 46 项', (got.json.categories || []).length === 8
+  && (got.json.categories || []).reduce((a, c) => a + c.toggles.length, 0) === 46,
   `${(got.json.categories || []).length} 类`)
 
 // 0.4.28：不再有单独的 recommend 字段，默认值本身就是两机一致该取的取值
@@ -104,7 +104,7 @@ check('safety.localPendingFullScan 的默认值已经是 true（默认=推荐）
 
 const saved = await call('POST', '/config-sync/toggles', { values: defValues })
 check('POST 保存成功', saved.json.ok === true, JSON.stringify(saved.json).slice(0, 160))
-check('saved 计数 = 42', saved.json.saved === 42, String(saved.json.saved))
+check('saved 计数 = 46', saved.json.saved === 46, String(saved.json.saved))
 // 安全断言：确认写的是临时仓库，而不是本机真实的配置仓库
 check('写入目标是临时沙箱仓库（没有碰真实仓库）',
   String(saved.json.repoPath || '').startsWith(sandbox), String(saved.json.repoPath))
@@ -126,7 +126,7 @@ const localIds = new Set()
 for (const c of got.json.categories || []) {
   for (const t of c.toggles || []) (t.sync ? syncIds : localIds).add(t.id)
 }
-check('仓库文件项数 = 33（只写 sync=true）', repoKeys.length === 33, `实际 ${repoKeys.length}`)
+check('仓库文件项数 = 37（只写 sync=true）', repoKeys.length === 37, `实际 ${repoKeys.length}`)
 const leaked = repoKeys.filter((k) => localIds.has(k))
 check('仓库文件不含任何「仅本机」项', leaked.length === 0, leaked.join(', '))
 check('仓库文件不含 safety.localPendingFullScan（仅本机项）', !('safety.localPendingFullScan' in (repoJson.values || {})))
@@ -139,7 +139,7 @@ check('相同值再保存一次 exported=0（不重复写盘）', again.json.exp
 // 4) 改动一个同步项 → 仓库文件跟着变
 const changed = { ...defValues, 'notices.maxPerGroup': 12 }
 const chg = await call('POST', '/config-sync/toggles', { values: changed })
-check('改一项后 exported=33（重写仓库全量）', chg.json.exported === 33, String(chg.json.exported))
+check('改一项后 exported=37（重写仓库全量）', chg.json.exported === 37, String(chg.json.exported))
 const repoJson2 = JSON.parse(readFileSync(repoPath, 'utf8'))
 check('仓库文件里 notices.maxPerGroup=12', repoJson2.values?.['notices.maxPerGroup'] === 12, String(repoJson2.values?.['notices.maxPerGroup']))
 const local2 = JSON.parse(readFileSync(localPath, 'utf8'))

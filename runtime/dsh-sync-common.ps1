@@ -60,7 +60,7 @@ function Save-SyncNotices {
     $dir = Split-Path -Parent $p
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
     $byKind = [ordered]@{}
-    foreach ($k in @('too-large', 'history', 'skipped', 'failed', 'plugin-missing', 'context-state', 'landing')) {
+    foreach ($k in @('too-large', 'history', 'skipped', 'failed', 'plugin-missing', 'context-state', 'landing', 'pruned')) {
       $byKind[$k] = @($script:SyncNoticeItems | Where-Object { $_.kind -eq $k }).Count
     }
     $obj = [ordered]@{
@@ -432,6 +432,28 @@ function Get-AppRootFwd([string]$appRoot) {
   return ($appRoot -replace '\\', '/').TrimEnd('/')
 }
 
+# 字面 {{TOKEN}} 保护：只保护后面不跟路径分隔符的 token（文档里引用的 "{{DSH_HOME}}"），
+# {{APP_ROOT}}/x 这类真正的路径占位符仍照常展开。用哨兵先占位，替换完再还原。
+$LiteralTokenPattern = '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME)\}\}(?!\s*(\\|/))'
+$script:LiteralTokenBackup = @()
+function Protect-LiteralTokens([string]$text) {
+  if (-not $text) { return $text }
+  $script:LiteralTokenBackup = @()
+  return [regex]::Replace($text, $LiteralTokenPattern, {
+    param($m)
+    $i = $script:LiteralTokenBackup.Count
+    $script:LiteralTokenBackup += $m.Value
+    return ('__DSH_LITERAL_TOKEN_{0}__' -f $i)
+  })
+}
+function Restore-LiteralTokens([string]$text) {
+  if (-not $text) { return $text }
+  for ($i = $script:LiteralTokenBackup.Count - 1; $i -ge 0; $i--) {
+    $text = $text.Replace(('__DSH_LITERAL_TOKEN_{0}__' -f $i), $script:LiteralTokenBackup[$i])
+  }
+  return $text
+}
+
 # 把文本里「本机安装目录」的各种写法整体替换成 $replacement。
 # 先做字面替换（覆盖任意目录名、任意盘符，这是主路径），再用正则兜底别的机器残留的同名目录。
 function Convert-AppRootText([string]$text, [string]$appRoot, [string]$replacement) {
@@ -439,8 +461,13 @@ function Convert-AppRootText([string]$text, [string]$appRoot, [string]$replaceme
   $plain = $appRoot.TrimEnd('\', '/')
   $text = $text.Replace($plain, $replacement)
   $text = $text.Replace($fwd,   $replacement)
-  # JSON 里的双反斜杠写法：D:\\DeepSeekHarness
-  $text = $text.Replace(($plain -replace '\\', '\\\\'), ($replacement -replace '/', '\\\\'))
+  # JSON 里的双反斜杠写法：D:\\DeepSeekHarness。
+  # 0.4.29 修复：旧代码用 ($plain -replace '\\','\\\\') 想把单反斜杠变双反斜杠，
+  # 但 .NET Regex.Replace 的 replacement 段里反斜杠不是转义字符 → 每个 '\' 变成 4 个，
+  # 长路径（多段目录）永远匹配不上，A 机真实路径原样留在仓库 → B 机展开不了。
+  # 改用字面 .Replace，确保 "C:\\Users\\...\\appA" 这种 JSON 路径能 token 化。
+  $dblPlain = $plain.Replace('\', '\\')
+  $text = $text.Replace($dblPlain, $replacement)
   # 兜底：别的机器残留的同名目录（任意盘符）
   $pattern = Get-AppRootPattern $appRoot
   return [regex]::Replace($text, $pattern, ($replacement + '/'))
@@ -1088,6 +1115,10 @@ $SyncToggleDefaults = [ordered]@{
   'restore.pluginData'            = $true
   'restore.extra'                 = $true
   'restore.mnemon'                = $true
+  'mirror.mnemonRuntime'          = $true
+  'mirror.mnemonDocuments'        = $true
+  'mirror.mnemonSkills'           = $true
+  'mirror.mnemonMarket'           = $true
   'restore.rollbackToPoint'       = $false
   'restore.verifyAfterWrite'      = $true
   'restore.settingsSelfBackup'    = $true
@@ -1242,7 +1273,7 @@ function Test-SyncMirrorAllowed($T, [string]$ToggleId, [bool]$Blocked) {
 # 问题：config-sync-scope.json / config-sync-extra.json / config-sync-toggles.json 都在
 # <DshHome> 根，**都不在仓库里** —— A 机调好的同步策略到了 B 机全是默认值，两台机器行为不一致，
 # 而「两台机器同步后要完全一致」正是这套插件的目的。
-# 做法：sync=true 的开关（33 项）导出成仓库里的 settings\config-sync-toggles.json，
+# 做法：sync=true 的开关（含 0.4.29 的 4 个 mirror.mnemon*）导出成仓库里的 settings\config-sync-toggles.json，
 # 拉取时反向合并回本机。sync=false 的 9 项（自检、阻断、越权检查、回退）是本机策略，不跨机。
 # ============================================================
 $SyncToggleSyncIds = @(
@@ -1253,11 +1284,31 @@ $SyncToggleSyncIds = @(
   'limits.outsideRootMaxConf', 'limits.outsideRootMaxData', 'limits.defaultWorkspaceFiles',
   'limits.sessionProjcache',
   'restore.skills', 'restore.presets', 'restore.pluginData', 'restore.extra', 'restore.mnemon',
+  'mirror.mnemonRuntime', 'mirror.mnemonDocuments', 'mirror.mnemonSkills', 'mirror.mnemonMarket',
   'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup',
   'landing.contentVerify', 'landing.countCompare',
   'notices.emitSkipped', 'notices.summaryIncludeLanding', 'notices.maxPerGroup',
   'safety.conflictBackupHash', 'safety.fingerprintFull'
 )
+
+# ---- mnemon 子目录 → 开关映射（capture / apply 共用，0.4.29）----
+# 4 个开关把 mnemon 目录切成 4 块；未归类的根文件（README / index 等）默认同步，避免丢内容。
+function Get-MnemonToggleId([string]$rel) {
+  $r = ([string]$rel) -replace '/', '\'
+  if ($r -match '^(runtime|data|state)(\\|$)') { return 'mirror.mnemonRuntime' }
+  if ($r -match '^documents(\\|$)') { return 'mirror.mnemonDocuments' }
+  if ($r -match '^skills\\(trajectories|versions)(\\|$)') { return 'mirror.mnemonSkills' }
+  if ($r -match '^skills\\evals\.json$') { return 'mirror.mnemonSkills' }
+  if (@('ledger.json', 'preferences.json', 'auto-adoption-budget.json') -contains $r) { return 'mirror.mnemonSkills' }
+  if ($r -match '^skills\\(ledger|preferences|auto-adoption-budget)\.json$') { return 'mirror.mnemonSkills' }
+  if ($r -match '^skills\\market(\\|$)') { return 'mirror.mnemonMarket' }
+  return $null
+}
+function Test-MnemonRelEnabled($T, [string]$rel) {
+  $id = Get-MnemonToggleId $rel
+  if (-not $id) { return $true }
+  return (Test-SyncToggle $T $id)
+}
 
 function Get-SyncTogglesRepoPath([string]$RepoRoot) { return (Join-Path $RepoRoot 'settings\config-sync-toggles.json') }
 

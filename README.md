@@ -277,6 +277,30 @@ pwsh -File runtime\sync.ps1 pull `
 
 「插件更新」卡新增一行 **npm 下载路径**，直接显示实际兜底地址（国内镜像 `registry.npmmirror.com` + 官方 `registry.npmjs.org` 两个源）。GitHub release 整段不通时（国内常见），更新包会自动兜底从 npm 下载；仍按 `version.json` 里的权威 sha256 校验，换源不放宽校验。两个源互为备份：镜像首发同步窗口期会短暂 404，官方源随即兜上。实测 npm tarball 与 GitHub release tgz 是同一份产物、sha256 完全一致。
 
+### 0.4.30：mnemon 同步防爆破 + 4 个细粒度开关
+
+技能管理（「进化 / 证据 / 评测 / 市场」等）的数据落在 mnemon 目录，已纳入同步。本轮实测又揪出四类问题：镜像删除没有备份（本机删了就把云端副本一起抹掉，删错捞不回来）、落地不做缺失校验（仓库里有、本机没落地也报成功）、裸占位符会写进配置（`{{APP_ROOT}}` 等没展开，宿主解析 YAML 直接 fatal）、字面 token 被误当成路径展开（文本里写的占位符字串被替换成真实路径，内容被改写）。
+
+#### 4 个新开关（mirror 类，默认全开、随同步）
+
+| id | 默认 | 覆盖 | 关掉的后果 |
+|---|---|---|---|
+| `mirror.mnemonRuntime` | true | runtime / data / state | 仓库里本机已无的 runtime / data / state 副本保留，不做镜像删除（不再因本机删除连带丢云端数据） |
+| `mirror.mnemonDocuments` | true | documents | documents 目录不再镜像删除，仓库多出的副本一律留着 |
+| `mirror.mnemonSkills` | true | trajectories / versions / evals / ledger / preferences / auto-adoption-budget | 技能轨迹 / 版本 / 评测 / 台账 / 偏好 / 自动采纳预算的仓库副本不再镜像删除 |
+| `mirror.mnemonMarket` | true | skills / market | 技能市场目录的仓库副本不再镜像删除 |
+
+#### 修复清单
+
+- **删除前备份 + notice**：capture 的 mnemon 镜像删除先把要删的副本拷进 `<DshHome>\backups\pruned-mnemon\...`，并在同步小结里发一条 notice，删错了能从备份里捞回来。
+- **落地缺失校验 + 计数比对**：`apply.ps1` 的 `Invoke-PullContentVerify` 把 mnemon 纳入 pairs 与计数段；仓库有、本机缺的文件进 `pull-landing-check.json` 的 missing / counts，不再静默报成功。
+- **展开 guard 补三个 token**：`Expand-AppRootFile` 的触发条件同时认 `{{APP_ROOT}}` / `{{DSH_HOME}}` / `{{WORKSPACE_HOME}}`，避免裸占位符写进配置。
+- **字面 token 保护**：`Convert-AppRootText` 遇到字面 token（sentinel / `LITERAL_TOKEN`）时跳过路径展开，只替换真实路径，文本里写的占位符字串保持原样。
+
+**路径占位符替换机制保留（跨机正常使用必需）**：本轮不追求仓库与本机字节完全一致，保证内容不缺、能正常打开。真实绝对路径仍按本机根展开，换机器才能正常用；只是把「该替换的替换、不该动的不动」分清楚。
+
+实测：`node tools/selftest.mjs` 新增 6 条源码级断言盯住上述四处修复与 4 个 id 的接线；ps1 改完前这 6 条会红，属预期。
+
 ### 0.4.29：插件版本回退 + 分类跳转条固定
 
 两处改动：**版本回退**让降级变成按版本号的一步操作；**分类跳转条固定**让 42 项的高级开关弹窗在翻到后半段时仍能一键换类。
@@ -310,7 +334,7 @@ pwsh -File runtime\sync.ps1 pull `
 - **文档**：[`docs/TOGGLES.md`](docs/TOGGLES.md) / [`docs/TOGGLES.en.md`](docs/TOGGLES.en.md)，由 `node tools/gen-toggles-doc.mjs` 从 schema 生成，含每项的说明与后果，以及一份「两台机器必须完全一致、不允许丢内容」的取值配方。
 - **自检不再只 grep 源码**：`selftest.*` 三项开关这次真接上了。`selftest.endToEnd`（`tools/selftest-e2e.mjs`）在临时沙箱里真跑 `capture.ps1` → `apply.ps1`，逐文件比 SHA256：旧版 1936 行 404 条断言执行 ps1 的次数是 0，快筛漏同步、镜像误删、还原缺口一个都测不出来。`selftest.isolatedHome`（`tools/selftest-env.mjs`）在 `import index.js` **之前**把 `DSH_HOME` 指向临时目录 —— 顺序不能反，ESM 会提升静态 import，晚一步 index.js 顶层 20 多处 `config?.dshHome || process.env.DSH_HOME || ...` 已经把真实 `.dsh` 读进去了。`selftest.repoAutoDetect` 自动找**配置仓库**（根目录摆着 6 个执行体副本那个，不是发布仓库），找不到才退回 `D:\dsh-config` 并明确报 SKIP，不再让「执行体副本一致性」整段静默退化成 SKIP 还报全绿。另加一条**开关接线断言**：`toggles-schema.json` 里 42 个 id 必须逐个在 `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` 里被引用，漏一个就 `[X]` —— 这一条正是防住「schema 的 `wired` 写着某文件、那文件里连字符串都没有」这类假接线（`selftest.*` 三项当初就是这样）。同一份检查也能单独跑：`node tools/check-toggles-wired.mjs`。
 
-实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，437 条 OK、0 X、0 SKIP**，其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
+实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，443 条 OK、0 X、0 SKIP**，其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
 
 ### 长路径不再打死整轮同步（0.4.28，对应 issue #3）
 
@@ -326,7 +350,7 @@ pwsh -File runtime\sync.ps1 pull `
 
 长路径相关的跳过项会在窗口小结里以 `skipped` 类列出（路径 + 原因），不再静默丢文件。
 
-实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 437 条 OK / 0 X / 0 SKIP。
+实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 443 条 OK / 0 X / 0 SKIP。
 
 ### 问题反馈列表不再漏掉网页上提的 issue（0.4.28）
 

@@ -1,6 +1,6 @@
 # Advanced toggles
 
-Every behaviour switch of dsh-config-sync in one place: 8 groups, 42 toggles.
+Every behaviour switch of dsh-config-sync in one place: 8 groups, 46 toggles.
 
 **The definition source is [`toggles-schema.json`](../toggles-schema.json)** — this document is generated from it (`node tools/gen-toggles-doc.mjs`), and so is the panel section. Change the schema, regenerate, and both stay in step.
 
@@ -54,7 +54,7 @@ Decides whether a local file counts as changed. Turn the wrong one off and edits
 
 ## mirror · Mirror deletion
 
-Delete the repo copy when it no longer exists locally. **The only group that destroys cloud copies**; all seven are off by default. Keep them off until you have confirmed everything is pushed, then enable one at a time.
+Delete the repo copy when it no longer exists locally. **The only group that destroys cloud copies**: the original seven are off by default, while four new mnemon subfolder toggles are on by default so no content is missing across machines. Keep the original seven off until you have confirmed everything is pushed, then enable one at a time.
 
 
 | Toggle | Type | Default | Range | Travels |
@@ -66,6 +66,10 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 | `mirror.extra` | bool | off | — | **synced** |
 | `mirror.respectRules` | bool | on | — | **synced** |
 | `mirror.deleteCloud` | bool | off | — | **synced** |
+| `mirror.mnemonRuntime` | bool | on | — | **synced** |
+| `mirror.mnemonDocuments` | bool | on | — | **synced** |
+| `mirror.mnemonSkills` | bool | on | — | **synced** |
+| `mirror.mnemonMarket` | bool | on | — | **synced** |
 
 ### `mirror.workspace` — Mirror-delete workspace files
 
@@ -108,6 +112,30 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 - **What it does**：Whether unchecking a group or item in Sync content also deletes the repo copy.
 - **⚠ Risk (what happens if you set it the other way)**：Destructive: unchecking means "skip for now", but with this on it means "delete the cloud copy now". Not reversible.
 - **Wired in**：`dsh-sync-common.ps1 Test-SyncDeleteCloud`
+
+### `mirror.mnemonRuntime` — Sync memory runtime data (runtime / data / state)
+
+- **What it does**：Covers mnemon's runtime/, data/ and state/ folders: memory capture, memory bodies and runtime state.
+- **⚠ Risk (what happens if you set it the other way)**：Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).
+- **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mirror.mnemonDocuments` — Sync memory documents (documents/)
+
+- **What it does**：Covers mnemon's documents/ folder: managed project documents.
+- **⚠ Risk (what happens if you set it the other way)**：Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).
+- **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mirror.mnemonSkills` — Sync memory evolution data (trajectories / versions / evals / ledger / preferences / budget)
+
+- **What it does**：Covers mnemon's skills/trajectories, skills/versions, skills/evals.json, ledger.json, preferences.json and auto-adoption-budget.json: trajectories, versions, eval results, ledger, preferences and auto-adoption budget.
+- **⚠ Risk (what happens if you set it the other way)**：Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).
+- **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mirror.mnemonMarket` — Sync memory skill market (skills/market/)
+
+- **What it does**：Covers mnemon's skills/market/ folder: skill-market data. On by default because no content may be missing.
+- **⚠ Risk (what happens if you set it the other way)**：Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).
+- **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
 
 ## limits · Scope & limits
 
@@ -383,7 +411,8 @@ These are the settings that actually decide content loss. Everything else is erg
 | `compare.deepVerify` | **on** | Hash every file. Off means a same-size file with an older mtime is treated as unchanged and never reaches the repo. |
 | `compare.fastPath` | **off** | The size+mtime shortcut. On accepts missed syncs. |
 | `compare.binaryRawHash` | **on** | Otherwise `.zstd` session logs get decoded as text and two different files hash identically. |
-| `mirror.*` (all 7) | **off** | Every one of them deletes the cloud copy. A file that grew past 100MB or hit an ignore rule looks "deleted locally" and the repo copy is wiped. |
+| `mirror.*` (original 7) | **off** | Every one of them deletes the cloud copy. A file that grew past 100MB or hit an ignore rule looks "deleted locally" and the repo copy is wiped. |
+| `mirror.mnemonRuntime` / `mirror.mnemonDocuments` / `mirror.mnemonSkills` / `mirror.mnemonMarket` | **on** | Keep every mnemon subfolder pushed; off means that folder never reaches the repo and the other machine ends up without it. |
 | `limits.truncationNotice` | **on** | So an enumeration cap shows up as a skipped notice instead of silence. |
 | `landing.contentVerify` | **on** | Per-file hash compare after a pull. Without it, content loss at landing time is invisible. |
 | `landing.countCompare` | **on** | Per-category file counts. Without it, losing half a folder looks fine. |

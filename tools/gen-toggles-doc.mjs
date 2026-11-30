@@ -3,7 +3,7 @@
  *
  *   node tools/gen-toggles-doc.mjs
  *
- * 为什么用生成而不是手写：42 项 × 说明 + 后果，手抄必然和 schema 漂移。
+ * 为什么用生成而不是手写：46 项 × 说明 + 后果，手抄必然和 schema 漂移。
  * schema 改了就跑一次，文档里每一项的标签、说明、后果、默认值、是否随同步全部跟着变。
  * 手写的部分只有每类前面的「这一组为什么重要」和文档头尾的导读，都在本文件里。
  */
@@ -20,8 +20,8 @@ const CAT_INTRO = {
     en: 'Decides whether a local file counts as changed. Turn the wrong one off and edits never reach the repo — the number one source of missed syncs. Leave these alone.',
   },
   mirror: {
-    zh: '「本机没有的，仓库里也删掉」。**这是唯一会销毁云端副本的一组**，7 项默认全关。要两台机器完全一致时，先把它们保持关闭：先确认内容都推上去了，再考虑逐个打开。',
-    en: 'Delete the repo copy when it no longer exists locally. **The only group that destroys cloud copies**; all seven are off by default. Keep them off until you have confirmed everything is pushed, then enable one at a time.',
+    zh: '「本机没有的，仓库里也删掉」。**这是唯一会销毁云端副本的一组**，其中原有 7 项默认全关；新增的 4 项 mnemon 子目录开关默认全开，保证跨机不缺内容。要两台机器完全一致时，原有 7 项先保持关闭：先确认内容都推上去了，再考虑逐个打开。',
+    en: 'Delete the repo copy when it no longer exists locally. **The only group that destroys cloud copies**: the original seven are off by default, while four new mnemon subfolder toggles are on by default so no content is missing across machines. Keep the original seven off until you have confirmed everything is pushed, then enable one at a time.',
   },
   limits: {
     zh: '枚举深度、文件条数、报告条数。0.4.27 之前超限是静默的：文件没进仓库，面板也不说。现在每一条超限都会写一条「被规则跳过」提示，但**文件仍然进不来** —— 所以条数够不够要自己看提示。',
@@ -61,7 +61,7 @@ function build(en) {
     ? {
       title: 'Advanced toggles',
       lead: [
-        'Every behaviour switch of dsh-config-sync in one place: 8 groups, 42 toggles.',
+        'Every behaviour switch of dsh-config-sync in one place: 8 groups, 46 toggles.',
         '',
         '**The definition source is [`toggles-schema.json`](../toggles-schema.json)** — this document is generated from it (`node tools/gen-toggles-doc.mjs`), and so is the panel section. Change the schema, regenerate, and both stay in step.',
         '',
@@ -92,7 +92,8 @@ function build(en) {
         '| `compare.deepVerify` | **on** | Hash every file. Off means a same-size file with an older mtime is treated as unchanged and never reaches the repo. |',
         '| `compare.fastPath` | **off** | The size+mtime shortcut. On accepts missed syncs. |',
         '| `compare.binaryRawHash` | **on** | Otherwise `.zstd` session logs get decoded as text and two different files hash identically. |',
-        '| `mirror.*` (all 7) | **off** | Every one of them deletes the cloud copy. A file that grew past 100MB or hit an ignore rule looks "deleted locally" and the repo copy is wiped. |',
+        '| `mirror.*` (original 7) | **off** | Every one of them deletes the cloud copy. A file that grew past 100MB or hit an ignore rule looks "deleted locally" and the repo copy is wiped. |',
+        '| `mirror.mnemonRuntime` / `mirror.mnemonDocuments` / `mirror.mnemonSkills` / `mirror.mnemonMarket` | **on** | Keep every mnemon subfolder pushed; off means that folder never reaches the repo and the other machine ends up without it. |',
         '| `limits.truncationNotice` | **on** | So an enumeration cap shows up as a skipped notice instead of silence. |',
         '| `landing.contentVerify` | **on** | Per-file hash compare after a pull. Without it, content loss at landing time is invisible. |',
         '| `landing.countCompare` | **on** | Per-category file counts. Without it, losing half a folder looks fine. |',
@@ -135,7 +136,7 @@ function build(en) {
     : {
       title: '高级开关',
       lead: [
-        'dsh-config-sync 的全部行为开关：8 类，42 项。',
+        'dsh-config-sync 的全部行为开关：8 类，46 项。',
         '',
         '**唯一定义源是 [`toggles-schema.json`](../toggles-schema.json)** —— 本文档由它生成（`node tools/gen-toggles-doc.mjs`），面板那一节也由它生成。改 schema、重新生成，两边就不会漂。',
         '',
@@ -166,7 +167,8 @@ function build(en) {
         '| `compare.deepVerify` | **开** | 每个文件都算哈希。关掉后同大小 + 旧 mtime 的文件被判「未变」，永远进不了仓库。 |',
         '| `compare.fastPath` | **关** | size+mtime 快筛。打开即接受漏同步。 |',
         '| `compare.binaryRawHash` | **开** | 否则 `.zstd` 会话日志被当文本解码，两个不同文件哈希相同。 |',
-        '| `mirror.*`（7 项全） | **关** | 每一项都会删云端副本。文件涨过 100MB 或命中忽略规则时「看起来本机删了」，仓库那份就被清掉。 |',
+        '| `mirror.*`（原有 7 项） | **关** | 每一项都会删云端副本。文件涨过 100MB 或命中忽略规则时「看起来本机删了」，仓库那份就被清掉。 |',
+        '| `mirror.mnemonRuntime` / `mirror.mnemonDocuments` / `mirror.mnemonSkills` / `mirror.mnemonMarket` | **开** | 让四个 mnemon 子目录都推送；关闭后对应目录不进仓库，另一台机器拉取后缺这部分内容。 |',
         '| `limits.truncationNotice` | **开** | 枚举到上限时至少留一条 skipped 提示，而不是静默。 |',
         '| `landing.contentVerify` | **开** | 拉取后逐文件比哈希。没有它，落地阶段丢内容完全不可见。 |',
         '| `landing.countCompare` | **开** | 按区比文件数。没有它，一个目录少一半文件看不出来。 |',

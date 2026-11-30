@@ -641,6 +641,8 @@ function Sync-ConversationCapture {
 # 现在先按本机 -AppRoot 的实际路径做字面替换（任意目录名、任意盘符），再用「末级目录名」正则兜底。
 
 function Set-AppRootToken([string]$text) {
+  # 字面 {{TOKEN}}（文档里引用的 "{{DSH_HOME}}" 等）不参与路径归一化，先哨兵保护
+  $text = Protect-LiteralTokens $text
   $text = Convert-AppRootText $text $AppRoot $AppRootToken
   # 0.4.24：profile\cordis.patch.yml 里 windows-mcp-bridge 的 command 是 DSH_HOME 下的绝对路径
   # （C:\Users\xxx\.dsh\dsh-windows-mcp\toolchain\...\windows-mcp.exe）。只 token 化 AppRoot 会漏掉它，
@@ -649,7 +651,7 @@ function Set-AppRootToken([string]$text) {
     foreach ($v in (Get-PathVariants $DshHome)) { $text = $text.Replace($v, $DshHomeToken) }
     $text = [regex]::Replace($text, '(\{\{DSH_HOME\}\})((?:\\\\|\\|/)[^"\s,;:}{\[\]]*)', { param($m) $m.Groups[1].Value + ($m.Groups[2].Value.Replace('\\', '/').Replace('\', '/')) })
   }
-  return $text
+  return (Restore-LiteralTokens $text)
 }
 
 Say "== DSH 配置同步 / capture =="
@@ -998,7 +1000,7 @@ if (Test-SyncGroupEnabled $Scope 'settings') {
 
 } else { Skip-SyncGroup $Scope $RepoRoot 'settings' }
 
-# 5.6) 开关随同步走（0.4.28）：把 sync=true 的 33 项导出到仓库 settings\config-sync-toggles.json
+# 5.6) 开关随同步走（0.4.28）：把 sync=true 的开关项导出到仓库 settings\config-sync-toggles.json
 # 0.4.27 的开关文件（scope / extra / toggles）全在 <DshHome> 根、都不进仓库，
 # 于是 A 机调好的策略到 B 机全是默认值 —— 两台机器行为不一致，与"同步后完全一致"直接冲突。
 if (Test-SyncGroupEnabled $Scope 'settings') {
@@ -1035,32 +1037,61 @@ if (Test-SyncGroupEnabled $Scope 'mcp-connectors') {
 } else { Skip-SyncGroup $Scope $RepoRoot 'mcp-connectors' }
 
 # 6) 记忆插件数据目录 mnemon（与记忆插件配套，需要跨机一致）
+# 0.4.29：按 4 个 mirror.mnemon* 开关分区抓取，未勾选的分区留在仓库里、只提示不删除。
 if (Test-SyncGroupEnabled $Scope 'mnemon') {
 $mnemonSrc = Join-Path $AppRoot 'mnemon'
 $mnemonDst = Join-Path $RepoRoot 'mnemon'
 if (Test-Path -LiteralPath $mnemonSrc) {
   # 0.4.28：逐目录枚举（长路径不打死整轮）
-  $mnFiles = @(Get-TreeFiles -Root $mnemonSrc -Label '记忆数据 mnemon')
-  foreach ($f in $mnFiles) {
+  $mnAllFiles = @(Get-TreeFiles -Root $mnemonSrc -Label '记忆数据 mnemon')
+  $mnCopied = 0
+  foreach ($f in $mnAllFiles) {
     $rel = Get-RelPath $mnemonSrc $f.FullName
     if (-not $rel) { Warn "跳过（无法求相对路径）：$($f.FullName)"; continue }
+    if (-not (Test-MnemonRelEnabled $T $rel)) {
+      Warn ("跳过（对应 mirror.mnemon* 开关关闭）：mnemon\{0}" -f $rel)
+      Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason 'mirror.mnemon* toggle disabled'
+      continue
+    }
     $dstFile = Join-Path $mnemonDst $rel
     $dstDir = Split-Path -Parent $dstFile
     if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
     CopyTracked (Get-LongPathSafe $f.FullName) (Get-LongPathSafe $dstFile) ("mnemon\" + $rel)
+    $mnCopied++
   }
-  # 镜像：仓库里本机已不存在的记忆文件要删掉，否则两台机器会对不上
+  # 镜像：只清理「已开启分区」里本机已不存在的文件；关闭分区的仓库副本一律保留。
+  # 0.4.29：删除前留底到 <DshHome>\backups\mnemon-pruned-<stamp>\，并写 pruned notice，
+  # 避免误删后无法恢复（不丢内容优先）。
+  $pruned = 0
   if (Test-Path -LiteralPath $mnemonDst) {
+    $pruneBackup = $null
     foreach ($mf in @(Get-TreeFiles -Root $mnemonDst -Quiet)) {
       $rel = Get-RelPath $mnemonDst $mf.FullName
-      if ($rel -and -not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) {
+      if (-not $rel) { continue }
+      if (-not (Test-MnemonRelEnabled $T $rel)) {
+        Warn ("保留仓库文件（对应 mirror.mnemon* 开关关闭，未做镜像删除）：mnemon\{0}" -f $rel)
+        Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason 'mirror.mnemon* toggle disabled (repo copy kept)'
+        continue
+      }
+      if (-not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) {
+        if (-not $pruneBackup) {
+          $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+          $pruneBackup = Join-Path $DshHome ("backups\mnemon-pruned-{0}" -f $stamp)
+          New-Item -ItemType Directory -Path $pruneBackup -Force | Out-Null
+        }
+        $bakFile = Join-Path $pruneBackup $rel
+        $bakDir = Split-Path -Parent $bakFile
+        if (-not (Test-Path -LiteralPath $bakDir)) { New-Item -ItemType Directory -Path $bakDir -Force | Out-Null }
+        Copy-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Destination (Get-LongPathSafe $bakFile) -Force
         Remove-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Force
+        $pruned++
         $changed.Add("mnemon\$rel（删除）") | Out-Null
-        Warn "仓库中移除本机已不存在的记忆文件：$rel"
+        Add-SyncNotice -Kind 'pruned' -Path ("mnemon\" + $rel) -Reason ("deleted from repo, backup: " + $bakFile)
+        Warn "仓库中移除本机已不存在的记忆文件：$rel（备份 $bakFile）"
       }
     }
   }
-  Ok "已抓取记忆数据（mnemon）：$($mnFiles.Count) 个文件"
+  Ok ("已抓取记忆数据（mnemon）：复制 {0} 个、镜像删除 {1} 个" -f $mnCopied, $pruned)
 } else {
   Warn "本机没有 $mnemonSrc（记忆插件的 -AppRoot 可能不同），跳过记忆数据"
 }

@@ -96,8 +96,8 @@
       "id": "mirror",
       "titleZh": "镜像删除",
       "titleEn": "Mirror deletion",
-      "descZh": "「本机没有的东西，仓库里也删掉」。这是唯一会销毁云端副本的一组开关，默认全部关闭。",
-      "descEn": "Delete repo copies that no longer exist locally. This is the only group that destroys the cloud copy; all off by default.",
+      "descZh": "「本机没有的东西，仓库里也删掉」。这是唯一会销毁云端副本的一组开关：原有 7 项默认全关，新增 4 项 mnemon 子目录开关默认全开，保证跨机不缺内容。",
+      "descEn": "Delete repo copies that no longer exist locally. This is the only group that destroys the cloud copy: the original seven are off by default; four new mnemon subfolder toggles are on by default so no content is missing across machines.",
       "toggles": [
         {
           "id": "mirror.workspace",
@@ -189,6 +189,58 @@
           "riskZh": "这是破坏性选项：取消勾选本意是「暂时不同步」，打开后会变成「立刻删掉云端」。删了不可逆。",
           "riskEn": "Destructive: unchecking means \"skip for now\", but with this on it means \"delete the cloud copy now\". Not reversible.",
           "wired": "dsh-sync-common.ps1 Test-SyncDeleteCloud"
+        },
+        {
+          "id": "mirror.mnemonRuntime",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "同步记忆运行数据（runtime / data / state）",
+          "labelEn": "Sync memory runtime data (runtime / data / state)",
+          "descZh": "覆盖 mnemon 的 runtime/、data/、state/ 三个子目录：记忆捕获、记忆体与运行状态。",
+          "descEn": "Covers mnemon's runtime/, data/ and state/ folders: memory capture, memory bodies and runtime state.",
+          "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
+          "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
+        },
+        {
+          "id": "mirror.mnemonDocuments",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "同步记忆文档（documents/）",
+          "labelEn": "Sync memory documents (documents/)",
+          "descZh": "覆盖 mnemon 的 documents/ 子目录：托管的项目文档。",
+          "descEn": "Covers mnemon's documents/ folder: managed project documents.",
+          "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
+          "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
+        },
+        {
+          "id": "mirror.mnemonSkills",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "同步记忆进化数据（trajectories / versions / evals / ledger / preferences / budget）",
+          "labelEn": "Sync memory evolution data (trajectories / versions / evals / ledger / preferences / budget)",
+          "descZh": "覆盖 mnemon 的 skills/trajectories、skills/versions、skills/evals.json、ledger.json、preferences.json、auto-adoption-budget.json：进化轨迹、版本、评测结果、台账、偏好与自动采纳预算。",
+          "descEn": "Covers mnemon's skills/trajectories, skills/versions, skills/evals.json, ledger.json, preferences.json and auto-adoption-budget.json: trajectories, versions, eval results, ledger, preferences and auto-adoption budget.",
+          "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
+          "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
+        },
+        {
+          "id": "mirror.mnemonMarket",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "同步记忆技能市场（skills/market/）",
+          "labelEn": "Sync memory skill market (skills/market/)",
+          "descZh": "覆盖 mnemon 的 skills/market/ 子目录：技能市场数据。用户要求「不缺内容」，因此默认开启。",
+          "descEn": "Covers mnemon's skills/market/ folder: skill-market data. On by default because no content may be missing.",
+          "riskZh": "关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。",
+          "riskEn": "Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).",
+          "wired": ["runtime/capture.ps1", "runtime/apply.ps1"]
         }
       ]
     },

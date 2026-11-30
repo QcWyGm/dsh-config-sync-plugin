@@ -2052,7 +2052,7 @@ console.log('== 0.4.24：Windows-MCP 版本状态 + MCP 连接器真实同步 + 
 
 console.log('== 开关接线：schema 里每一项都必须在代码里被引用（防「开关写了、代码没接」）==')
 {
-  // 0.4.28 起 toggles-schema.json 是 8 类 42 项的唯一定义源。面板会把每一项都画出来，
+  // 0.4.28 起 toggles-schema.json 是 8 类 46 项的唯一定义源（0.4.30 新增 4 个 mirror.mnemon* 子开关）。面板会把每一项都画出来，
   // 但「画出来」不等于「接上了」：selftest.* 三项当初就是这样——schema 的 wired 写着
   // tools/selftest.mjs，selftest.mjs 里却连字符串都搜不到。这条断言让那种情况直接失败。
   const schemaPath = join(pluginRootSelf, 'toggles-schema.json')
@@ -2082,6 +2082,58 @@ console.log('== 开关接线：schema 里每一项都必须在代码里被引用
       unwired.length ? `未接线 ${unwired.length} 项：${unwired.slice(0, 8).join(', ')}${unwired.length > 8 ? ' …' : ''}` : '')
     check('开关接线：schema 项数 ≥ 40（防止误删导致面板变空）', totalTg >= 40, `当前 ${totalTg} 项`)
   }
+}
+
+// 0.4.30（本地未发布）：mnemon 同步防爆破 + 4 个细粒度开关。
+// 这些是文本级断言，盯「源码里确实有这道机制」——runtime agent 改完 ps1 后才全绿；
+// 面板/runtime 未改完时这里报 [X] 属预期，自查语法与新增失败来源即可。
+console.log('== 0.4.30：mnemon 同步防爆破 + 4 个细粒度开关（源码级）==')
+{
+  const capS430 = readFileSync(join(pluginRootSelf, 'runtime', 'capture.ps1'), 'utf8')
+  const apS430  = readFileSync(join(pluginRootSelf, 'runtime', 'apply.ps1'), 'utf8')
+  const commonS430 = readFileSync(join(pluginRootSelf, 'runtime', 'dsh-sync-common.ps1'), 'utf8')
+  const MNEMON_SWITCHES = [
+    'mirror.mnemonRuntime',
+    'mirror.mnemonDocuments',
+    'mirror.mnemonSkills',
+    'mirror.mnemonMarket',
+  ]
+  // 1) capture 的 mnemon 镜像删除：删仓库副本前先备份（pruned-mnemon 或 backups + mnemon 备份路径）
+  check('capture.ps1 mnemon 镜像删除前有备份（pruned-mnemon / backups）',
+    /pruned-mnemon/i.test(capS430)
+    || /(?:backups|BackupDir)[^\r\n]{0,120}mnemon|mnemon[^\r\n]{0,120}(?:backups|BackupDir)/i.test(capS430),
+    'capture.ps1: mnemon 段删仓库副本前没有备份痕迹')
+  // 2) apply 的 Invoke-PullContentVerify 把 mnemon 纳入落地校验（pairs / 计数段出现 mnemon）
+  const verifyBody = apS430.slice(apS430.indexOf('function Invoke-PullContentVerify'))
+  check('apply.ps1 Invoke-PullContentVerify 覆盖 mnemon（pairs / 计数段）',
+    Boolean(verifyBody) && /mnemon/i.test(verifyBody),
+    'apply.ps1: 落地校验函数里没有 mnemon')
+  // 3) apply 的 Expand-AppRootFile guard 同时认三种 token
+  const guardBody = apS430.slice(apS430.indexOf('function Expand-AppRootFile'), apS430.indexOf('function Expand-AppRootTree'))
+  check('apply.ps1 Expand-AppRootFile guard 含 APP_ROOT / DSH_HOME / WORKSPACE_HOME 三个 token',
+    guardBody.includes('$AppRootToken') && guardBody.includes('$DshHomeToken') && guardBody.includes('$WorkspaceHomeToken'),
+    'apply.ps1: Expand-AppRootFile 的 guard 没把三个 token 都判到（会写裸占位符）')
+  // 4) 字面 token 保护：哨兵函数在 common 里定义，capture/apply 两端成对调用
+  //    （runtime 实现是 Protect-LiteralTokens/Restore-LiteralTokens 哨兵，不写在
+  //     Convert-AppRootText 函数体内；断言按真实实现检查全文件 + 两端调用）
+  check('字面 token 哨兵保护已定义且 capture/apply 两端调用',
+    /Protect-LiteralTokens/i.test(commonS430)
+    && /LITERAL_TOKEN|literal.?token|sentinel/i.test(commonS430)
+    && /Protect-LiteralTokens/i.test(capS430) && /Restore-LiteralTokens/i.test(capS430)
+    && /Protect-LiteralTokens/i.test(apS430) && /Restore-LiteralTokens/i.test(apS430),
+    '字面 token 没有成对保护逻辑，会被误展开成路径')
+  // 5) capture 的 mnemon 段按子开关分区：用集中映射 Test-MnemonRelEnabled，4 个 id 在 common 映射里定义
+  const capMnemonBody = capS430.slice(capS430.indexOf("$Scope 'mnemon'"))
+  check('capture.ps1 mnemon 段按 4 个子开关分区（映射函数 + common 里 4 个 id）',
+    Boolean(capMnemonBody) && /Test-MnemonRelEnabled|Get-MnemonToggleId/i.test(capMnemonBody)
+    && MNEMON_SWITCHES.every((id) => commonS430.includes(id)),
+    `capture.ps1: 缺分区映射函数或 common 缺 ${MNEMON_SWITCHES.filter((id) => !commonS430.includes(id)).join(', ') || '4 个子开关'}`)
+  // 6) apply 的 mnemon 段按子开关分区
+  const apMnemonBody = apS430.slice(apS430.indexOf("# ---------- 7.5. 还原记忆插件数据目录 mnemon ----------"))
+  check('apply.ps1 mnemon 段按 4 个子开关分区（映射函数 + common 里 4 个 id）',
+    Boolean(apMnemonBody) && /Test-MnemonRelEnabled|Get-MnemonToggleId/i.test(apMnemonBody)
+    && MNEMON_SWITCHES.every((id) => commonS430.includes(id)),
+    `apply.ps1: 缺分区映射函数或 common 缺 ${MNEMON_SWITCHES.filter((id) => !commonS430.includes(id)).join(', ') || '4 个子开关'}`)
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

@@ -3460,8 +3460,8 @@ function collectScopeGroups(dshHome, appRoot) {
   const mnemonDir = appRoot ? join(appRoot, 'mnemon') : ''
   const mnemonCount = mnemonDir && existsSync(mnemonDir) ? countEntries(mnemonDir) : 0
   groups.push({ id: 'mnemon', titleZh: '记忆数据', titleEn: 'Memory data',
-    descZh: '记忆插件的数据目录（mnemon）', descEn: 'Memory-plugin data folder (mnemon)',
-    items: mnemonDir && existsSync(mnemonDir) ? [{ id: 'mnemon', label: `mnemon（${mnemonCount} 项）`, excludable: false }] : [] })
+    descZh: '记忆插件的数据目录（mnemon）。同步时路径按占位符替换，跨机路径会自动换成本机路径，内容不缺。', descEn: 'Memory-plugin data folder (mnemon). Paths are synced by placeholder replacement; cross-machine paths are automatically rewritten to local machine paths, with no missing content.',
+    items: mnemonDir && existsSync(mnemonDir) ? [{ id: 'mnemon', label: `mnemon（${mnemonCount} 项）`, excludable: true }] : [] })
 
   const localPlugins = listLocalPlugins(dshHome)
   groups.push({ id: 'local-plugins', titleZh: '本地源码插件包', titleEn: 'Local plugin packages',

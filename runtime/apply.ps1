@@ -81,6 +81,9 @@ $AppRoot = $resolvedRoot
 $AppRootPattern = Get-AppRootPattern $AppRoot
 
 function Expand-AppRoot([string]$text, [string]$rootFwd) {
+  # 字面 {{TOKEN}}（文档里引用的 "{{DSH_HOME}}" / "{{APP_ROOT}}"）先哨兵保护，
+  # 三类路径占位符全部展开完再还原，避免被下面的 .Replace / Convert-AppRootText 吞掉。
+  $text = Protect-LiteralTokens $text
   # 先把占位符换成本机路径（漏了这一步会把裸 {{APP_ROOT}} 写进 cordis.patch.yml，
   # 宿主解析 YAML 直接 fatal；pnpm-lock.yaml 也会和 package.json 的 specifier 对不上）
   if ($text.Contains($AppRootToken)) { $text = $text.Replace($AppRootToken, $rootFwd) }
@@ -95,12 +98,16 @@ function Expand-AppRoot([string]$text, [string]$rootFwd) {
     $text = $text.Replace($DshHomeToken, $dshFwd)
   }
   # 再兜底老仓库里没迁移过的盘符绝对路径
-  return (Convert-AppRootText $text $AppRoot $rootFwd)
+  $text = Convert-AppRootText $text $AppRoot $rootFwd
+  # 哨兵还原：字面 token 原样保留，真正的路径占位符已展开
+  return (Restore-LiteralTokens $text)
 }
 
 function Expand-AppRootFile([string]$path, [string]$rootFwd) {
   $raw = Read-TextPreserveBom $path
-  if ($raw.Contains($AppRootToken) -or $raw -match $AppRootPattern) {
+  # 三类 token 任一出现都要过一遍展开（0.4.29：旧版只认 APP_ROOT，DSH_HOME /
+  # WORKSPACE_HOME 的裸占位符或老仓库盘符路径漏展开）；Convert-AppRootText 再兜底盘符路径。
+  if ($raw.Contains($AppRootToken) -or $raw.Contains($WorkspaceHomeToken) -or $raw.Contains($DshHomeToken) -or $raw -match $AppRootPattern) {
     Write-TextPreserveBom $path (Expand-AppRoot $raw $rootFwd)
     return $true
   }
@@ -1243,10 +1250,16 @@ Ok "已还原插件设置 / 工作流 / 各插件配置"
 } else { Warn '跳过（未勾选同步）：插件设置 / 工作流 / 各插件配置' }
 
 # 5.6) 开关随同步走（0.4.28）：把仓库 settings\config-sync-toggles.json 里 sync=true 的项合并回本机
-# 只覆盖 sync=true 的 33 项；本机专属的 9 项（自检/阻断/越权/回退）保持本机设定不动。
+# 只覆盖 sync=true 的开关项（含 0.4.29 的 4 个 mirror.mnemon*）；本机专属项（自检/阻断/越权/回退）保持本机设定不动。
 if (Test-SyncGroupEnabled $Scope 'settings') {
   $nImp = Import-SyncTogglesFromRepo $DshHome $RepoRoot
-  if ($nImp -gt 0) { Ok ('已按仓库同步开关 {0} 项生效（settings\config-sync-toggles.json）' -f $nImp) }
+  if ($nImp -gt 0) {
+    # 0.4.29：$T 在脚本开头就取了，Import 改了 <DshHome>\config-sync-toggles.json 后缓存还是旧值，
+    # 后面 mnemon 分区还原 / 内容校验会按旧开关跑。强刷缓存并重取，确保 B 机用的是仓库同步过来的值。
+    Reset-SyncToggleCache
+    $T = Get-SyncToggles $DshHome
+    Ok ('已按仓库同步开关 {0} 项生效（settings\config-sync-toggles.json）' -f $nImp)
+  }
   else { Say '  =  settings\config-sync-toggles.json（与仓库一致或仓库里还没有）' }
 }
 
@@ -1319,15 +1332,37 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   } else {
     New-Item -ItemType Directory -Path $mnemonDst -Force | Out-Null
   }
-  # 逐个子项合并复制：-LiteralPath 不展开 '*' 万用符，且目标已有同名子目录时 -Recurse 会套娃
-  CopyMerge $mnemonSrc $mnemonDst
-  # 记忆库里存着 holographic store 的绝对路径（D:\\DeepSeekHarness\\mnemon\\...），必须换成本机路径
-  Expand-AppRootTree $mnemonDst $appRootFwd
-  # 本机有、仓库没有的记忆文件：默认保留并提示（它可能是本机新写的、还没 capture 的记忆）
+  # 0.4.29：按 4 个 mirror.mnemon* 开关分区还原；关闭的分区在本机留着、只提示不动。
+  # 逐文件复制：-LiteralPath 不展开 '*' 万用符，且目标已有同名子目录时 -Recurse 会套娃。
+  $mnRestored = 0
+  $mnSkipped = 0
+  $mnTextExt = @('.json', '.jsonc', '.yaml', '.yml', '.md', '.txt')
+  foreach ($mf in @(Get-TreeFiles -Root $mnemonSrc -Quiet)) {
+    $rel = Get-RelPath $mnemonSrc $mf.FullName
+    if (-not $rel) { Warn ("跳过（无法求相对路径）：{0}" -f $mf.FullName); continue }
+    if (-not (Test-MnemonRelEnabled $T $rel)) {
+      $mnSkipped++
+      Warn ("跳过（对应 mirror.mnemon* 开关关闭）：mnemon\{0}" -f $rel)
+      Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason 'mirror.mnemon* toggle disabled'
+      continue
+    }
+    $dstFile = Join-Path $mnemonDst $rel
+    $dstDir = Split-Path -Parent $dstFile
+    if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+    Copy-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Destination (Get-LongPathSafe $dstFile) -Force
+    # 记忆库里存着 holographic store 的绝对路径（D:\\DeepSeekHarness\\mnemon\\...），必须换成本机路径。
+    # 只对本次实际还原的文件做，避免改动关闭分区的本机文件。
+    if ($mf.Extension.ToLower() -in $mnTextExt) { Expand-AppRootFile (Get-LongPathSafe $dstFile) $appRootFwd | Out-Null }
+    $mnRestored++
+  }
+  # 本机有、仓库没有的记忆文件：默认保留并提示（它可能是本机新写的、还没 capture 的记忆）。
+  # 关闭分区的本机文件不参与判断，避免被 -PruneMnemon 误删。
   $extra = @()
   foreach ($mf in @(Get-TreeFiles -Root $mnemonDst -Quiet)) {
     $rel = Get-RelPath $mnemonDst $mf.FullName
-    if ($rel -and -not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) { $extra += $rel }
+    if (-not $rel) { continue }
+    if (-not (Test-MnemonRelEnabled $T $rel)) { continue }
+    if (-not (Test-Path -LiteralPath (Join-Path $mnemonSrc $rel))) { $extra += $rel }
   }
   if ($extra.Count -gt 0) {
     if ($PruneMnemon) {
@@ -1337,8 +1372,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
       Warn ("本机另有 {0} 个仓库里没有的记忆文件（未动，建议稍后在主力机 capture：{1}）" -f $extra.Count, ($extra -join ', '))
     }
   }
-  $mnCount = (@(Get-TreeFiles -Root $mnemonDst -Quiet)).Count
-  Ok "已还原记忆数据（mnemon）$mnCount 个文件到 $mnemonDst"
+  Ok ("已还原记忆数据（mnemon）：还原 {0} 个、跳过 {1} 个到 {2}" -f $mnRestored, $mnSkipped, $mnemonDst)
 } else {
   Warn "仓库里没有 mnemon 数据，跳过记忆目录还原"
 }
@@ -1762,7 +1796,10 @@ function Invoke-PullContentVerify {
     @{ Repo = 'presets';       Dst = (Join-Path $DshHome '.agent-presets'); Label = 'presets' },
     @{ Repo = 'settings';      Dst = $DshHome;                              Label = 'settings' },
     @{ Repo = 'plugin-data';   Dst = $DshHome;                              Label = 'plugin-data' },
-    @{ Repo = 'extra';         Dst = $DshHome;                              Label = 'extra' }
+    @{ Repo = 'extra';         Dst = $DshHome;                              Label = 'extra' },
+    # 0.4.29：mnemon 也纳入内容核对，直映目录，但因为 apply 会展开里面的绝对路径，
+    # 仓库文本与本机文本天然不同 → 只核「文件是否落地」（missing-only），不做哈希比较。
+    @{ Repo = 'mnemon';        Dst = (Join-Path $AppRoot 'mnemon');          Label = 'mnemon'; Direct = $true; MissingOnly = $true }
   )
   $maxReport = 12
   foreach ($p in $pairs) {
@@ -1771,9 +1808,12 @@ function Invoke-PullContentVerify {
     # settings / plugin-data / extra 的仓库结构带一层「逻辑路径」，本机落点不同（manifest 决定），
     # 这里只核 skills / presets 这种「仓库目录 ↔ 本机同名目录」的直映关系，其余靠 apply 自己的计数。
     if ($p.Label -eq 'settings' -or $p.Label -eq 'plugin-data' -or $p.Label -eq 'extra') { continue }
+    $missingOnly = [bool]$p.MissingOnly
     foreach ($f in @(Get-TreeFiles -Root $srcRoot -Quiet)) {
       $rel = Get-RelPath $srcRoot $f.FullName
       if (-not $rel) { continue }
+      # mnemon 的开关分区：关闭的分区不核对落地（本机不该有、也不该被要求有）
+      if ($p.Label -eq 'mnemon' -and -not (Test-MnemonRelEnabled $T $rel)) { $stat.skipped++; continue }
       $dst = Join-Path $p.Dst $rel
       if (-not (Test-Path -LiteralPath $dst)) {
         $stat.missing++
@@ -1781,6 +1821,8 @@ function Invoke-PullContentVerify {
         continue
       }
       $stat.checked++
+      # mnemon 只查落地、不比哈希：apply 会把仓库里的 token 展开成本机路径，内容本就不同。
+      if ($missingOnly) { continue }
       if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
         $stat.diff++
         if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
@@ -1832,13 +1874,22 @@ function Invoke-PullContentVerify {
   if (Test-SyncToggle $T 'landing.countCompare') {
     foreach ($p in @(
         @{ Key = 'skills'; Repo = 'skills'; Dst = (Join-Path $DshHome 'skills') },
-        @{ Key = 'presets'; Repo = 'presets'; Dst = (Join-Path $DshHome '.agent-presets') }
+        @{ Key = 'presets'; Repo = 'presets'; Dst = (Join-Path $DshHome '.agent-presets') },
+        # 0.4.29：mnemon 只统计「已开启分区」的仓库文件数，避免关闭分区的本机文件造成假差额
+        @{ Key = 'mnemon'; Repo = 'mnemon'; Dst = (Join-Path $AppRoot 'mnemon'); Mnemon = $true }
       )) {
       $cSrc = Join-Path $RepoRoot $p.Repo
       if (-not (Test-Path -LiteralPath $cSrc)) { continue }
-      $repoN = @(Get-TreeFiles -Root $cSrc -Quiet).Count
+      $repoFiles = @(Get-TreeFiles -Root $cSrc -Quiet)
+      if ([bool]$p.Mnemon) { $repoFiles = @($repoFiles | Where-Object { Test-MnemonRelEnabled $T (Get-RelPath $cSrc $_.FullName) }) }
+      $repoN = $repoFiles.Count
       $localN = 0
-      if (Test-Path -LiteralPath $p.Dst) { $localN = @(Get-TreeFiles -Root $p.Dst -Quiet).Count }
+      if (Test-Path -LiteralPath $p.Dst) {
+        $lf = @(Get-TreeFiles -Root $p.Dst -Quiet)
+        # 本机侧的关闭分区文件也排除，保持口径一致
+        if ([bool]$p.Mnemon) { $lf = @($lf | Where-Object { Test-MnemonRelEnabled $T (Get-RelPath $p.Dst $_.FullName) }) }
+        $localN = $lf.Count
+      }
       $counts[$p.Key] = [ordered]@{ repo = $repoN; local = $localN; delta = ($repoN - $localN) }
       if ($repoN -gt $localN) {
         $stat.issues.Add(('count-short:' + $p.Key)) | Out-Null

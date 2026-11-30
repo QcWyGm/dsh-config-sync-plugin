@@ -1,6 +1,6 @@
 # 高级开关
 
-dsh-config-sync 的全部行为开关：8 类，42 项。
+dsh-config-sync 的全部行为开关：8 类，46 项。
 
 **唯一定义源是 [`toggles-schema.json`](../toggles-schema.json)** —— 本文档由它生成（`node tools/gen-toggles-doc.mjs`），面板那一节也由它生成。改 schema、重新生成，两边就不会漂。
 
@@ -54,7 +54,7 @@ dsh-config-sync 的全部行为开关：8 类，42 项。
 
 ## mirror · 镜像删除
 
-「本机没有的，仓库里也删掉」。**这是唯一会销毁云端副本的一组**，7 项默认全关。要两台机器完全一致时，先把它们保持关闭：先确认内容都推上去了，再考虑逐个打开。
+「本机没有的，仓库里也删掉」。**这是唯一会销毁云端副本的一组**，其中原有 7 项默认全关；新增的 4 项 mnemon 子目录开关默认全开，保证跨机不缺内容。要两台机器完全一致时，原有 7 项先保持关闭：先确认内容都推上去了，再考虑逐个打开。
 
 
 | 开关 | 类型 | 默认 | 范围 | 是否随同步 |
@@ -66,6 +66,10 @@ dsh-config-sync 的全部行为开关：8 类，42 项。
 | `mirror.extra` | bool | 关 | — | **随同步** |
 | `mirror.respectRules` | bool | 开 | — | **随同步** |
 | `mirror.deleteCloud` | bool | 关 | — | **随同步** |
+| `mirror.mnemonRuntime` | bool | 开 | — | **随同步** |
+| `mirror.mnemonDocuments` | bool | 开 | — | **随同步** |
+| `mirror.mnemonSkills` | bool | 开 | — | **随同步** |
+| `mirror.mnemonMarket` | bool | 开 | — | **随同步** |
 
 ### `mirror.workspace` — 工作区资料镜像删除
 
@@ -108,6 +112,30 @@ dsh-config-sync 的全部行为开关：8 类，42 项。
 - **作用**：「同步内容」里取消勾选某一组/某一项时，是否顺手删掉仓库里那份。
 - **⚠ 风险（反着设会怎样）**：这是破坏性选项：取消勾选本意是「暂时不同步」，打开后会变成「立刻删掉云端」。删了不可逆。
 - **生效位置**：`dsh-sync-common.ps1 Test-SyncDeleteCloud`
+
+### `mirror.mnemonRuntime` — 同步记忆运行数据（runtime / data / state）
+
+- **作用**：覆盖 mnemon 的 runtime/、data/、state/ 三个子目录：记忆捕获、记忆体与运行状态。
+- **⚠ 风险（反着设会怎样）**：关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。
+- **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mirror.mnemonDocuments` — 同步记忆文档（documents/）
+
+- **作用**：覆盖 mnemon 的 documents/ 子目录：托管的项目文档。
+- **⚠ 风险（反着设会怎样）**：关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。
+- **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mirror.mnemonSkills` — 同步记忆进化数据（trajectories / versions / evals / ledger / preferences / budget）
+
+- **作用**：覆盖 mnemon 的 skills/trajectories、skills/versions、skills/evals.json、ledger.json、preferences.json、auto-adoption-budget.json：进化轨迹、版本、评测结果、台账、偏好与自动采纳预算。
+- **⚠ 风险（反着设会怎样）**：关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。
+- **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mirror.mnemonMarket` — 同步记忆技能市场（skills/market/）
+
+- **作用**：覆盖 mnemon 的 skills/market/ 子目录：技能市场数据。用户要求「不缺内容」，因此默认开启。
+- **⚠ 风险（反着设会怎样）**：关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。
+- **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
 
 ## limits · 范围与上限
 
@@ -383,7 +411,8 @@ dsh-config-sync 的全部行为开关：8 类，42 项。
 | `compare.deepVerify` | **开** | 每个文件都算哈希。关掉后同大小 + 旧 mtime 的文件被判「未变」，永远进不了仓库。 |
 | `compare.fastPath` | **关** | size+mtime 快筛。打开即接受漏同步。 |
 | `compare.binaryRawHash` | **开** | 否则 `.zstd` 会话日志被当文本解码，两个不同文件哈希相同。 |
-| `mirror.*`（7 项全） | **关** | 每一项都会删云端副本。文件涨过 100MB 或命中忽略规则时「看起来本机删了」，仓库那份就被清掉。 |
+| `mirror.*`（原有 7 项） | **关** | 每一项都会删云端副本。文件涨过 100MB 或命中忽略规则时「看起来本机删了」，仓库那份就被清掉。 |
+| `mirror.mnemonRuntime` / `mirror.mnemonDocuments` / `mirror.mnemonSkills` / `mirror.mnemonMarket` | **开** | 让四个 mnemon 子目录都推送；关闭后对应目录不进仓库，另一台机器拉取后缺这部分内容。 |
 | `limits.truncationNotice` | **开** | 枚举到上限时至少留一条 skipped 提示，而不是静默。 |
 | `landing.contentVerify` | **开** | 拉取后逐文件比哈希。没有它，落地阶段丢内容完全不可见。 |
 | `landing.countCompare` | **开** | 按区比文件数。没有它，一个目录少一半文件看不出来。 |
