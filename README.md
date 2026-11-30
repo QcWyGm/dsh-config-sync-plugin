@@ -277,12 +277,32 @@ pwsh -File runtime\sync.ps1 pull `
 
 「插件更新」卡新增一行 **npm 下载路径**，直接显示实际兜底地址（国内镜像 `registry.npmmirror.com` + 官方 `registry.npmjs.org` 两个源）。GitHub release 整段不通时（国内常见），更新包会自动兜底从 npm 下载；仍按 `version.json` 里的权威 sha256 校验，换源不放宽校验。两个源互为备份：镜像首发同步窗口期会短暂 404，官方源随即兜上。实测 npm tarball 与 GitHub release tgz 是同一份产物、sha256 完全一致。
 
+### 0.4.29：插件版本回退 + 分类跳转条固定
+
+两处改动：**版本回退**让降级变成按版本号的一步操作；**分类跳转条固定**让 42 项的高级开关弹窗在翻到后半段时仍能一键换类。
+
+#### 插件版本回退：按版本号退回旧版
+
+新版本有问题时，原来只有「还原备份 → 插件快照」这一条退路，而它只能退到**本机曾经备份过的目录**，换台机器就没有历史。现在「插件更新」卡里多了一个 **版本回退** 按钮，按版本号退回 npm 上的任意历史版本。
+
+- **版本清单从 npm 读，不从 version.json 读**：`version.json` 只有最新一版的 `version` / `sha256`，没有历史；`market-index.json` 有历史版本号但**没有哈希**，拿它回退等于装一个不校验的包。npm packument 每版都带 `dist.tarball` 与 `dist.integrity`（sha512），是唯一「版本号 + 可校验」的来源。双源依次试：`registry.npmmirror.com` → `registry.npmjs.org`。
+- **只列严格旧于当前、且带校验信息的版本**：缺 `tarball` 或 `integrity` 的版本直接不出现在列表里 —— 宁可不给选，也不给装不校验的包。升级仍然走「检查更新 → 下载更新」，回退不是升级的旁路（回退到当前版本或更高版本会被拒）。
+- **下载与安装分两步**：`rollback-prepare` 只下载并校验（插件目录一个字节都不动，失败时页面还在、能换个版本重试），`rollback` 才排队「退出后安装」。覆盖发生在 DSH 退出之后，运行中的面板不会被中断 —— 与更新走的是同一条路（`post-exit.ps1 -Mode update`）。
+- **回退前自动备份当前插件**：装之前整目录拷到 `<DshHome>\backups\plugin-<当前版本>-<时间戳>`，退错了可以用「还原备份」里那份再退回来。**profile 的依赖版本会一起写回旧值**，否则下次拉取时 `pnpm install` 会按 `package.json` 又把你装回新版。
+- **回退包单独命名**：落到 `update-staging\dsh-config-sync-plugin-rollback-<ver>.tgz`，不与「下载更新」的 `dsh-config-sync-plugin-<ver>.tgz` 互相覆盖。
+
+实测：`node tools/verify-rollback.mjs` 用真路由读真 npm，`rollback-list` 返回 40 个可回退版本（全部严格旧于当前版本、全部带 `integrity`，最新可选即上一版）；`rollback-prepare` 下载的包落盘 sha256 与返回值一致、包内 `package.json` 版本就是目标版本；四条负例（当前版本 / 更高版本 / 空版本号 / 清单里没有）全部在动手之前被拒。
+
+#### 分类跳转条固定在弹窗顶部
+
+8 个分类胶囊（`变更检测 · 4`、`镜像删除 · 7`…）单独占一层，夹在弹窗头部与滚动区之间、自己不参与滚动 —— 往下翻到第 30 项时它仍钉在顶上，随时能换一类；放在滚动区里就会跟着一起滚走，翻到后半段想换类还得先滚回顶部。点胶囊跳转不用 `scrollIntoView`（面板里套着「头部 / 胶囊条 / 滚动主体 / 底部」四层，它会挑最近的可滚动祖先，跳完位置会偏），改成自己找那个真正在滚的容器、按 rect 差值算目标 `scrollTop` 再滚过去，跳完分类标题距滚动区顶部正好 8px。
+
 ### 高级开关：8 类 42 项，全部可开关、可随同步（0.4.28）
 
 0.4.27 里「快筛 / 镜像删除 / 4000 条截断 / 时点回退 / Force」全是硬编码：面板看不见，也关不掉，而这些正是「两台机器同步后不一致」的来源。0.4.28 把它们全部提到面板上，并让策略本身跨机。
 
 - **唯一定义源 `toggles-schema.json`**（包根）：8 类 42 项，每项带中英文标签、说明、后果（`riskZh` / `riskEn`）、默认值、范围、`sync` 标记与生效位置（`wired`）。面板与文档都从它生成 —— 改 schema，两边跟着变，不会漂。
-- **面板入口：页头右上角的「高级开关」+ 弹窗**：入口固定在页头（页头在滚动区之外，所以滚动时它始终停在右上角），点开是弹窗——42 项铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。弹窗按类分组，bool 复选框 / number 输入（带 min–max）/ list 展开 textarea；每行带 `随同步` 或 `仅本机` 徽标、`已改` 标记、⚠ 后果行、逐项「默认」按钮；顶部分类胶囊一键跳到那一类；Esc / 点遮罩 / 点「关闭」都能收起。
+- **面板入口：页头右上角的「高级开关」+ 弹窗**：入口固定在页头（页头在滚动区之外，所以滚动时它始终停在右上角），点开是弹窗——42 项铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。弹窗按类分组，bool 复选框 / number 输入（带 min–max）/ list 展开 textarea；每行带 `随同步` 或 `仅本机` 徽标、`已改` 标记、⚠ 后果行、逐项「默认」按钮；Esc / 点遮罩 / 点「关闭」都能收起。
 - **默认值就是推荐值**：弹窗底部只留「恢复默认」一个按钮——出厂默认值本身就是「两台机器完全一致、不允许丢内容」该取的取值（0.4.28 起不再有单独的「推荐值」按钮，也不再有 `recommend` 字段；`safety.localPendingFullScan` 这类原本「默认关、推荐开」的项，直接把默认值改成了开）。点「恢复默认」只改表单，还要点「保存」才生效。
 - **33 项随同步 / 9 项仅本机**：随同步的项在保存时立刻写进 `<仓库>/settings/config-sync-toggles.json`（写全量值，不是差量 —— 差量叠到另一台机器的默认值上会算错），另一台拉取时 `Import-SyncTogglesFromRepo` 只合并这 33 个 id。仅本机的 9 项（快照类型校验、时点回退、落地阻断、跨进程合并、Force 越权、全量待推送扫描、三项自检）永远保持本机设定。
 - **接线到每一处硬编码**：`compare.deepVerify` / `fastPath` / `binaryRawHash` / `binaryExts` → `capture.ps1` 变更判定；`mirror.*` 7 项 → 各镜像删除分支（`deleteCloud` 与旧 `scope.deleteCloud` 是「与」关系）；`limits.*` → 枚举上限、根外路径报告上限、默认工作区资料、会话投影缓存；`restore.*` 10 项 → 快照类型闸门、补齐还原（skills/presets/plugin-data/extra/mnemon）、写后 SHA256 校验、settings 自保备份、裁剪前备份；`landing.*` → 逐文件哈希比对 + 按区总量比对 + 是否阻断；`notices.*` → skipped 发射、摘要含 landing、每类打印条数、跨进程合并；`safety.*` → Force 越权、冲突备份哈希、大文件全文指纹、待推送全量扫描。
@@ -290,7 +310,7 @@ pwsh -File runtime\sync.ps1 pull `
 - **文档**：[`docs/TOGGLES.md`](docs/TOGGLES.md) / [`docs/TOGGLES.en.md`](docs/TOGGLES.en.md)，由 `node tools/gen-toggles-doc.mjs` 从 schema 生成，含每项的说明与后果，以及一份「两台机器必须完全一致、不允许丢内容」的取值配方。
 - **自检不再只 grep 源码**：`selftest.*` 三项开关这次真接上了。`selftest.endToEnd`（`tools/selftest-e2e.mjs`）在临时沙箱里真跑 `capture.ps1` → `apply.ps1`，逐文件比 SHA256：旧版 1936 行 404 条断言执行 ps1 的次数是 0，快筛漏同步、镜像误删、还原缺口一个都测不出来。`selftest.isolatedHome`（`tools/selftest-env.mjs`）在 `import index.js` **之前**把 `DSH_HOME` 指向临时目录 —— 顺序不能反，ESM 会提升静态 import，晚一步 index.js 顶层 20 多处 `config?.dshHome || process.env.DSH_HOME || ...` 已经把真实 `.dsh` 读进去了。`selftest.repoAutoDetect` 自动找**配置仓库**（根目录摆着 6 个执行体副本那个，不是发布仓库），找不到才退回 `D:\dsh-config` 并明确报 SKIP，不再让「执行体副本一致性」整段静默退化成 SKIP 还报全绿。另加一条**开关接线断言**：`toggles-schema.json` 里 42 个 id 必须逐个在 `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` 里被引用，漏一个就 `[X]` —— 这一条正是防住「schema 的 `wired` 写着某文件、那文件里连字符串都没有」这类假接线（`selftest.*` 三项当初就是这样）。同一份检查也能单独跑：`node tools/check-toggles-wired.mjs`。
 
-实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，429 条 OK、0 X、0 SKIP**，其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
+实测：42 项默认值全部正确；跨机实测 A 机改 `mirror.workspace` / `notices.maxPerGroup` / `safety.forceOverride` → 仓库文件写 33 项且**不含** `safety.forceOverride`，B 机 import `changed=2`、仅本机项保持默认；`node tools/selftest.mjs`（不传参，靠自动探测）**EXIT=0，437 条 OK、0 X、0 SKIP**，其中端到端 9 条真跑通（沙箱里 A 机 `skills\e2e-skill\SKILL.md` 与 B 机 SHA256 完全相同）；三项自检开关逐个关掉实测生效（`endToEnd=false` → SKIP 并说明「只剩字符串断言」，`isolatedHome=false` → 明说直接操作真实 home，`repoAutoDetect=false` → 退回默认路径并报 SKIP）；7 个 ps1 语法与 BOM 全 OK。
 
 ### 长路径不再打死整轮同步（0.4.28，对应 issue #3）
 
@@ -306,7 +326,7 @@ pwsh -File runtime\sync.ps1 pull `
 
 长路径相关的跳过项会在窗口小结里以 `skipped` 类列出（路径 + 原因），不再静默丢文件。
 
-实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 429 条 OK / 0 X / 0 SKIP。
+实测：本机造出 417 字符文件路径与单段 240 字符目录名，`Get-TreeFiles` 正常枚举、`Copy-Item` / `Get-FileHash` 均通；`Test-GitRemoteAuth` 无 origin 返回 `Skipped=True`，有 origin 但连不上返回 `Ok=False` + `ls-remote 退出码 128`，`CON` 遗留实测 `Purged=CON`；`selftest.mjs` 437 条 OK / 0 X / 0 SKIP。
 
 ### 问题反馈列表不再漏掉网页上提的 issue（0.4.28）
 

@@ -2372,6 +2372,9 @@ const updateState = {
   // 覆盖插件目录的动作留到 DSH 退出后（post-exit -Mode update），
   // 因为运行中覆盖会让宿主重建插件树、把用户正在看的面板卸载掉。
   prepared: null,
+  // 0.4.29 版本回退：已经下好的旧版包 { version, file, size, sha256, at, from, url }
+  // 与 prepared 分开记，免得「下载了新版」与「下载了旧版」互相覆盖对方的 ready 判断。
+  rollbackPrepared: null,
 }
 
 function versionParts(v) {
@@ -2409,6 +2412,92 @@ function npmTgzUrls(version) {
     `https://registry.npmmirror.com/dsh-config-sync-plugin/-/${f}`,
     `https://registry.npmjs.org/dsh-config-sync-plugin/-/${f}`,
   ]
+}
+
+/**
+ * 0.4.29 版本回退：npm packument 双源。
+ *
+ * 为什么回退不读 version.json：它只有**最新一版**的 version/sha256，没有历史。
+ * market-index.json 有历史版本号，但每项只有 {version, publishTimestamp, source.commit}，
+ * **没有哈希** —— 拿它回退等于装一个不校验的包。
+ * npm packument 每版都带 dist.tarball 与 dist.integrity（sha512），是唯一"版本号 + 可校验"的来源。
+ */
+function npmPackumentUrls() {
+  return [
+    'https://registry.npmmirror.com/dsh-config-sync-plugin',
+    'https://registry.npmjs.org/dsh-config-sync-plugin',
+  ]
+}
+
+/** 读 npm packument（双源依次试）。返回 { ok, json, url } 或 { ok:false, error, tried } */
+async function fetchPackument() {
+  if (typeof fetch !== 'function') return { ok: false, error: t('当前运行环境没有 fetch，读不到版本清单', 'fetch is unavailable — cannot read the version list'), tried: [] }
+  const tried = []
+  for (const url of npmPackumentUrls()) {
+    try {
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null
+      const timer = ctrl ? setTimeout(() => { try { ctrl.abort() } catch { } }, 20 * 1000) : null
+      let res
+      try {
+        res = await fetch(url, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+      } finally {
+        if (timer) clearTimeout(timer)
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const json = await res.json()
+      if (!json || !json.versions || typeof json.versions !== 'object') throw new Error(t('返回里没有 versions', 'the response has no "versions"'))
+      tried.push({ url, host: (() => { try { return new URL(url).host } catch { return url } })(), ok: true })
+      return { ok: true, json, url, tried }
+    } catch (error) {
+      tried.push({
+        url,
+        host: (() => { try { return new URL(url).host } catch { return url } })(),
+        ok: false,
+        error: String((error && error.message) || error),
+      })
+    }
+  }
+  const detail = tried.map((x) => `${x.host}：${x.error}`).join('；')
+  return { ok: false, error: t(`两个 npm 源都读不到版本清单（${detail}）`, `Neither npm registry could return the version list (${detail})`), tried }
+}
+
+/**
+ * 可回退的版本列表：严格低于当前版本的，按版本号从新到旧。
+ *
+ * 为什么不列"比当前新的"：升级走已有的「检查更新 → 下载更新 → 重启并安装」那条路，
+ * 这里只解决"新版本有问题，想退回上一版"这一个诉求，列混了反而容易点错方向。
+ * 每项带上 tarball 与 integrity —— 回退同样要校验，不能"因为是旧版就免检"。
+ */
+async function listRollbackVersions(currentVersion, limit = 40) {
+  const got = await fetchPackument()
+  if (!got.ok) return { ok: false, error: got.error, tried: got.tried, versions: [] }
+  const all = got.json.versions || {}
+  const out = []
+  for (const key of Object.keys(all)) {
+    const entry = all[key] || {}
+    const dist = entry.dist || {}
+    const version = String(entry.version || key)
+    // 只收「有 tarball 且有 integrity」的版本：缺任何一项都无法校验，宁可不出现在列表里
+    if (!dist.tarball || !dist.integrity) continue
+    if (compareVersion(version, currentVersion) >= 0) continue
+    out.push({
+      version,
+      at: String((got.json.time && got.json.time[version]) || ''),
+      tarball: String(dist.tarball),
+      integrity: String(dist.integrity),
+      shasum: String(dist.shasum || ''),
+      fileCount: Number(dist.fileCount) || 0,
+      unpackedSize: Number(dist.unpackedSize) || 0,
+    })
+  }
+  out.sort((a, b) => compareVersion(b.version, a.version))
+  return {
+    ok: true,
+    current: String(currentVersion || ''),
+    source: got.url,
+    total: out.length,
+    versions: out.slice(0, limit),
+  }
 }
 
 /** 判断 URL 是否为 npm registry 源（需用 npmSha256 校验） */
@@ -2604,6 +2693,19 @@ function updatePayload(state, settings = {}) {
       }
       : null,
     restartRequired,
+    // 0.4.29 版本回退：已经下好的旧版包。ready = 确实比当前旧（下完但没装成时面板要能显示出来，
+    // 否则刷新一次页面这条信息就没了，用户会以为没下）。
+    rollback: state.rollbackPrepared
+      ? {
+        version: String(state.rollbackPrepared.version || ''),
+        file: String(state.rollbackPrepared.file || ''),
+        size: Number(state.rollbackPrepared.size) || 0,
+        sha256: String(state.rollbackPrepared.sha256 || ''),
+        at: Number(state.rollbackPrepared.at) || 0,
+        from: String(state.rollbackPrepared.from || ''),
+        ready: compareVersion(state.rollbackPrepared.version, PLUGIN_VERSION) < 0,
+      }
+      : null,
     pending: autoState.pending,
   }
 }
@@ -2618,14 +2720,18 @@ function updatePayload(state, settings = {}) {
  * 候选地址逐个试（raw 常常不通，反代在前面兜着），全失败时把每个源的原因汇总抛出。
  * 返回 { ok, file, size, sha256, url } 或 { ok:false, error }
  */
-async function downloadPackage({ urls, sha256, npmSha256, version, dshHome }) {
+async function downloadPackage({ urls, sha256, npmSha256, version, dshHome, integrity = '', shasum = '', filePrefix = '' }) {
   if (typeof fetch !== 'function') return { ok: false, error: t('当前运行环境没有 fetch，无法下载更新包', 'fetch is unavailable in this runtime — cannot download the update package') }
   const dir = join(dshHome, 'update-staging')
   try { mkdirSync(dir, { recursive: true }) } catch { }
-  const file = join(dir, `dsh-config-sync-plugin-${version}.tgz`)
+  const file = join(dir, `${filePrefix || 'dsh-config-sync-plugin-'}${version}.tgz`)
   const errors = []
   // 两个已知合法 sha256，允许任一匹配即通过（兼容 URL 分类边界、重定向等极端情况）
   const validSha256 = new Set([String(sha256 || '').toLowerCase(), String(npmSha256 || '').toLowerCase()].filter(Boolean))
+  // 0.4.29 版本回退：走 npm packument 的 dist.integrity（sha512-…）或 dist.shasum（sha1）。
+  // 回退同样必须校验 —— 「旧版就免检」等于把降级做成一条不设防的通道。
+  const wantIntegrity = String(integrity || '').trim()
+  const wantShasum = String(shasum || '').trim().toLowerCase()
   for (const rawUrl of urls) {
     const url = String(rawUrl || '').trim()
     if (!url) continue
@@ -2642,8 +2748,20 @@ async function downloadPackage({ urls, sha256, npmSha256, version, dshHome }) {
       const buf = Buffer.from(await res.arrayBuffer())
       if (!buf.length) throw new Error(t('下载到的文件是空的', 'the downloaded file is empty'))
       const hash = createHash('sha256').update(buf).digest('hex')
-      // 只要命中任一合法 sha256 即通过（兼容 URL 分类/重定向边界情况）
-      if (validSha256.size && !validSha256.has(hash)) throw new Error(t(`sha256 不一致（拿到 ${hash}，合法值：${[...validSha256].join('、')}）`, `sha256 mismatch (got ${hash}, valid: ${[...validSha256].join(', ')})`))
+      if (wantIntegrity) {
+        // integrity 形如 "sha512-<base64>"；前缀可能是 sha512 / sha256 / sha1
+        const m = /^(sha512|sha256|sha1)-(.+)$/i.exec(wantIntegrity)
+        if (!m) throw new Error(t(`清单里的 integrity 格式不对：${wantIntegrity}`, `the manifest integrity is malformed: ${wantIntegrity}`))
+        const algo = m[1].toLowerCase()
+        const got = createHash(algo).update(buf).digest('base64')
+        if (got !== m[2]) throw new Error(t(`integrity 不一致（拿到 ${algo}-${got}）`, `integrity mismatch (got ${algo}-${got})`))
+      } else if (wantShasum) {
+        const got = createHash('sha1').update(buf).digest('hex')
+        if (got !== wantShasum) throw new Error(t(`shasum 不一致（拿到 ${got}）`, `shasum mismatch (got ${got})`))
+      } else if (validSha256.size && !validSha256.has(hash)) {
+        // 只要命中任一合法 sha256 即通过（兼容 URL 分类/重定向边界情况）
+        throw new Error(t(`sha256 不一致（拿到 ${hash}，合法值：${[...validSha256].join('、')}）`, `sha256 mismatch (got ${hash}, valid: ${[...validSha256].join(', ')})`))
+      }
       writeFileSync(file, buf)
       return { ok: true, file, size: buf.length, sha256: hash, url }
     } catch (error) {
@@ -2695,9 +2813,45 @@ function runInstallPlugin({ version, sha256, urls, dshHome }) {
 }
 
 /**
+ * 校验「要回退到哪个版本」并返回它的下载与校验信息。
+ * rollback-prepare / rollback 共用，避免两处判断漂移。
+ *
+ * 三条拒绝理由，都在动手之前：
+ *   - 没给版本号
+ *   - 版本不比当前旧（升级请走「下载更新」，回退不是升级的旁路）
+ *   - 清单里没有这个版本，或它缺 tarball / integrity（宁可不装，也不装不校验的包）
+ */
+async function pickRollbackVersion(want) {
+  const version = String(want || '').trim()
+  if (!version) throw new Error(t('没有指定要回退到哪个版本', 'No target version was given'))
+  if (compareVersion(version, PLUGIN_VERSION) >= 0) {
+    throw new Error(t(
+      `回退目标 ${version} 不比当前版本 ${PLUGIN_VERSION} 旧；升级请用「下载更新」`,
+      `The rollback target ${version} is not older than the current ${PLUGIN_VERSION}; use "Download update" to upgrade`,
+    ))
+  }
+  // 重新读清单拿这个版本的 integrity —— 不信任前端传回来的哈希
+  const list = await listRollbackVersions(PLUGIN_VERSION, 400)
+  if (!list.ok) throw new Error(String(list.error || t('读不到版本清单', 'cannot read the version list')))
+  const pick = (list.versions || []).find((x) => x.version === version)
+  if (!pick) {
+    throw new Error(t(
+      `版本清单里没有 ${version}（可能已被作者撤销，或该版本缺少校验信息）`,
+      `${version} is not in the version list (it may have been unpublished, or it has no checksum)`,
+    ))
+  }
+  return pick
+}
+
+/**
  * 更新接口：
  *   GET  /config-sync/update             读缓存（30 分钟内不重复拉）
  *   POST {action:'check'}                强制重新检查
+ *   POST {action:'prepare'}              只下载（不动插件目录）
+ *   POST {action:'install-restart'}      退出 DSH 后安装已下好的包并自动重启
+ *   POST {action:'rollback-list'}        列出比当前旧的可用版本（0.4.29）
+ *   POST {action:'rollback-prepare'}     只下载某个旧版本（0.4.29）
+ *   POST {action:'rollback'}             退出 DSH 后降级安装该旧版本并自动重启（0.4.29）
  *   POST {action:'install-live'}         运行中下载+校验+覆盖安装（不退出 DSH），装完提示重启生效
  *   POST {action:'restart'}              排队"退出后重启"，立刻关闭 DSH，由退出后的脚本用 explorer 代启拉回来
  *   POST {action:'apply'}                兜底：退出 DSH → 可见窗口下载/校验/安装 → 自动重启
@@ -2829,6 +2983,85 @@ async function handleUpdate(req, res, config) {
       return
     }
 
+    // ---- 0.4.29 版本回退：先列可回退版本，再按选中的版本号降级安装 ----
+    // 为什么单独一条 action 而不是复用 prepare/install-restart：那两个都硬编码
+    // 「目标版本必须比当前新」（compareVersion(remote.version, PLUGIN_VERSION) <= 0 就抛错），
+    // 回退正好相反 —— 硬塞进去会把「已经是最新版本，无需更新」当成错误弹给用户。
+    if (action === 'rollback-list') {
+      const list = await listRollbackVersions(PLUGIN_VERSION)
+      sendJson(res, 200, { ok: list.ok, action, local: { version: PLUGIN_VERSION, dir: PLUGIN_DIR }, ...list })
+      return
+    }
+
+    // 只下载、不安装：与更新的 prepare 同一条思路 —— 运行期把包装到 update-staging 并校验，
+    // 覆盖留给退出后。拆出这一步的另一个用处是让「下载+校验」可被单独测到。
+    if (action === 'rollback-prepare') {
+      const want = String(body.version || '').trim()
+      const pick = await pickRollbackVersion(want)
+      const got = await downloadPackage({
+        urls: [pick.tarball, ...npmTgzUrls(want)],
+        version: want,
+        dshHome,
+        integrity: pick.integrity,
+        shasum: pick.shasum,
+        filePrefix: 'dsh-config-sync-plugin-rollback-',
+      })
+      if (!got.ok) throw new Error(String(got.error || t('下载失败', 'download failed')))
+      updateState.rollbackPrepared = {
+        version: want, file: got.file, size: got.size, sha256: got.sha256, at: Date.now(),
+        from: PLUGIN_VERSION, url: got.url,
+      }
+      sendJson(res, 200, { ok: true, action, prepared: updateState.rollbackPrepared })
+      return
+    }
+
+    if (action === 'rollback') {
+      const want = String(body.version || '').trim()
+      const pick = await pickRollbackVersion(want)
+      // 已经下好同一版本就直接用；否则现在下载（同样校验 integrity）
+      let prepared = updateState.rollbackPrepared
+      if (!prepared || prepared.version !== want || !isFile(prepared.file)) {
+        const got = await downloadPackage({
+          urls: [pick.tarball, ...npmTgzUrls(want)],
+          version: want,
+          dshHome,
+          integrity: pick.integrity,
+          shasum: pick.shasum,
+          filePrefix: 'dsh-config-sync-plugin-rollback-',
+        })
+        if (!got.ok) throw new Error(String(got.error || t('下载失败', 'download failed')))
+        prepared = { version: want, file: got.file, size: got.size, sha256: got.sha256, at: Date.now(), from: PLUGIN_VERSION, url: got.url }
+        updateState.rollbackPrepared = prepared
+      }
+      const repo = resolveRepo(config?.repoPath, dshHome).repo || ''
+      const appRoot = resolveAppRoot(config?.appRoot) || ''
+      const started = await spawnWatcher({
+        mode: 'update',
+        repo,
+        appRoot,
+        dshHome,
+        restart: true,
+        extraArgs: [
+          '-PluginDir', PLUGIN_DIR,
+          '-UpdateTgz', prepared.file,
+          '-UpdateVersion', want,
+          '-UpdateSha256', String(prepared.sha256 || ''),
+        ],
+      })
+      if (!started.ok) throw new Error(started.error)
+      autoState.pending = {
+        mode: 'update', at: Date.now(), version: want, restart: true,
+        watcherPid: started.pid, installFrom: prepared.file, rollbackFrom: PLUGIN_VERSION,
+      }
+      const closed = closeDsh()
+      autoState.pending.closeRequested = closed
+      sendJson(res, 200, {
+        ok: true, action, started: true, from: PLUGIN_VERSION, to: want,
+        pending: autoState.pending, closeRequested: closed,
+      })
+      return
+    }
+
     if (action === 'apply') {
       const state = await checkUpdate({ force: true, url: manifestUrl, token: updateToken })
       const remote = state.manifest
@@ -2876,7 +3109,10 @@ async function handleUpdate(req, res, config) {
       return
     }
 
-    throw new Error(t('action 只能是 check / install-live / restart / apply', 'action must be check / install-live / restart / apply'))
+    throw new Error(t(
+      'action 只能是 check / prepare / install-restart / rollback-list / rollback / install-live / restart / apply',
+      'action must be check / prepare / install-restart / rollback-list / rollback / install-live / restart / apply',
+    ))
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }

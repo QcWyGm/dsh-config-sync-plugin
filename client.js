@@ -340,6 +340,14 @@ window.__ModuleLoader__.load({
         padding: '16px 20px 13px',
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
       },
+      // 分类胶囊条：夹在头部与滚动区之间，自己不滚 —— 42 项往下翻时胶囊一直固定在顶上，
+      // 随时能跳另一类（放滚动区里就会跟着一起滚走，翻到后半段想换类还得先滚回顶部）
+      modalChips: {
+        flex: '0 0 auto', display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center',
+        padding: '9px 20px 10px',
+        borderBottom: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-settings-card-fill, var(--dsw-alias-bg-base))',
+      },
       modalBody: {
         flex: '1 1 auto', minHeight: 0, overflowY: 'auto',
         padding: '4px 20px 16px', boxSizing: 'border-box',
@@ -1729,11 +1737,29 @@ window.__ModuleLoader__.load({
       const [msg, setMsg] = react.useState('')
       // 列表类开关的展开态（键名不用 open：那是弹窗自己的开合，两回事）
       const [openList, setOpenList] = react.useState({})
-      // 分类锚点：点上面的分类胶囊跳到对应分组
+      // 分类锚点：点上面的分类胶囊跳到对应分组。
+      // 不用 el.scrollIntoView：面板里套着「头部 / 胶囊条 / 滚动主体 / 底部」四层，
+      // scrollIntoView 会挑最近的可滚动祖先（也可能是整页），跳完位置会偏；
+      // 这里自己找那个真正在滚的容器，按 rect 差值算目标 scrollTop 再滚过去。
       const jumpTo = (cid) => {
         if (typeof document === 'undefined') return
         const el = document.getElementById('cs-toggle-cat-' + cid)
-        if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        if (!el) return
+        const styleOf = (n) => (typeof getComputedStyle === 'function' ? getComputedStyle(n) : null)
+        let box = el.parentElement
+        while (box && box !== document.body) {
+          const st = styleOf(box)
+          const oy = st ? st.overflowY : ''
+          if ((oy === 'auto' || oy === 'scroll') && box.scrollHeight > box.clientHeight + 2) break
+          box = box.parentElement
+        }
+        if (box && box !== document.body && box.scrollTo) {
+          const delta = el.getBoundingClientRect().top - box.getBoundingClientRect().top
+          const top = Math.max(0, Math.round(box.scrollTop + delta - 8))
+          box.scrollTo({ top, behavior: 'smooth' })
+        } else if (el.scrollIntoView) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        }
       }
 
       const toDraft = (d) => {
@@ -1881,13 +1907,6 @@ window.__ModuleLoader__.load({
         : [
           h('div', { key: 'p', style: S.footnote },
             `${data.path}${data.repoPath ? '  ·  ' + data.repoPath + (data.repoExists ? '' : M('（仓库里还没有，下次推送生成）', ' (not in the repo yet; created on next push)')) : ''}`),
-          // 分类胶囊：42 项一屏放不下，点胶囊直接跳到那一类
-          h('div', { key: 'chips', style: { display: 'flex', gap: '6px', flexWrap: 'wrap', margin: '10px 0 4px' } },
-            (data.categories || []).map((c) => h('button', {
-              key: c.id, type: 'button',
-              style: { ...S.btn, padding: '2px 10px', fontSize: '11.5px' },
-              onClick: () => jumpTo(c.id),
-            }, c.title + ' · ' + (c.toggles || []).length))),
           msg ? h('div', { key: 'm', style: { ...S.hint, color: 'var(--dsw-alias-state-success-primary, #1a7f37)', marginTop: '6px' } }, msg) : null,
           err ? h('div', { key: 'e', style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)', marginTop: '6px' } }, err) : null,
           (data.categories || []).map((c) => h('div', { key: c.id, id: 'cs-toggle-cat-' + c.id, style: { marginTop: '14px', scrollMarginTop: '8px' } },
@@ -1896,6 +1915,16 @@ window.__ModuleLoader__.load({
               h('div', { style: { ...S.footnote, flex: 1, minWidth: '160px' } }, c.desc)),
             (c.toggles || []).map(renderToggle))),
         ]
+
+      // 分类胶囊条单独占一层（在头部与滚动区之间），不随内容滚动：42 项往下翻时它一直钉在顶上
+      const chips = (data && draft && (data.categories || []).length)
+        ? h('div', { key: 'chips', style: S.modalChips },
+          (data.categories || []).map((c) => h('button', {
+            key: c.id, type: 'button',
+            style: { ...S.btn, padding: '2px 10px', fontSize: '11.5px' },
+            onClick: () => jumpTo(c.id),
+          }, c.title + ' · ' + (c.toggles || []).length)))
+        : null
 
       return h('div', {
         style: S.modalOverlay,
@@ -1924,6 +1953,8 @@ window.__ModuleLoader__.load({
               onClick: onClose,
             }, M('关闭', 'Close')),
           ),
+          // 分类胶囊条：固定层，不随主体滚动
+          chips,
           // 主体：内部滚动，42 项不会把弹窗顶出屏幕
           h('div', { style: S.modalBody }, body),
           // 底部：恢复默认 / 取消 / 保存
@@ -2590,6 +2621,14 @@ window.__ModuleLoader__.load({
       const [updToken, setUpdToken] = react.useState('')
       const [updMsg, setUpdMsg] = react.useState('')
       const [updErr, setUpdErr] = react.useState('')
+      // 0.4.29 版本回退：可回退版本列表按需拉（点「版本回退」才去读 npm 清单，
+      // 面板每次打开都拉一遍会白等一次网络），选中项与确认框各自一份状态。
+      const [rbOpen, setRbOpen] = react.useState(false)
+      const [rbList, setRbList] = react.useState(null)
+      const [rbPick, setRbPick] = react.useState('')
+      const [rbBusy, setRbBusy] = react.useState(false)
+      const [rbMsg, setRbMsg] = react.useState('')
+      const [rbErr, setRbErr] = react.useState('')
       // 「本机路径」平时不占版面：只在标题行按钮被点开时才渲染；按钮本身在
       // 「根外路径 / 被覆盖的配置」两类告警下变橙并带数字（待确认路径不算告警）。
       const [showRoots, setShowRoots] = react.useState(false)
@@ -2730,6 +2769,61 @@ window.__ModuleLoader__.load({
           setUpd({ ok: false, error: String((e && e.message) || e), checkedAt: Date.now() })
         } finally {
           setUpdBusy(false)
+        }
+      }
+
+      /**
+       * 版本回退（0.4.29）：
+       *   第一步 loadRollback —— 读 npm 版本清单，只留「比当前旧 + 带 integrity」的版本；
+       *   第二步 doRollback  —— 按选中的版本号下载（校验 integrity）→ 排队退出后降级安装 → 自动重启。
+       *
+       * 为什么不能直接复用「还原备份」里的插件快照：那份只能退到「本机曾经备份过的目录」，
+       * 换台机器就没有历史；而 npm 上每个历史版本都带 tarball + integrity，按版本号退才通用。
+       * 为什么下载在运行期做、安装留给退出后：和更新同一条理由 —— 运行中覆盖插件目录会让宿主
+       * 重建插件树，用户正在看的这个面板会自己跳走。
+       */
+      const loadRollback = async () => {
+        setRbBusy(true); setRbErr(''); setRbMsg('')
+        try {
+          const r = await callUpdate({ action: 'rollback-list' })
+          setRbList(r || null)
+          if (r && r.ok) {
+            const first = (r.versions && r.versions[0] && r.versions[0].version) || ''
+            setRbPick((prev) => (prev && (r.versions || []).some((x) => x.version === prev) ? prev : first))
+            if (!(r.versions || []).length) setRbErr(M('npm 上没有比当前更旧的可用版本', 'No older installable version exists on npm'))
+          } else {
+            setRbErr(String((r && r.error) || M('读不到版本清单', 'Cannot read the version list')))
+          }
+        } catch (e) {
+          setRbErr(String((e && e.message) || e))
+        } finally { setRbBusy(false) }
+      }
+
+      const toggleRollback = () => {
+        const next = !rbOpen
+        setRbOpen(next)
+        if (next && !rbList) loadRollback()
+      }
+
+      const doRollback = async () => {
+        if (!rbPick) return
+        setRbBusy(true); setRbErr(''); setRbMsg('')
+        try {
+          // 第一步：只下载 + 校验（宿主 action: rollback-prepare）。插件目录一个字节都不动，
+          // 所以这一步失败时页面还在、还能换个版本重试；把下载和退出绑在一起就没有第二次机会。
+          setRbMsg(M(`正在下载 ${rbPick} 并校验 integrity…`, `Downloading ${rbPick} and verifying integrity…`))
+          const prep = await callUpdate({ action: 'rollback-prepare', version: rbPick })
+          const kb = Math.round(((prep && prep.prepared && prep.prepared.size) || 0) / 1024)
+          setRbMsg(M(`已下载并校验 ${rbPick}${kb ? `（${kb} KB）` : ''}，正在排队退出后安装…`, `Downloaded and verified ${rbPick}${kb ? ` (${kb} KB)` : ''}; queueing the install after exit…`))
+          // 第二步：排队「退出后安装」并请求关闭（宿主 action: rollback 会复用刚下好的包，不再重复下载）
+          await callUpdate({ action: 'rollback', version: rbPick })
+          setRbMsg(M(`已排队：退出后回退到 ${rbPick} 并自动重启`, `Queued: rolls back to ${rbPick} after exit, then relaunches`))
+          showToast(M(`DSH 即将退出，退出后回退到 ${rbPick} 并重启…`, `DSH will exit, roll back to ${rbPick}, and relaunch…`))
+        } catch (e) {
+          const msg = String((e && e.message) || e)
+          setRbErr(M('回退失败：', 'Rollback failed: ') + msg)
+          showToast(M('回退失败：', 'Rollback failed: ') + msg)
+          setRbBusy(false)
         }
       }
 
@@ -2899,6 +2993,14 @@ window.__ModuleLoader__.load({
                     onClick: downloadUpdate,
                   }, updBusy ? M('下载中…', 'Downloading…') : M(`下载更新 ${remote}`, `Download ${remote}`)) : null)),
               h('button', { type: 'button', style: S.btn, disabled: updBusy, onClick: checkUpdateNow }, M('检查更新', 'Check for updates')),
+              // 版本回退入口：放在「检查更新」旁边而不是塞进配置区 ——
+              // 它是升级的反向操作，用户找它的时候正在找「更新」这一排按钮。
+              h('button', {
+                type: 'button',
+                style: rbOpen ? S.btnPrimary : S.btn,
+                disabled: updBusy || rbBusy,
+                onClick: toggleRollback,
+              }, rbOpen ? M('收起版本回退', 'Hide version rollback') : M('版本回退', 'Version rollback')),
               updEdit
                 ? null
                 : h('button', { type: 'button', style: S.btn, disabled: !u.local, onClick: startEditUpd }, M('修改配置', 'Edit config')),
@@ -2970,6 +3072,62 @@ window.__ModuleLoader__.load({
                     })
                   : null,
             ),
+          // ---- 版本回退（0.4.29）----
+          // 位置就在「插件更新」卡里、更新按钮下方：升级与降级是同一个诉求的两端，
+          // 分散到别的卡片会让人以为"回退"是另一套机制。
+          rbOpen
+            ? h('div', null,
+              h('div', { style: { ...S.hint, marginTop: '8px' } }, M(
+                `从 npm 版本清单里挑一个比当前 ${local} 更旧的版本回退。下载同样校验 integrity；安装与重启发生在退出之后，运行中的页面不会被中断。`,
+                `Pick an older version than ${local} from the npm version list. The download is verified against integrity too; install and relaunch happen after exit, so this page is never interrupted.`,
+              )),
+              rbList && rbList.ok
+                ? h('div', { style: S.kvRow },
+                  h('div', { style: S.kvKey }, M('目标版本', 'Target version')),
+                  h('select', {
+                    value: rbPick,
+                    disabled: rbBusy,
+                    onChange: (e) => setRbPick(e.target.value),
+                    style: {
+                      fontSize: '12px', padding: '3px 6px', borderRadius: '6px',
+                      border: '1px solid var(--dsw-alias-border-l2)',
+                      background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)',
+                    },
+                  }, (rbList.versions || []).map((v) => h('option', { key: v.version, value: v.version },
+                    `${v.version}${v.at ? ` · ${String(v.at).slice(0, 10)}` : ''}${v.unpackedSize ? ` · ${(v.unpackedSize / 1048576).toFixed(1)} MB` : ''}`))),
+                )
+                : null,
+              rbList && rbList.ok
+                ? h('div', { style: S.footnote }, M(
+                  `共 ${rbList.total} 个更旧的版本可用（列前 ${(rbList.versions || []).length} 个，新→旧）；清单来源 ${rbList.source || ''}`,
+                  `${rbList.total} older version(s) available (first ${(rbList.versions || []).length} shown, newest first); manifest from ${rbList.source || ''}`,
+                ))
+                : null,
+              h('div', { style: S.actions },
+                h('button', {
+                  type: 'button', style: S.btnPrimary,
+                  disabled: rbBusy || !rbPick || !(rbList && rbList.ok),
+                  onClick: doRollback,
+                }, rbBusy ? M('处理中…', 'Working…') : M(`回退到 ${rbPick || '…'}`, `Roll back to ${rbPick || '…'}`)),
+                h('button', { type: 'button', style: S.btn, disabled: rbBusy, onClick: loadRollback }, M('重新读取版本清单', 'Reload version list')),
+              ),
+              // 已下好但还没装上的旧版包：刷新页面后仍然显示，免得用户以为白下了
+              (() => {
+                const rbp = u.rollback
+                if (!rbp || !rbp.ready || rbp.version === rbPick) return null
+                return h('div', { style: S.footnote }, M(
+                  `已下载待安装：${rbp.version}（${Math.round((rbp.size || 0) / 1024)} KB，来自 ${rbp.from || '?'}）`,
+                  `Downloaded, install pending: ${rbp.version} (${Math.round((rbp.size || 0) / 1024)} KB, from ${rbp.from || '?'})`,
+                ))
+              })(),
+              h('div', { style: S.footnote }, M(
+                '回退前会先把当前插件整份备份到 backups\\plugin-<当前版本>-<时间戳>，退错了可以用「还原备份」里那份插件备份再退回来；profile 的依赖版本会一起写回，避免下次拉取又被装成新版。',
+                'Before rolling back, the current plugin is copied to backups\\plugin-<version>-<timestamp>; if the rollback was a mistake, restore that plugin backup. The profile dependency version is rewritten too, so the next pull will not reinstall the newer build.',
+              )),
+              rbErr ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, rbErr) : null,
+              rbMsg ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-success-primary)' } }, rbMsg) : null,
+            )
+            : null,
           h('div', { style: S.footnote },
             M(
               '下载只写 update-staging 并校验 sha256，插件目录不动；「重启并安装」在退出后覆盖安装并自动重开，失败自动回滚。令牌只存本机。',

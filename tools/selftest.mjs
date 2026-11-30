@@ -598,6 +598,27 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   check('面板会展示「已下载，待安装」这一态',
     clientSrc.includes('preparedReady') && clientSrc.includes('已下载，待安装'), 'client.js')
 
+  // 0.4.29：插件版本回退。三条硬约束，任何一条松掉都会让「降级」变成不设防的通道。
+  check('版本回退从 npm packument 读版本清单（version.json 只有最新一版，market-index 没有哈希）',
+    indexSrc.includes('function npmPackumentUrls') && indexSrc.includes('registry.npmmirror.com/dsh-config-sync-plugin')
+    && indexSrc.includes('registry.npmjs.org/dsh-config-sync-plugin') && indexSrc.includes('async function fetchPackument'), 'index.js')
+  check('版本回退只列「严格旧于当前 + 带 tarball 与 integrity」的版本',
+    /function listRollbackVersions[\s\S]{0,1200}dist\.tarball[\s\S]{0,200}dist\.integrity[\s\S]{0,400}compareVersion\(version, currentVersion\) >= 0/.test(indexSrc),
+    'index.js 的筛选条件被放松了')
+  check('版本回退按 integrity 校验（sha512-… base64），不是「旧版就免检」',
+    /wantIntegrity[\s\S]{0,600}createHash\(algo\)\.update\(buf\)\.digest\('base64'\)/.test(indexSrc), 'index.js')
+  check('版本回退下载与安装分两步（rollback-prepare 只下载，rollback 才排队退出）',
+    indexSrc.includes("action === 'rollback-prepare'") && indexSrc.includes("action === 'rollback'")
+    && /rollback-prepare[\s\S]{0,3000}action === 'rollback'/.test(indexSrc), 'index.js')
+  check('回退到当前或更高版本会被拒（回退不是升级的旁路）',
+    /function pickRollbackVersion[\s\S]{0,900}compareVersion\(version, PLUGIN_VERSION\) >= 0/.test(indexSrc), 'index.js')
+  check('回退包单独命名，不与「下载更新」的包互相覆盖',
+    indexSrc.includes('dsh-config-sync-plugin-rollback-'), 'index.js')
+  check('面板的版本回退按钮与检查更新同一排、列表按需拉取',
+    clientSrc.includes("M('版本回退', 'Version rollback')") && /if \(next && !rbList\) loadRollback\(\)/.test(clientSrc), 'client.js')
+  check('面板把「回退前先备份当前插件」写在界面上',
+    clientSrc.includes('回退前会先把当前插件整份备份'), 'client.js')
+
   // 0.3.8：同步内容勾选 —— 面板写 <DshHome>\config-sync-scope.json，capture/apply 读同一个文件。
   // 关键契约：默认全勾、未勾选一律跳过、deleteCloud 默认关（关着时绝不删云端副本）。
   const pickRuntime = (name) => [join(pluginRoot, 'runtime', name), join(pluginRoot, name)].find((p) => existsSync(p)) || ''

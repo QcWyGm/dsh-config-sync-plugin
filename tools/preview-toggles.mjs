@@ -25,12 +25,16 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
 const cliArgs = process.argv.slice(2)
 const wantChanged = cliArgs.includes('--changed')
+// --rollback：把「插件更新」卡里的版本回退区展开态渲染出来。
+// 回退区在页面里（不在高级开关弹窗里），所以这个模式**不**打开弹窗。
+const wantRollback = cliArgs.includes('--rollback')
 const wantModal = cliArgs.includes('--modal') || wantChanged
 const outArg = cliArgs.find((a) => !a.startsWith('--') && !/^[A-Za-z]:/.test(a))
 const outPath = outArg || join(root,
   wantChanged ? '_preview-toggles-changed.html'
-    : wantModal ? '_preview-toggles-modal.html'
-      : '_preview-toggles.html')
+    : wantRollback ? '_preview-rollback.html'
+      : wantModal ? '_preview-toggles-modal.html'
+        : '_preview-toggles.html')
 const repoForPreview = cliArgs.find((a) => /^[A-Za-z]:/.test(a)) || 'G:\\dsh-config'
 
 // ── 1. 真路由：拉起 index.js 的 apply()，拿真的 JSON ──────────────────────────
@@ -68,11 +72,15 @@ function fakeReq({ method = 'GET', headers = {}, body = '' } = {}) {
   setImmediate(() => { if (body) handlers.data?.(body); handlers.end?.() })
   return req
 }
-async function callRoute(path) {
+async function callRoute(path, payload) {
   const handler = routes.get(path)
   if (!handler) throw new Error('路由未注册：' + path)
   const res = fakeRes()
-  const req = fakeReq({ headers: { host: 'localhost:65059', 'accept-language': 'zh-CN' } })
+  const req = fakeReq({
+    method: payload ? 'POST' : 'GET',
+    headers: { host: 'localhost:65059', 'accept-language': 'zh-CN', 'content-type': 'application/json' },
+    body: payload ? JSON.stringify(payload) : '',
+  })
   await new Promise((resolve) => {
     const origEnd = res.end
     res.end = (chunk) => { origEnd(chunk); resolve() }
@@ -84,8 +92,18 @@ async function callRoute(path) {
 const realData = {}
 // /config-sync/feedback 也真取：0.4.28 起列表会读到网页直提的 issue（issue #3），
 // 预览里能看到「GitHub 网页」徽标与真实条数，而不是占位 {ok:true} 造成的「共 0」。
-for (const p of ['/config-sync/toggles', '/config-sync/status', '/config-sync/scope', '/config-sync/extra-config', '/config-sync/feedback']) {
+// /config-sync/update 也真取：版本回退区要显示当前版本与「已下载待安装」，占位数据会让它空着。
+for (const p of ['/config-sync/toggles', '/config-sync/status', '/config-sync/scope', '/config-sync/extra-config', '/config-sync/feedback', '/config-sync/update']) {
   try { realData[p] = (await callRoute(p)).json } catch (e) { realData[p] = { ok: false, error: String(e && e.message) } }
+}
+// 回退版本列表要真读 npm（rollback-list 是 POST），预览里塞进 realData 供 fetch 替身返回。
+// 失败不致命：预览仍能渲染出「读不到版本清单」的真实错误态。
+if (wantRollback) {
+  try {
+    realData['/config-sync/update#rollback-list'] = (await callRoute('/config-sync/update', { action: 'rollback-list' })).json
+  } catch (e) {
+    realData['/config-sync/update#rollback-list'] = { ok: false, error: String(e && e.message) }
+  }
 }
 
 // ── 2. 极小 react 替身：真跑组件，异步 setState 后重渲染 ─────────────────────
@@ -126,6 +144,28 @@ function patchDraft(src, overrides) {
 let clientSrc = clientSrcRaw
 if (wantModal) clientSrc = patchModal(clientSrc)
 if (wantChanged) clientSrc = patchDraft(clientSrc, { 'mirror.workspace': true, 'notices.maxPerGroup': 12 })
+
+/**
+ * 展开「版本回退」区：静态 HTML 点不了按钮，只能把三个初值改成「已经点开且已读到清单」的形态。
+ * 这与真实路径等价 —— 真实点击后 toggleRollback 会 setRbOpen(true) 并 loadRollback() 填 rbList/rbPick，
+ * 最终渲染用的就是这三个 state，所以预览里看到的分支和用户点开时完全一样。
+ */
+function patchRollback(src) {
+  const openNeedle = 'const [rbOpen, setRbOpen] = react.useState(false)'
+  const listNeedle = 'const [rbList, setRbList] = react.useState(null)'
+  const pickNeedle = 'const [rbPick, setRbPick] = react.useState(\'\')'
+  for (const [needle, name] of [[openNeedle, 'rbOpen'], [listNeedle, 'rbList'], [pickNeedle, 'rbPick']]) {
+    if (!src.includes(needle)) throw new Error(`client.js 里找不到 ${name} 初值，预览无法展开版本回退区`)
+  }
+  const list = realData['/config-sync/update#rollback-list'] || { ok: false, versions: [] }
+  const first = (list.versions && list.versions[0] && list.versions[0].version) || ''
+  let out = src.replace(openNeedle, 'const [rbOpen, setRbOpen] = react.useState(true)')
+  // rbList 的初值直接给真清单（JSON.stringify 里不会有函数，可以安全内联）
+  out = out.replace(listNeedle, `const [rbList, setRbList] = react.useState(${JSON.stringify(list)})`)
+  out = out.replace(pickNeedle, `const [rbPick, setRbPick] = react.useState(${JSON.stringify(first)})`)
+  return out
+}
+if (wantRollback) clientSrc = patchRollback(clientSrc)
 
 // THEME_CSS 在 factory 作用域里，源码抠出来自己求值（预览必须用组件真实的样式）
 function extractThemeCss() {
@@ -226,12 +266,19 @@ function renderNode(node, path, out) {
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const camelToKebab = (k) => k.replace(/[A-Z]/g, (m) => '-' + m.toLowerCase())
 
-// fetch 替身：把面板发出的请求接到真路由上
+// fetch 替身：把面板发出的请求接到真路由上。
+// POST 请求会带上 body —— 版本回退的 rollback-list 就是 POST，必须按 body 区分，
+// 否则同一条 URL 会被当成「读更新状态」而返回错的那份 JSON。
 const fetchLog = []
-const fetchStub = async (url) => {
+const fetchStub = async (url, init) => {
   const clean = String(url).split('?')[0]
-  fetchLog.push(clean)
-  const data = realData[clean] ?? { ok: true }
+  let action = ''
+  try {
+    const b = init && init.body ? String(init.body) : ''
+    if (b) action = String(JSON.parse(b).action || '')
+  } catch { action = '' }
+  fetchLog.push(action ? `${clean}#${action}` : clean)
+  const data = (action ? realData[`${clean}#${action}`] : null) ?? realData[clean] ?? { ok: true }
   return { ok: true, status: 200, text: async () => JSON.stringify(data) }
 }
 
@@ -303,7 +350,8 @@ const HOST_TOKEN_FALLBACK = `
 `
 
 const modeLabel = wantChanged ? '改了两项'
-  : wantModal ? '弹窗打开' : '页头入口'
+  : wantRollback ? '版本回退'
+    : wantModal ? '弹窗打开' : '页头入口'
 
 const note = wantModal
   ? `<div class="preview-note">
@@ -311,7 +359,13 @@ const note = wantModal
   数据来自 <code>index.js</code> 的真实路由处理器，样式是 <code>client.js</code> 自己的 <code>THEME_CSS</code>。
   真实面板里点页头右上角「高级开关」就是这个弹窗；Esc、点遮罩、点「关闭」都能收起。
 </div>`
-  : `<div class="preview-note">
+  : wantRollback
+    ? `<div class="preview-note">
+  <b>版本回退（展开态）：</b>「插件更新」卡里点「版本回退」后展开的形态。版本清单是真的——
+  由 <code>index.js</code> 的 <code>rollback-list</code> 现读 npm packument 得到，只列比当前旧的版本，
+  每项都带 <code>integrity</code>。点「回退到 x.y.z」会先下载+校验，再排队退出后降级安装并自动重启。
+</div>`
+    : `<div class="preview-note">
   <b>页头形态：</b>右上角多了「<b>高级开关</b>」按钮，页头在滚动区之外，所以滚动时它始终停在右上角。
   页面里不再有「高级开关」分区——42 项铺在页面里会把整页拉长三倍。点这个按钮就是上面那个弹窗。
 </div>`

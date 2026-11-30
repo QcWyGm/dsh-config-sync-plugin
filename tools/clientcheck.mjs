@@ -269,6 +269,24 @@ try {
   check('备份列表不再逐个显示体积（体积由资源管理器看，status 不为此递归统计）',
     !source.includes('个文件 · ${size(s.bytes)}'),
     '仍在列表里渲染体积')
+  // ---- 0.4.29 版本回退：接线断言（schema 无关，纯 client.js 结构）----
+  check('版本回退：按钮挂在「插件更新」卡、与「检查更新」同一排',
+    source.includes("M('版本回退', 'Version rollback')") && /onClick: checkUpdateNow[\s\S]{0,900}onClick: toggleRollback/.test(source),
+    '找不到「版本回退」按钮或它不在更新按钮排里')
+  check('版本回退：列表按需拉取（点开才请求，不在面板打开时白等一次网络）',
+    source.includes('const toggleRollback = () => {') && /if \(next && !rbList\) loadRollback\(\)/.test(source),
+    '缺 toggleRollback 的按需加载')
+  check('版本回退：下载与安装分两步（先 rollback-prepare 校验，再 rollback 排队退出）',
+    source.includes("action: 'rollback-prepare'") && source.includes("action: 'rollback'")
+    && source.indexOf("action: 'rollback-prepare'") < source.indexOf("action: 'rollback', version: rbPick"),
+    '两步顺序不对或缺其中一步')
+  check('版本回退：界面明确写了「回退前先备份当前插件」',
+    source.includes('回退前会先把当前插件整份备份'), '缺备份说明')
+  check('版本回退：已下载待安装的旧版包在刷新后仍显示',
+    source.includes('已下载待安装：'), '缺 rollback 待安装提示')
+  check('版本回退：列表里每个选项都带版本号与日期',
+    /v\.version\}\$\{v\.at \? ` · \$\{String\(v\.at\)\.slice\(0, 10\)\}`/.test(source),
+    '选项文案缺日期')
 } catch (e) {
   check('体检数据字段齐全', false, String(e && e.message))
 }
