@@ -6,5 +6,7 @@
   "notesEn": "0.4.44 repackaged release: same Chinese-path bundle fix as 0.4.43 (bundle no longer uses a tar -T list file; it hardlinks the slice into a stage dir and runs tar -czf . on the whole dir, unpack side skips the ./ first entry). Published as a fresh version so every machine gets the complete fix through the normal update path instead of an in-place patch. Sync semantics unchanged. Verified: selftest all green, clientcheck all pass, 8 ps1 BOM+syntax OK, three runtime copies byte-identical.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 559857,
-  "sha256": "6fc9f2e52861c4440768dea32ccb8ceabe8297a48f78a1725e9547cc3bd697df"
+  "sha256": "6fc9f2e52861c4440768dea32ccb8ceabe8297a48f78a1725e9547cc3bd697df",
+  "npmSha256": "2a50017968dd3143c35aa6fa78b565889839c728288c92523f71abd7c5881d9a",
+  "npmBytes": 547562
 }
