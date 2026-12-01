@@ -7,6 +7,6 @@
   "notes": "0.4.37 弹窗化改造 + 去卡片效果（纯 UI，功能零改动）。\n\n1) 本机路径改为弹窗展示：点页头工具栏文件夹图标弹出本机路径窗口，不再占页面分区与跳转 tab；未打开时不发 /config-sync/roots 请求，告警仍让图标变橙。\n2) 本机路径弹窗与插件更新弹窗里的卡片效果去掉：边框/底色/圆角/内边距/阴影/顶部渐变线/hover 上浮全部取消（用 !important 覆盖内联 S.card），内容直接铺在弹窗里。\n\n实测：clientcheck X=0；selftest OK=451/X=0；node --check 四项通过；SSR + 浏览器实测两个弹窗 border=0/透明背景/无圆角/无内边距/无阴影/顶线隐藏，本机路径无页面分区与 tab。",
   "notesEn": "0.4.37 Dialog conversion + card-effect removal (UI only, no functional change).\n\n1) Local paths now opens in a dialog: click the folder icon in the header toolbar to open it; it no longer occupies a page section or jump tab, and issues no /config-sync/roots request until opened. The icon still turns orange on alerts.\n2) Card effects removed inside the Local paths and Plugin update dialogs: border / background / radius / padding / shadow / top gradient line / hover lift are all cancelled (!important overrides inline S.card), so content sits directly in the dialog.\n\nVerified: clientcheck X=0; selftest OK=451/X=0; node --check all pass; SSR + browser confirm both dialogs have border=0 / transparent background / no radius / no padding / no shadow / hidden top line, and no Local paths page section or tab.",
   "minClient": "0.2.2-rc.2",
-  "npmSha256": "ad5f8da688f74ab57a0205902de5a713b3b17848393193c1d1f41236692bf4bd",
-  "npmBytes": 531605
+  "npmSha256": "84756b9fd8c53ff0d68ce13c3f315a46b834135affb84cab23ff2f8ecefad704",
+  "npmBytes": 531910
 }
