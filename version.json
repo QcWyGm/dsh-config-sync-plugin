@@ -7,6 +7,6 @@
   "notes": "0.4.42：配置同步面板状态加载提速。进入面板后要等几秒才刷新，根因是 status 接口里的静态大目录候选扫描每次递归 statSync 6.7 万文件（实测 2058ms）。\n\n修复 scanBundleCandidates 三层优化：\n1) 扫描结果内存缓存 5 分钟，期间进面板直接复用（0ms）；\n2) 优先读 bundle 缓存索引 <DshHome>\\config-sync-bundle-cache.json 拿文件数/字节，不再遍历磁盘；\n3) 缓存未覆盖的目录用早退扫描，数到 minFiles 门槛即停，不再数完 5 万文件。\n\n实测：冷启动 2058ms → 113ms（18×），5 分钟内再进面板 0ms；候选数据准确（DSH破甲 49111 文件 / 208.5MB）。\n\n回归：node --check 四项通过、clientcheck X=0、selftest OK=463/X=0（新增 2 条缓存断言）。纯性能优化，同步语义零改动。",
   "notesEn": "0.4.42: Faster config-sync panel status. Opening the panel waited several seconds because the status endpoint scanned big-directory candidates by statSync-ing 67k files on every call (2058ms measured).\n\nOptimized scanBundleCandidates in three layers:\n1) in-memory result cache for 5 minutes (0ms on subsequent panel opens);\n2) read the bundle cache index <DshHome>\\config-sync-bundle-cache.json for file counts/bytes instead of walking the disk;\n3) early-exit scanning for uncached slots — stop at the minFiles threshold instead of counting all 50k files.\n\nMeasured: cold 2058ms -> 113ms (18x), 0ms within 5 minutes; candidate data accurate (DSH破甲 49111 files / 208.5MB).\n\nVerified: node --check all pass, clientcheck X=0, selftest OK=463/X=0 (2 new cache assertions). Performance only, sync semantics untouched.",
   "minClient": "0.2.2-rc.2",
-  "npmSha256": "be10ddecd77110ab61ec39c4d72e2c6774ee87cc7ab4bcd6f3f17bedaae1b118",
-  "npmBytes": 551669
+  "npmSha256": "31043d1a28390054b8b894495fcac0a89d9765d8a35aa153cef1dc0c389412c2",
+  "npmBytes": 552834
 }
