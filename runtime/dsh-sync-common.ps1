@@ -1138,6 +1138,17 @@ $SyncToggleDefaults = [ordered]@{
   'limits.pluginDataMaxDepth'     = 8
   'limits.truncationNotice'       = $true
   'limits.defaultWorkspaceFiles'  = $false
+  # 静态大目录分包（0.4.40+）。默认开启但保守：只处理候选大目录，其余逐文件不变。
+  'bundle.enabled'                = $true
+  'bundle.includeSlots'           = @()
+  'bundle.excludeSlots'           = @()
+  'bundle.autoRelease'            = $false
+  'bundle.minFiles'               = 2000
+  'bundle.targetMB'               = 80
+  'bundle.hardMB'                 = 90
+  'bundle.autoDetect'             = $true
+  'bundle.releaseHistory'         = $false
+  'bundle.repoCapMB'              = 950
   'limits.sessionProjcache'       = $false
   'restore.snapshotTypeGuard'     = $true
   'restore.skills'                = $true
@@ -1174,6 +1185,10 @@ $SyncToggleRanges = @{
   'limits.pluginDataMaxFiles' = @(100, 200000)
   'limits.pluginDataMaxDepth' = @(1, 32)
   'notices.maxPerGroup'       = @(1, 200)
+  'bundle.minFiles'           = @(100, 100000)
+  'bundle.targetMB'           = @(10, 90)
+  'bundle.hardMB'             = @(20, 94)
+  'bundle.repoCapMB'          = @(100, 1024)
 }
 
 $script:SyncToggleCache = $null
@@ -1324,6 +1339,7 @@ $SyncToggleSyncIds = @(
   'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup',
   'landing.contentVerify', 'landing.countCompare',
   'notices.emitSkipped', 'notices.summaryIncludeLanding', 'notices.maxPerGroup',
+  'bundle.enabled', 'bundle.includeSlots', 'bundle.excludeSlots', 'bundle.autoRelease', 'bundle.minFiles', 'bundle.targetMB', 'bundle.hardMB', 'bundle.autoDetect'
   'safety.conflictBackupHash', 'safety.fingerprintFull'
 )
 

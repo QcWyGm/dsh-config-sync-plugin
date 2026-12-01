@@ -59,6 +59,8 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
+# 0.4.40：静态大目录分包核心（bundle 解包 + mtime 还原 + tar-slip 防护）。
+. (Join-Path $PSScriptRoot 'dsh-bundle.ps1')
 
 # ---------- 高级开关（0.4.28） ----------
 $T = Get-SyncToggles $DshHome
@@ -211,6 +213,25 @@ function Sync-WorkspaceApply {
   $nAdd = 0; $nDel = 0; $nBk = 0
   foreach ($e in $plan) {
     $srcRoot = Join-Path $wsDir $e.Slot
+    # 0.4.40：bundle 解包快路径。若该槽只有 bundle 包（逐文件副本已删），从包还原到本地，
+    # 解包器已做 tar-slip 防护 + mtime 精确还原 + BOM 字节保真，等价于逐文件还原。
+    $bundleDir = Join-Path $wsDir 'bundles'
+    $bundleEntry = $null
+    if (Test-Path -LiteralPath (Join-Path $bundleDir 'bundle-manifest.json')) {
+      $bmf = Read-BundleManifest $bundleDir
+      if ($bmf.bundles -and $bmf.bundles.PSObject.Properties[$e.Slot]) { $bundleEntry = $bmf.bundles.PSObject.Properties[$e.Slot].Value }
+    }
+    if ($bundleEntry -and $bundleEntry.packages) {
+      $extracted = 0; $badPkg = 0
+      foreach ($pkg in @($bundleEntry.packages)) {
+        $pkgPath = Join-Path $bundleDir ([string]$pkg.name)
+        if (-not (Test-BundlePackage $pkgPath ([string]$pkg.sha256))) { Warn ('bundle 包 sha256 不符，跳过：' + $pkg.name); $badPkg++; continue }
+        $extracted += Expand-BundlePackage $pkgPath $e.LocalPath $T
+      }
+      Ok ('工作区「{0}」从 {1} 个 bundle 包还原 {2} 个文件（校验失败 {3} 个包）' -f $e.Title, @($bundleEntry.packages).Count, $extracted, $badPkg)
+      $nAdd += $extracted
+      continue
+    }
     if (-not (Test-Path -LiteralPath $srcRoot)) {
       Warn ('登记表里工作区「{0}」没有对应资料目录，跳过资料还原：{1}' -f $e.Title, $srcRoot)
       continue

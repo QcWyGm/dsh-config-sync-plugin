@@ -1,0 +1,577 @@
+﻿# DSH 配置同步 —— 静态大目录分包同步核心（PowerShell 5.1）
+#
+# 由 capture.ps1 / apply.ps1 点源引入：
+#   . (Join-Path $PSScriptRoot 'dsh-bundle.ps1')
+#
+# 设计要点：
+#   1) 大目录先算「本地缓存索引」：size + mtimeUtc.Ticks 完全一致就复用缓存 sha，热点轮次 0 次深哈希。
+#   2) 内容寻址指纹：所有 "rel:sha" 排序拼接后取 SHA256，任何内容变化都会换指纹。
+#   3) 静态 SHA256 实例复用；PS 5.1 兼容，无 PS7 专属语法。
+#   4) 打包用系统 tar.exe；tar 不接超长命令行，用硬链接把当前分片放暂存目录，再用 -T 清单打 -czf。
+#   5) 包内 __bundle_mtimes.json 记录相对路径 → LastWriteTimeUtc.Ticks，解包后逐文件还原 mtime。
+#
+# 所有写 JSON 的路径都走「临时文件 + Move」原子替换；UTF-8 无 BOM 是数据文件约定。
+# 本文件自身落盘时额外补 UTF-8 BOM，避免中文注释被 PS5.1 按 GBK 解析崩掉。
+
+if (-not (Get-Variable -Name BS -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+  $script:BS = [string][char]92
+}
+if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
+  function Get-FileHash {
+    param(
+      [Parameter(Mandatory = $true)][string]$LiteralPath,
+      [ValidateSet('SHA256', 'SHA1', 'MD5')][string]$Algorithm = 'SHA256'
+    )
+    $algo = [Security.Cryptography.HashAlgorithm]::Create($Algorithm)
+    $fs = [System.IO.File]::Open($LiteralPath, 'Open', 'Read', 'ReadWrite')
+    try { $bytes = $algo.ComputeHash($fs) } finally { $fs.Dispose(); $algo.Dispose() }
+    [pscustomobject]@{
+      Algorithm = $Algorithm
+      Hash      = (($bytes | ForEach-Object { $_.ToString('X2') }) -join '')
+      Path      = $LiteralPath
+    }
+  }
+}
+
+$script:DshBundleSha = [Security.Cryptography.SHA256]::Create()
+$script:DshBundleDefaultBinaryExts = @(
+  '.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.tar',
+  '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp',
+  '.exe', '.dll', '.node', '.wasm', '.pdb', '.so', '.dylib',
+  '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf',
+  '.asar', '.pak', '.bin', '.sqlite', '.db', '.db-wal', '.db-shm',
+  '.pyc', '.class', '.jar', '.o', '.a', '.lib', '.obj'
+)
+
+function Get-BundleUtcTicks([string]$path) {
+  return ([long]([IO.File]::GetLastWriteTimeUtc($path).Ticks))
+}
+
+function Set-BundleUtcTicks([string]$path, [long]$ticks) {
+  [IO.File]::SetLastWriteTimeUtc($path, ([DateTime]::new($ticks, [DateTimeKind]::Utc)))
+}
+
+function Get-BundleRelPath([string]$base, [string]$full) {
+  $b = $base.TrimEnd('\', '/')
+  $f = [string]$full
+  if ($f.StartsWith($b + '\', [StringComparison]::OrdinalIgnoreCase)) { return $f.Substring($b.Length + 1) }
+  if ($f.StartsWith($b + '/', [StringComparison]::OrdinalIgnoreCase)) { return $f.Substring($b.Length + 1).Replace('/', '\') }
+  return $null
+}
+
+function Get-BundleSafeJoin([string]$root, [string]$relative) {
+  # 解包安全：拒绝 .. 段、绝对路径、盘符根、UNC 和任何会逃出 $root 的相对路径。
+  if (-not $relative) { return $null }
+  $r = [string]$relative
+  if ($r.StartsWith('\') -or $r.StartsWith('/')) { return $null }
+  if ($r -match '^[A-Za-z]:') { return $null }
+  if ($r.StartsWith('\\') -or $r.StartsWith('//')) { return $null }
+  $parts = @($r -split '[\\/]' | Where-Object { $_ -ne '' -and $_ -ne '.' })
+  if ($parts.Count -eq 0) { return $null }
+  if ($parts -contains '..') { return $null }
+  $joined = Join-Path $root ($parts -join '\')
+  $full = [IO.Path]::GetFullPath($joined)
+  $rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\')
+  if (-not $full.StartsWith($rootFull + '\', [StringComparison]::OrdinalIgnoreCase)) { return $null }
+  return $full
+}
+
+function Write-BundleJsonAtomic([string]$path, [string]$text) {
+  $dir = Split-Path -Parent $path
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  $tmp = Join-Path $dir ('.' + [IO.Path]::GetFileName($path) + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
+  [IO.File]::WriteAllText($tmp, $text, (New-Object Text.UTF8Encoding($false)))
+  Move-Item -LiteralPath $tmp -Destination $path -Force
+}
+
+function Get-BundleSha256Text([string]$text) {
+  return ([BitConverter]::ToString($script:DshBundleSha.ComputeHash([Text.Encoding]::UTF8.GetBytes($text))).Replace('-', ''))
+}
+
+function Get-BundleTarExe() {
+  $sys = Join-Path $env:SystemRoot 'System32\tar.exe'
+  if ($sys -and (Test-Path -LiteralPath $sys)) { return $sys }
+  $cmd = Get-Command tar.exe -ErrorAction SilentlyContinue
+  if ($cmd) { return $cmd.Source }
+  return 'tar'
+}
+
+function Get-BundleBinaryExts([hashtable]$T) {
+  $exts = @()
+  if ($T -and $T.ContainsKey('compare.binaryExts')) { $exts = @($T['compare.binaryExts']) }
+  if ($exts.Count -eq 0) { $exts = @($script:DshBundleDefaultBinaryExts) }
+  return @($exts | ForEach-Object { ([string]$_).ToLowerInvariant() })
+}
+
+function Get-BundleNormalizedHash([string]$path, [string[]]$binaryExts) {
+  # 文本 CRLF→LF 用字面 Replace；二进制按原始字节（复用同一个 SHA256 实例）。
+  $ext = ([IO.Path]::GetExtension($path)).ToLowerInvariant()
+  if ($binaryExts -contains $ext) {
+    return ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)
+  }
+  $bytes = [IO.File]::ReadAllBytes($path)
+  $text = [Text.Encoding]::UTF8.GetString($bytes)
+  $norm = $text.Replace("`r`n", "`n")
+  return (Get-BundleSha256Text $norm)
+}
+
+# 1) 扫描 workspace\<slot>\ 候选（只读）
+function Get-BundleCandidates([string]$RepoRoot, [int]$MinFiles = 2000, [hashtable]$T = @{}) {
+  $wsRoot = Join-Path $RepoRoot 'workspace'
+  if (-not (Test-Path -LiteralPath $wsRoot)) { return @() }
+  $structureNames = @('pyproject.toml', 'requirements.txt', 'package.json', '.git')
+  $structurePaths = @('site-packages', 'vendor', 'exploitdb', 'toolchain')
+  $out = New-Object System.Collections.ArrayList
+  foreach ($dir in @(Get-ChildItem -LiteralPath $wsRoot -Directory -Force)) {
+    $slot = $dir.Name
+    $files = 0
+    $bytes = [long]0
+    foreach ($f in @([IO.Directory]::EnumerateFiles($dir.FullName, '*', [IO.SearchOption]::AllDirectories))) {
+      try {
+        $fi = [IO.FileInfo]::new($f)
+        $files++
+        $bytes += [long]$fi.Length
+      } catch { }
+    }
+    if ($files -eq 0) { continue }
+    $reason = ''
+    foreach ($n in $structureNames) {
+      if (Test-Path -LiteralPath (Join-Path $dir.FullName $n)) { $reason = 'structure'; break }
+    }
+    if (-not $reason) {
+      foreach ($p in $structurePaths) {
+        if ([string]$dir.FullName.Replace($script:BS, '/').ToLowerInvariant().Contains('/' + $p.ToLowerInvariant() + '/')) { $reason = 'structure'; break }
+      }
+    }
+    if (-not $reason -and $files -ge $MinFiles) { $reason = 'many-static' }
+    if (-not $reason) { continue }
+    [void]$out.Add([pscustomobject]@{
+      Slot = $slot
+      Title = $slot
+      Files = $files
+      Bytes = $bytes
+      Reason = $reason
+    })
+  }
+  return @($out)
+}
+
+# 2) 本地缓存索引路径（放 DshHome，不进仓库）
+function Get-BundleCachePath([string]$DshHome) {
+  if (-not $DshHome) { $DshHome = Join-Path $env:USERPROFILE '.dsh' }
+  return (Join-Path $DshHome 'config-sync-bundle-cache.json')
+}
+
+# 3) 目录指纹（核心提速）：size+mtime 命中缓存直接复用 sha，只对新/变文件深哈希
+function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T) {
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  $binaryExts = Get-BundleBinaryExts $T
+  $cache = $null
+  if ($CachePath -and (Test-Path -LiteralPath $CachePath)) {
+    try { $cache = [IO.File]::ReadAllText($CachePath) | ConvertFrom-Json } catch { $cache = $null }
+  }
+  if (-not $cache) { $cache = [pscustomobject]@{} }
+
+  $slotKey = Split-Path -Leaf ([string]$Root).TrimEnd('\', '/')
+  if (-not $slotKey) { $slotKey = 'root' }
+  $cachedEntry = $null
+  $cachedFiles = $null
+  if ($cache.PSObject.Properties[$slotKey]) {
+    $cachedEntry = $cache.PSObject.Properties[$slotKey].Value
+    if ($cachedEntry -and $cachedEntry.files) { $cachedFiles = $cachedEntry.files }
+  }
+
+  $newFiles = [ordered]@{}
+  $changed = 0
+  $reused = 0
+  $totalBytes = [long]0
+  $count = 0
+
+  foreach ($f in @([IO.Directory]::EnumerateFiles($Root, '*', [IO.SearchOption]::AllDirectories))) {
+    try {
+      $fi = [IO.FileInfo]::new($f)
+      $rel = Get-BundleRelPath $Root $fi.FullName
+      if (-not $rel) { continue }
+      $size = [long]$fi.Length
+      $mtime = Get-BundleUtcTicks $fi.FullName
+      $totalBytes += $size
+      $count++
+      $hit = $null
+      if ($cachedFiles) {
+        $prop = $cachedFiles.PSObject.Properties[$rel]
+        if ($prop) {
+          $c = $prop.Value
+          if ($c -and ([long]$c.size -eq $size) -and ([long]$c.mtime -eq $mtime) -and $c.sha) { $hit = $c }
+        }
+      }
+      if ($hit) {
+        $sha = [string]$hit.sha
+        $reused++
+      } else {
+        $sha = Get-BundleNormalizedHash $fi.FullName $binaryExts
+        $changed++
+      }
+      $newFiles[$rel] = [ordered]@{ size = $size; mtime = $mtime; sha = $sha }
+    } catch { }
+  }
+
+  $parts = New-Object System.Collections.Generic.List[string]
+  foreach ($k in @($newFiles.Keys | Sort-Object)) {
+    $parts.Add(($k + ':' + [string]$newFiles[$k].sha))
+  }
+  $fingerprint = Get-BundleSha256Text ([string]::Join("`n", $parts))
+
+  if ($CachePath) {
+    $cacheEntry = [ordered]@{ files = $newFiles; fingerprint = $fingerprint }
+    $cache | Add-Member -NotePropertyName $slotKey -NotePropertyValue $cacheEntry -Force
+    Write-BundleJsonAtomic $CachePath (($cache | ConvertTo-Json -Depth 12 -Compress))
+  }
+  $sw.Stop()
+  return [pscustomobject]@{
+    Fingerprint   = $fingerprint
+    Files         = $count
+    Bytes         = $totalBytes
+    ChangedFiles  = $changed
+    ReusedFiles   = $reused
+    ElapsedMs     = [long]$sw.ElapsedMilliseconds
+  }
+}
+
+# 4) 按目录相对路径排序贪心分包 + tar -czf 打包
+function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [string]$Fingerprint, [int]$TargetMB = 80, [int]$HardMB = 90) {
+  $ErrorActionPreference = 'Stop'
+  if (-not (Test-Path -LiteralPath $SrcRoot)) { return @() }
+  if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
+  $target = [long]$TargetMB * 1MB
+  $hard = [long]$HardMB * 1MB
+  $safeSlot = ($Slot -replace '[\\/:*?<>|" ]', '_')
+  if (-not $safeSlot) { $safeSlot = 'slot' }
+  $fpShort = ([string]$Fingerprint).Substring(0, [Math]::Min(12, ([string]$Fingerprint).Length)).ToLowerInvariant()
+
+  # 枚举并排序（排序保证同样的输入总是产生同样的包边界）
+  $all = New-Object System.Collections.Generic.List[psobject]
+  foreach ($f in @([IO.Directory]::EnumerateFiles($SrcRoot, '*', [IO.SearchOption]::AllDirectories))) {
+    $rel = Get-BundleRelPath $SrcRoot $f
+    if (-not $rel) { continue }
+    $fi = [IO.FileInfo]::new($f)
+    [void]$all.Add([pscustomobject]@{ Rel = $rel; Full = $fi.FullName; Bytes = [long]$fi.Length; Ticks = (Get-BundleUtcTicks $fi.FullName) })
+  }
+  $sorted = @($all | Sort-Object Rel)
+
+  # 贪心分片：单文件 > HardMB 单独成包并标 oversize；其余累加到 TargetMB 封包
+  $groups = New-Object System.Collections.ArrayList
+  $current = New-Object System.Collections.ArrayList
+  $currentBytes = [long]0
+  foreach ($it in $sorted) {
+    if ($it.Bytes -gt $hard) {
+      if ($current.Count -gt 0) {
+        [void]$groups.Add([pscustomobject]@{ Items = @($current); Bytes = $currentBytes; Oversize = $false })
+        $current = New-Object System.Collections.ArrayList
+        $currentBytes = [long]0
+      }
+      [void]$groups.Add([pscustomobject]@{ Items = @($it); Bytes = $it.Bytes; Oversize = $true })
+      continue
+    }
+    [void]$current.Add($it)
+    $currentBytes += $it.Bytes
+    if ($currentBytes -ge $target) {
+      [void]$groups.Add([pscustomobject]@{ Items = @($current); Bytes = $currentBytes; Oversize = $false })
+      $current = New-Object System.Collections.ArrayList
+      $currentBytes = [long]0
+    }
+  }
+  if ($current.Count -gt 0) {
+    [void]$groups.Add([pscustomobject]@{ Items = @($current); Bytes = $currentBytes; Oversize = $false })
+  }
+
+  $tar = Get-BundleTarExe
+  $results = New-Object System.Collections.ArrayList
+  $seq = 0
+  foreach ($g in $groups) {
+    $seq++
+    $name = ('bundle-{0}-{1:d4}-{2}.tgz' -f $safeSlot, $seq, $fpShort)
+    $pkg = Join-Path $OutDir $name
+    $stage = Join-Path $OutDir ('.bundle-stage-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $stage -Force | Out-Null
+    try {
+      $mtimes = [ordered]@{}
+      $rels = @()
+      foreach ($it in $g.Items) {
+        $mtimes[$it.Rel] = [long]$it.Ticks
+        $rels += $it.Rel.Replace('\', '/')
+        $dst = Get-BundleSafeJoin $stage $it.Rel
+        if (-not $dst) { continue }
+        $dstDir = Split-Path -Parent $dst
+        if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+        # 硬链接暂存：不复制 208MB 内容；tar 从 stage 读到的仍是原文件字节。
+        try { New-Item -ItemType HardLink -Path $dst -Target $it.Full -Force -ErrorAction Stop | Out-Null }
+        catch { Copy-Item -LiteralPath $it.Full -Destination $dst -Force }
+      }
+      $mtimeFile = Join-Path $stage '__bundle_mtimes.json'
+      [IO.File]::WriteAllText($mtimeFile, (($mtimes | ConvertTo-Json -Depth 8 -Compress)), (New-Object Text.UTF8Encoding($false)))
+      $listFile = Join-Path $stage '__bundle-files.lst'
+      $listText = ([string]::Join("`r`n", @('__bundle_mtimes.json') + $rels)) + "`r`n"
+      [IO.File]::WriteAllText($listFile, $listText, (New-Object Text.UTF8Encoding($false)))
+      & $tar -czf $pkg -C $stage -T $listFile 2>&1 | Out-Null
+      if ($LASTEXITCODE -ne 0) { throw ('tar 打包失败：exit=' + $LASTEXITCODE + ' pkg=' + $pkg) }
+      $fi = [IO.FileInfo]::new($pkg)
+      [void]$results.Add([pscustomobject]@{
+        Name = $name
+        Sha256 = ((Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash)
+        Bytes = [long]$fi.Length
+        Files = @($g.Items).Count
+        Fingerprint = $Fingerprint
+        Oversize = [bool]$g.Oversize
+        UncompressedBytes = [long]$g.Bytes
+      })
+    } finally {
+      Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    }
+  }
+  return @($results)
+}
+
+# 5) 维护 bundle-manifest.json（保留其它 slot）
+function Write-BundleManifest([string]$OutDir, [string]$Slot, [string]$Fingerprint, [array]$Packages, [string]$Status = 'active', [string]$RollbackRef = '') {
+  if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
+  $path = Join-Path $OutDir 'bundle-manifest.json'
+  $bundles = [ordered]@{}
+  $path = Join-Path $OutDir 'bundle-manifest.json'
+  if (Test-Path -LiteralPath $path) {
+    try {
+      $existing = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+      if ($existing -and $existing.bundles) {
+        foreach ($p in $existing.bundles.PSObject.Properties) { $bundles[$p.Name] = $p.Value }
+      }
+    } catch { }
+  }
+  $pkgs = @()
+  foreach ($p in @($Packages)) {
+    $pkgs += [ordered]@{
+      name = [string]$p.Name
+      sha256 = [string]$p.Sha256
+      bytes = [long]$p.Bytes
+      files = [int]$p.Files
+    }
+  }
+  $bundles[$Slot] = [ordered]@{
+    status = $Status
+    fingerprint = $Fingerprint
+    migratedAt = ([DateTimeOffset]::UtcNow.ToString('o'))
+    rollbackRef = $RollbackRef
+    packages = @($pkgs)
+  }
+  $out = [ordered]@{ version = 1; bundles = $bundles }
+  Write-BundleJsonAtomic $path (($out | ConvertTo-Json -Depth 12 -Compress))
+  return $out
+}
+
+# 6) 读 manifest（不存在时返回空结构）
+function Read-BundleManifest([string]$OutDir) {
+  $path = Join-Path $OutDir 'bundle-manifest.json'
+  if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{ version = 1; bundles = [pscustomobject]@{} } }
+  try { return ([IO.File]::ReadAllText($path) | ConvertFrom-Json) } catch { return [pscustomobject]@{ version = 1; bundles = [pscustomobject]@{} } }
+}
+
+# 7) 校验包 SHA256
+function Test-BundlePackage([string]$PkgPath, [string]$ExpectSha256) {
+  if (-not $PkgPath -or -not (Test-Path -LiteralPath $PkgPath)) { return $false }
+  if (-not $ExpectSha256) { return $false }
+  $actual = [string](Get-FileHash -LiteralPath $PkgPath -Algorithm SHA256).Hash
+  return ([string]::Equals($actual.ToUpperInvariant(), ([string]$ExpectSha256).ToUpperInvariant(), [StringComparison]::Ordinal))
+}
+
+# 8) 解包 + 路径安全校验 + mtime 还原（apply 侧）
+function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$T = @{}) {
+  $ErrorActionPreference = 'Stop'
+  if (-not (Test-Path -LiteralPath $PkgPath)) { return 0 }
+  if (-not (Test-Path -LiteralPath $TargetDir)) { New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null }
+  $tmp = Join-Path $TargetDir ('.bundle-expand-' + [guid]::NewGuid().ToString('N'))
+  New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+  try {
+    $tar = Get-BundleTarExe
+    $tf = & $tar -tf $PkgPath
+    if ($LASTEXITCODE -ne 0) { throw ('tar 列包失败：exit=' + $LASTEXITCODE + ' pkg=' + $PkgPath) }
+    foreach ($entry in @($tf)) {
+      if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+      if (-not (Get-BundleSafeJoin $tmp ([string]$entry))) {
+        throw ('拒绝不安全 tar 条目：' + $entry)
+      }
+    }
+    & $tar -xzf $PkgPath -C $tmp 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('tar 解包失败：exit=' + $LASTEXITCODE + ' pkg=' + $PkgPath) }
+
+    $mtimeMap = $null
+    $mtimePath = Join-Path $tmp '__bundle_mtimes.json'
+    if (Test-Path -LiteralPath $mtimePath) {
+      try { $mtimeMap = [IO.File]::ReadAllText($mtimePath) | ConvertFrom-Json } catch { $mtimeMap = $null }
+    }
+
+    $n = 0
+    foreach ($f in @([IO.Directory]::EnumerateFiles($tmp, '*', [IO.SearchOption]::AllDirectories))) {
+      $rel = Get-BundleRelPath $tmp $f
+      if (-not $rel) { continue }
+      if ($rel -eq '__bundle_mtimes.json') { continue }
+      if (-not (Get-BundleSafeJoin $tmp $rel)) { throw ('拒绝不安全解包路径：' + $rel) }
+      $dst = Get-BundleSafeJoin $TargetDir $rel
+      if (-not $dst) { throw ('拒绝越界解包目标：' + $rel) }
+      $dstDir = Split-Path -Parent $dst
+      if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+      Copy-Item -LiteralPath $f -Destination $dst -Force
+      if ($mtimeMap) {
+        $prop = $mtimeMap.PSObject.Properties[$rel]
+        if ($prop) { try { Set-BundleUtcTicks $dst ([long]$prop.Value) } catch { } }
+      }
+      $n++
+    }
+    Remove-Item -LiteralPath $mtimePath -Force -ErrorAction SilentlyContinue
+    return $n
+  } finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# 9) 清理不再被 manifest 引用的旧包；每个 slot 按 LastWriteTime 保留最近 1 个历史包
+function Remove-StaleBundles([string]$OutDir, [string]$KeepSlots) {
+  if (-not (Test-Path -LiteralPath $OutDir)) { return 0 }
+  $mf = Read-BundleManifest $OutDir
+  $keep = @()
+  if ($KeepSlots) { $keep = @($KeepSlots -split ',' | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ -ne '' }) }
+  $referenced = @{}
+  foreach ($p in $mf.bundles.PSObject.Properties) {
+    $slot = $p.Name
+    if ($keep.Count -gt 0 -and $keep -notcontains $slot) { continue }
+    $entry = $p.Value
+    if ($entry -and $entry.packages) {
+      foreach ($pkg in @($entry.packages)) { $referenced[[string]$pkg.name] = $true }
+    }
+  }
+  $all = @(Get-ChildItem -LiteralPath $OutDir -Filter 'bundle-*.tgz' -File)
+  # 包名格式 bundle-<slot>-<seq>-<fingerprint12>.tgz，slot 段可能含 '-'，取首段之后到 fingerprint 前
+  $bySlot = @{}
+  foreach ($f in $all) {
+    $name = $f.Name
+    if ($referenced.ContainsKey($name)) { continue }
+    $m = [regex]::Match($name, '^bundle-(.+)-\d{4}-[0-9a-f]{12}\.tgz$')
+    if (-not $m.Success) { continue }
+    $slot = $m.Groups[1].Value
+    if ($keep.Count -gt 0 -and $keep -notcontains $slot) { continue }
+    if (-not $bySlot.ContainsKey($slot)) { $bySlot[$slot] = New-Object System.Collections.ArrayList }
+    [void]$bySlot[$slot].Add($f)
+  }
+  $deleted = 0
+  foreach ($slot in $bySlot.Keys) {
+    $items = @($bySlot[$slot] | Sort-Object LastWriteTime -Descending)
+    for ($i = 1; $i -lt $items.Count; $i++) {
+      try { Remove-Item -LiteralPath $items[$i].FullName -Force; $deleted++ } catch { }
+    }
+  }
+  return $deleted
+}
+
+# 10) 仓库总字节（含 .git，用于 Gitee 1GB 总量闸门）
+function Get-BundleRepoBytes([string]$RepoRoot) {
+  if (-not $RepoRoot -or -not (Test-Path -LiteralPath $RepoRoot)) { return [long]0 }
+  $total = [long]0
+  foreach ($f in @([IO.Directory]::EnumerateFiles($RepoRoot, '*', [IO.SearchOption]::AllDirectories))) {
+    try { $fi=[IO.FileInfo]::new($f); $total += [long]$fi.Length } catch { }
+  }
+  return $total
+}
+
+# ---------------------------------------------------------------------------
+# 11) capture 侧接入：判断一个工作区 slot 是否已被 bundle 接管、且指纹未变。
+#     返回 [pscustomobject]@{ IsBundle; Fingerprint; Changed; Packages; Status }。
+#     capture 主循环对 IsBundle 且 Status=active 且 Changed=false 的槽整槽跳过逐文件比对。
+# ---------------------------------------------------------------------------
+function Test-BundleSlotCaptured([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [string]$DshHome, [hashtable]$T) {
+  $result = [pscustomobject]@{ IsBundle = $false; Fingerprint = ''; Changed = $true; Packages = @(); Status = '' }
+  if (-not (Test-BundleEnabled $T)) { return $result }
+  # 手动黑名单：排除的槽永不走 bundle
+  $excl = @()
+  if ($T -and $T.Contains('bundle.excludeSlots')) { $excl = @($T['bundle.excludeSlots'] | ForEach-Object { [string]$_ }) }
+  if ($excl -contains $Slot) { return $result }
+  if (-not $RepoRoot -or -not $LocalPath -or -not (Test-Path -LiteralPath $LocalPath)) { return $result }
+  $outDir = Join-Path $RepoRoot 'workspace\bundles'
+  $mf = Read-BundleManifest $outDir
+  $entry = $null
+  if ($mf.bundles -and $mf.bundles.PSObject.Properties[$Slot]) { $entry = $mf.bundles.PSObject.Properties[$Slot].Value }
+  if (-not $entry) { return $result }
+  $result.IsBundle = $true
+  $result.Status = [string]$entry.status
+  # 只要 manifest 里有该槽且源目录当前指纹与之一致，就说明目录没变 → 可整槽跳过逐文件比对。
+  # 这跟 status 无关：migrating（双写）与 active（只留包）都享受提速；status 只决定是否删逐文件副本。
+  $fp = Get-DirFingerprint $LocalPath (Get-BundleCachePath $DshHome) $T
+  $result.Fingerprint = $fp.Fingerprint
+  $result.Changed = ([string]$entry.fingerprint -ne $fp.Fingerprint)
+  $result.Packages = @($entry.packages)
+  return $result
+}
+
+# 判定本机源目录是否值得打成 bundle（只枚举计数，不算哈希；达到 minFiles 即 True）
+function Test-BundleCandidatePath([string]$LocalPath, [hashtable]$T, [string]$Slot = '') {
+  if (-not $LocalPath -or -not (Test-Path -LiteralPath $LocalPath)) { return $false }
+  # 手动黑名单优先：排除的槽永不分包（即使同时在白名单里）
+  $excl = @()
+  if ($T -and $T.Contains('bundle.excludeSlots')) { $excl = @($T['bundle.excludeSlots'] | ForEach-Object { [string]$_ }) }
+  if ($Slot -and $excl -contains $Slot) { return $false }
+  # 手动白名单：强制分包的槽直接 True（跳过文件数门槛）
+  $incl = @()
+  if ($T -and $T.Contains('bundle.includeSlots')) { $incl = @($T['bundle.includeSlots'] | ForEach-Object { [string]$_ }) }
+  if ($Slot -and $incl -contains $Slot) { return $true }
+  $min = Get-BundleNum $T 'bundle.minFiles' 2000
+  $n = 0
+  try {
+    foreach ($f in [IO.Directory]::EnumerateFiles($LocalPath, '*', [IO.SearchOption]::AllDirectories)) {
+      $n++
+      if ($n -ge $min) { return $true }
+    }
+  } catch { }
+  return $false
+}
+
+# 把某槽切成 active（删除仓库里的逐文件副本，只留包）；rollbackRef 供人工回退。
+function Set-BundleSlotActive([string]$RepoRoot, [string]$Slot, [string]$RollbackRef = '') {
+  $outDir = Join-Path $RepoRoot 'workspace\bundles'
+  $mf = Read-BundleManifest $outDir
+  if (-not $mf.bundles -or -not $mf.bundles.PSObject.Properties[$Slot]) { return 0 }
+  $entry = $mf.bundles.PSObject.Properties[$Slot].Value
+  $pkgs = @($entry.packages)
+  Write-BundleManifest $outDir $Slot ([string]$entry.fingerprint) $pkgs 'active' $RollbackRef | Out-Null
+  # 删除逐文件副本（包在 workspace\bundles\，不受影响）
+  $dstSlot = Join-Path (Join-Path $RepoRoot 'workspace') $Slot
+  $deleted = 0
+  if (Test-Path -LiteralPath $dstSlot) {
+    try { Remove-Item -LiteralPath $dstSlot -Recurse -Force; $deleted = 1 } catch { }
+  }
+  return $deleted
+}
+
+# 12) capture 侧：把候选大目录打成包并更新 manifest（active）。首次迁移时可传 migrating。
+function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [string]$DshHome, [hashtable]$T, [string]$Status = 'active', [string]$RollbackRef = '') {
+  $outDir = Join-Path $RepoRoot 'workspace\bundles'
+  if (-not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
+  if (-not (Test-BundleEnabled $T)) { return $null }
+  $targetMB = Get-BundleNum $T 'bundle.targetMB' 80
+  $hardMB = Get-BundleNum $T 'bundle.hardMB' 90
+  $fp = Get-DirFingerprint $LocalPath (Get-BundleCachePath $DshHome) $T
+  $pkgs = @(New-BundlePackages $LocalPath $outDir $Slot $fp.Fingerprint $targetMB $hardMB)
+  if ($pkgs.Count -eq 0) { return $null }
+  Write-BundleManifest $outDir $Slot $fp.Fingerprint $pkgs $Status $RollbackRef | Out-Null
+  return [pscustomobject]@{ Slot = $Slot; Fingerprint = $fp.Fingerprint; Packages = @($pkgs); ChangedFiles = $fp.ChangedFiles; ReusedFiles = $fp.ReusedFiles; ElapsedMs = $fp.ElapsedMs }
+}
+
+# 私有 helper：读 bundle 开关值。避免覆盖 dsh-sync-common.ps1 的 Test-SyncToggle/Get-SyncToggleNum。
+# $T 来自 Get-SyncToggles（含全部默认值），所以 key 一定在；单独点源 smoke test 时用 fallback。
+function Test-BundleEnabled([hashtable]$T) {
+  if ($T -and $T.Contains('bundle.enabled')) { return [bool]$T['bundle.enabled'] }
+  if (Get-Command Test-SyncToggle -ErrorAction SilentlyContinue) { return (Test-SyncToggle $T 'bundle.enabled') }
+  return $true
+}
+function Get-BundleNum([hashtable]$T, [string]$Id, [int]$Fallback) {
+  if ($T -and $T.Contains($Id)) {
+    $v = 0
+    if ([int]::TryParse([string]$T[$Id], [ref]$v)) { return $v }
+  }
+  return $Fallback
+}

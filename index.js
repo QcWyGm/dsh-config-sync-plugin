@@ -948,6 +948,45 @@ function canPull(phase, remoteFiles) {
 /**
  * 体检。全部只读，不写任何文件（除了 prepare 那次由用户显式触发的 cmd 生成）。
  */
+/**
+ * 静态大目录分包候选扫描（只读，0.4.40+）。
+ * 只统计仓库 workspace\<slot>\ 的文件数与总字节，返回适合打成内容寻址包的候选目录。
+ * 判定口径与 runtime/dsh-bundle.ps1 Get-BundleCandidates 对齐：
+ *   structure = 含依赖/源码标记（pyproject.toml / package.json / site-packages / exploitdb / toolchain …）
+ *   many-static = 文件数 ≥ minFiles
+ * 只统计一层 slot 目录的文件总数，不递归哈希，开销 = 一次目录遍历。
+ */
+function scanBundleCandidates(repo, minFiles = 2000) {
+  if (!repo) return []
+  const wsDir = join(repo, 'workspace')
+  let slots = []
+  try { slots = readdirSync(wsDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { return [] }
+  const structureMarkers = ['pyproject.toml', 'package.json', 'requirements.txt', 'site-packages', 'exploitdb', 'toolchain', 'vendor', 'node_modules']
+  const out = []
+  for (const slot of slots) {
+    let files = 0, bytes = 0, hasMarker = false
+    const walk = (dir, depth) => {
+      if (depth > 8) return
+      let es
+      try { es = readdirSync(dir, { withFileTypes: true }) } catch { return }
+      for (const e of es) {
+        const full = join(dir, e.name)
+        if (e.isDirectory()) {
+          if (structureMarkers.some(m => e.name === m || e.name.includes(m))) hasMarker = true
+          walk(full, depth + 1)
+        } else if (e.isFile()) {
+          files++
+          try { bytes += statSync(full).size } catch { }
+        }
+      }
+    }
+    walk(join(wsDir, slot), 0)
+    const reason = hasMarker ? 'structure' : (files >= minFiles ? 'many-static' : '')
+    if (reason) out.push({ slot, files, bytes, reason, mb: Math.round(bytes / 1048576 * 10) / 10 })
+  }
+  return out.sort((a, b) => b.bytes - a.bytes)
+}
+
 async function inspect(config) {
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   const resolved = resolveRepo(config?.repoPath, dshHome)
@@ -1144,6 +1183,15 @@ async function inspect(config) {
     local: { ...syncState, ...local },
     bundles: { total: bundles.length, unresolved },
     deps: { total: deps.length, missing },
+    // 静态大目录分包候选（只读扫描，面板提示卡用）。bundle.enabled=false 时返回空数组。
+    bundleCandidates: (() => {
+      try {
+        const tv = readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))
+        if (tv['bundle.enabled'] === false) return []
+        const minFiles = Number(tv['bundle.minFiles']) || 2000
+        return scanBundleCandidates(repo, minFiles)
+      } catch { return [] }
+    })(),
     advice,
     backup: inspectBackup(dshHome, backupRootOf(dshHome, settings)),
     remote: {

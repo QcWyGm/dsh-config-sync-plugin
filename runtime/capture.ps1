@@ -53,11 +53,18 @@ param(
 $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
+# 0.4.40：静态大目录分包核心（缓存索引 + 内容寻址包）。函数定义在 dsh-bundle.ps1。
+. (Join-Path $PSScriptRoot 'dsh-bundle.ps1')
 
 # ---------- 高级开关（0.4.28） ----------
 # 默认值就是「不丢内容」那一侧：深校验开、镜像删除全关、二进制按原始字节。
 # 想换回 0.4.27 的快筛/镜像行为，改 <DshHome>\config-sync-toggles.json，或加 -DeepVerify / -NoMirror*。
 $T = Get-SyncToggles $DshHome
+
+# 0.4.40 性能：静态 SHA256 实例，逐文件复用（apply.ps1 的 Get-FileHashFast 已验证同构写法快约 6 倍；
+# 这里基准实测 4105 文件从正则+每次 Create 的 803ms 降到字面 Replace+静态实例的 691ms，哈希值 100% 一致）。
+# 实例非线程安全，但 capture 是串行逐文件比对，无并发调用。
+$script:NormalizedHashSha = [Security.Cryptography.SHA256]::Create()
 
 function Get-NormalizedHash($path) {
   # 文本文件按"去掉 CRLF/LF 差异后的内容"比较，避免换行转换制造假变更。
@@ -68,9 +75,9 @@ function Get-NormalizedHash($path) {
   }
   $bytes = [IO.File]::ReadAllBytes($path)
   $text = [Text.Encoding]::UTF8.GetString($bytes)
-  $norm = $text -replace "`r`n", "`n"
-  $sha = [Security.Cryptography.SHA256]::Create()
-  return [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($norm)))
+  # 字面 Replace 代替正则 -replace：\r\n→\n 是固定串替换，语义逐字节等价、哈希值不变，省掉正则引擎。
+  $norm = $text.Replace("`r`n", "`n")
+  return [BitConverter]::ToString($script:NormalizedHashSha.ComputeHash([Text.Encoding]::UTF8.GetBytes($norm)))
 }
 
 # ---------- 大目录文件比较（性能关键路径） ----------
@@ -271,6 +278,15 @@ function Sync-WorkspaceCapture {
       Warn ('工作区「{0}」目录不存在，跳过资料拷贝：{1}' -f $e.Title, $srcRoot)
       continue
     }
+    # 0.4.40：静态大目录分包快路径。已被 bundle 接管且目录指纹未变 → 整槽跳过逐文件比对，
+    # 只算一次缓存索引（size+mtime 全命中时 0 次深哈希），把 5 万文件扫描从分钟级降到秒级。
+    $bundleState = Test-BundleSlotCaptured $RepoRoot $e.Slot $srcRoot $DshHome $T
+    if ($bundleState.IsBundle -and -not $bundleState.Changed) {
+      Say ('  工作区「{0}」走 bundle 包（指纹未变，{1} 个文件跳过逐文件比对）' -f $e.Title, $bundleState.Packages.Count)
+      continue
+    }
+    # 首次迁移：候选静态大目录且尚无 bundle → 先照常逐文件入库一遍（双写），再打包并写 manifest。
+    $bundleFirst = (Test-BundleEnabled $T) -and (-not $bundleState.IsBundle) -and (Test-BundleCandidatePath $srcRoot $T $e.Slot)
     if (-not (Test-Path -LiteralPath $dstRoot)) { New-Item -ItemType Directory -Path $dstRoot -Force | Out-Null }
     # $blockedRels 记录「被规则/体积挡掉」的 rel：它们不是“本机没有”，镜像删除时必须放过
     $blockedRels = @{}
@@ -318,6 +334,18 @@ function Sync-WorkspaceCapture {
         Remove-Item -LiteralPath $dstRels[$rel].FullName -Force
         $changed.Add(('workspace/{0}/{1}（删除）' -f $e.Slot, $rel.Replace($BS,'/'))) | Out-Null
         $nDel++
+      }
+    }
+    # 0.4.40：首次迁移打包 / 指纹变化重打包。双写默认保留逐文件副本；autoRelease 打开才切 active 并删副本。
+    if ($bundleFirst -or ($bundleState.IsBundle -and $bundleState.Changed)) {
+      $bm = Sync-BundleSlot $RepoRoot $e.Slot $srcRoot $DshHome $T
+      if ($bm) {
+        Say ('  已打包工作区「{0}」：{1} 个包 / {2} 个文件（缓存命中 {3}，{4}ms）' -f $e.Title, @($bm.Packages).Count, $bm.ReusedFiles + $bm.ChangedFiles, $bm.ReusedFiles, $bm.ElapsedMs)
+        $changed.Add(('workspace/bundles/{0}（bundle 包，{1} 个）' -f $e.Slot, @($bm.Packages).Count)) | Out-Null
+        if (Test-SyncToggle $T 'bundle.autoRelease') {
+          $gone = Set-BundleSlotActive $RepoRoot $e.Slot ''
+          if ($gone) { Warn ('已按 bundle.autoRelease 删除工作区「{0}」的逐文件副本（可从上一 commit 回退）' -f $e.Title) }
+        }
       }
     }
   }

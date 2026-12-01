@@ -3488,8 +3488,27 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, meta, groupRows)
       })() : null
 
+      // 0.4.40：静态大目录分包提示卡。列出被识别为候选的大目录（长期不变、文件数多），
+      // 它们走缓存索引 + 内容寻址包，推送只算一次目录指纹，不再逐文件深哈希。
+      const bundleBlock = data && Array.isArray(data.bundleCandidates) && data.bundleCandidates.length
+        ? h('div', { style: { ...S.card, gap: '6px', padding: '10px 13px', className: 'cs-card' } },
+          h('div', { style: S.cardHead },
+            h('div', { style: S.cardTitle }, M('静态大目录分包', 'Static big-dir bundles')),
+            h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M('已启用', 'Enabled')),
+          ),
+          h('div', { style: S.footnote }, M('下列目录长期不变，已走内容寻址分包：推送只比对一次目录指纹，命中缓存时 0 次深哈希。', 'These rarely-changing trees use content-addressed bundles: one fingerprint per push, zero deep hashes on cache hits.')),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, data.bundleCandidates.map((c, i) =>
+            h('div', { key: i, style: { display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' } },
+              h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' } }, c.slot),
+              h('span', { style: S.footnote }, `${c.files} 文件 · ${c.mb} MB · ${c.reason === 'structure' ? M('结构特征', 'structure') : M('大目录', 'many files')}`),
+            )
+          )),
+        )
+        : null
+
       const overview = h('div', { style: { gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '8px' } },
         metrics,
+        bundleBlock,
         (localBlock || (data && Array.isArray(data.advice) && data.advice.length))
           ? h('div', { style: { ...S.card, gap: '6px', padding: '10px 13px', className: 'cs-card' } },
             h('div', { style: S.cardHead },

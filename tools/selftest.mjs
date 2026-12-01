@@ -2177,6 +2177,37 @@ console.log('== 0.4.32：移除绝对路径清单 + 大文件快筛（源码级�
     'apply.ps1: HOME token 展开仍用双反斜杠 Replace，会把单反斜杠路径写进 JSON 造成非法转义')
 }
 
+console.log('== 0.4.40：静态大目录分包（源码级接线）==')
+{
+  const bundleMod = readFileSync(join(pluginRootSelf, 'runtime', 'dsh-bundle.ps1'), 'utf8')
+  const captureB = readFileSync(join(pluginRootSelf, 'runtime', 'capture.ps1'), 'utf8')
+  const applyB = readFileSync(join(pluginRootSelf, 'runtime', 'apply.ps1'), 'utf8')
+  const indexB = readFileSync(join(pluginRootSelf, 'index.js'), 'utf8')
+  const schemaB = JSON.parse(readFileSync(join(pluginRootSelf, 'toggles-schema.json'), 'utf8').replace(/^\uFEFF/, ''))
+  const bundleCat = schemaB.categories.find((c) => c.id === 'bundle')
+  check('bundle：toggles-schema 有 bundle 分类且 8 项开关',
+    Boolean(bundleCat && bundleCat.toggles.length >= 8 && bundleCat.toggles.some((t) => t.id === 'bundle.enabled' && t.default === true)),
+    'schema: 缺 bundle 分类或 bundle.enabled 默认不是 true')
+  check('bundle：releaseHistory 默认关（破坏性历史改写不自动触发）',
+    Boolean(bundleCat && bundleCat.toggles.some((t) => t.id === 'bundle.releaseHistory' && t.default === false)),
+    'schema: bundle.releaseHistory 默认不是 false')
+  check('dsh-bundle.ps1 具备 10 个核心函数 + capture/apply 接入函数',
+    ['Get-BundleCandidates', 'Get-DirFingerprint', 'New-BundlePackages', 'Write-BundleManifest', 'Read-BundleManifest', 'Test-BundlePackage', 'Expand-BundlePackage', 'Remove-StaleBundles', 'Get-BundleRepoBytes', 'Test-BundleSlotCaptured', 'Sync-BundleSlot'].every((f) => bundleMod.includes('function ' + f)),
+    'dsh-bundle.ps1: 核心函数缺失')
+  check('dsh-bundle.ps1 有 tar-slip 防护与 mtime 还原',
+    bundleMod.includes('Get-BundleSafeJoin') && bundleMod.includes("'..'") && bundleMod.includes('Set-BundleUtcTicks') && bundleMod.includes('__bundle_mtimes.json'),
+    'dsh-bundle.ps1: 缺路径安全或 mtime 还原')
+  check('capture.ps1 点源 dsh-bundle 且有 bundle 快路径与首次打包分支',
+    captureB.includes("'dsh-bundle.ps1'") && captureB.includes('Test-BundleSlotCaptured') && captureB.includes('Sync-BundleSlot') && captureB.includes('$bundleFirst'),
+    'capture.ps1: bundle 接线缺失')
+  check('apply.ps1 点源 dsh-bundle 且从 bundle 包还原',
+    applyB.includes("'dsh-bundle.ps1'") && applyB.includes('Test-BundlePackage') && applyB.includes('Expand-BundlePackage'),
+    'apply.ps1: bundle 解包接线缺失')
+  check('index.js status 暴露 bundleCandidates',
+    indexB.includes('bundleCandidates:') && indexB.includes('scanBundleCandidates'),
+    'index.js: 缺 bundleCandidates 数据源')
+}
+
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')
 {
   const pluginRootForE2e = existsSync(join(hereSelf2(), '..', 'runtime', 'capture.ps1'))
