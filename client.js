@@ -102,14 +102,88 @@ window.__ModuleLoader__.load({
       "  .cs-scope button:hover:not(:disabled), .cs-scope .cs-card:hover { transform: none; }",
       "  .cs-scope button:active:not(:disabled) { transform: none; }",
       "}",
+      '.cs-tb-wrap{margin-left:auto;padding-top:2px}',
+      '.cs-tb-bar{display:inline-flex;align-items:center;gap:6px;padding:5px 6px;background:var(--dsw-alias-bg-alt,var(--dsw-alias-bg-layer-2));border:1px solid var(--dsw-alias-border-l1);border-radius:12px;box-shadow:inset 0 1px 0 rgba(255,255,255,.35),0 1px 2px rgba(0,0,0,.03)}',
+      '.cs-tb-divider{width:1px;height:22px;background:var(--dsw-alias-border-l2);margin:0 3px;flex:0 0 auto}',
+      '.cs-tb-icons{display:flex;align-items:center;gap:3px}',
+      '.cs-tb-icon{position:relative;width:34px;height:34px;padding:0;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;background:transparent;border:1px solid transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;transition:background .15s,border-color .15s,color .15s,transform .12s var(--cs-ease)}',
+      '.cs-tb-icon svg{width:18px;height:18px}',
+      '.cs-tb-icon:hover{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);transform:translateY(-1px)}',
+      '.cs-tb-icon:active{transform:translateY(0) scale(.94)}',
+      '.cs-tb-icon.alert{color:var(--dsw-alias-state-warn-primary)}',
+      '.cs-tb-icon.update{background:linear-gradient(135deg,hsl(var(--cs-brand)/.12),hsl(var(--cs-accent)/.08));border-color:hsl(var(--cs-brand)/.25);color:hsl(var(--cs-brand))}',
+      '.cs-tb-dot{position:absolute;top:5px;right:5px;width:7px;height:7px;border-radius:50%;background:var(--dsw-alias-border-l2);box-shadow:0 0 0 2px var(--dsw-alias-bg-alt,var(--dsw-alias-bg-layer-2))}',
+      '.cs-tb-dot.update{background:var(--dsw-alias-state-warn-primary);animation:cs-breathe 1.6s ease-in-out infinite}',
+      '.cs-tb-dot.pending{background:hsl(var(--cs-brand))}',
+      '.cs-tb-dot.ok{background:var(--dsw-alias-state-success-primary)}',
+      '.cs-tb-dot.error{background:var(--dsw-alias-state-error-primary)}',
+      '.cs-tb-icon.pending{background:hsl(var(--cs-brand)/.12);border-color:hsl(var(--cs-brand)/.3);color:hsl(var(--cs-brand))}',
+      '.cs-tb-icon.pending:hover{background:hsl(var(--cs-brand)/.18);border-color:hsl(var(--cs-brand)/.45)}',
+      '.cs-tb-icon.ok{color:var(--dsw-alias-state-success-primary)}',
+      '.cs-tb-icon.error{color:var(--dsw-alias-state-error-primary)}',
+      '.cs-tb-tip{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);padding:5px 9px;border-radius:6px;white-space:nowrap;background:var(--dsw-alias-label-primary);color:var(--dsw-alias-label-primary-foreground);font-size:11.5px;line-height:1.4;opacity:0;visibility:hidden;transition:opacity .18s,visibility .18s;pointer-events:none;z-index:300}',
+      '.cs-tb-icon:hover .cs-tb-tip{opacity:1;visibility:visible}',
+      '.cs-tb-switches{display:flex;align-items:center;gap:4px}',
+      '.cs-tb-switch{display:inline-flex;align-items:center;gap:7px;padding:6px 9px;border-radius:8px;cursor:pointer;background:transparent;border:1px solid transparent;transition:background .2s,border-color .2s;user-select:none}',
+      '.cs-tb-switch:hover{background:var(--dsw-alias-bg-base)}',
+      '.cs-tb-switch.on{background:hsl(var(--cs-brand)/.09);border-color:hsl(var(--cs-brand)/.22)}',
+      '.cs-tb-label{font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary);transition:color .2s;white-space:nowrap}',
+      '.cs-tb-switch.on .cs-tb-label{color:hsl(var(--cs-brand))}',
+      '.cs-tb-switch input{position:absolute;opacity:0;width:0;height:0}',
+      '.cs-tb-track{position:relative;flex:0 0 auto;width:32px;height:18px;border-radius:999px;background:var(--dsw-alias-border-l2);transition:background .22s var(--cs-ease)}',
+      '.cs-tb-track::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25);transition:transform .22s var(--cs-ease)}',
+      '.cs-tb-switch.on .cs-tb-track{background:hsl(var(--cs-brand))}',
+      '.cs-tb-switch.on .cs-tb-track::after{transform:translateX(14px)}',
+      '.cs-tb-switch input:focus-visible+.cs-tb-track{box-shadow:var(--cs-ring)}',
+      '.cs-tb-actions{display:flex;align-items:center;gap:5px}',
+      '.cs-tb-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 11px;border-radius:8px;cursor:pointer;font-size:12px;font-weight:600;white-space:nowrap;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);transition:background .15s,transform .12s var(--cs-ease),box-shadow .15s,filter .15s}',
+      '.cs-tb-btn svg{width:14px;height:14px}',
+      '.cs-tb-btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 3px 8px rgba(0,0,0,.06)}',
+      '.cs-tb-btn:active:not(:disabled){transform:translateY(0) scale(.97)}',
+      '.cs-tb-btn:disabled{opacity:.45;cursor:not-allowed}',
+      '.cs-tb-btn.primary{border-color:var(--dsw-alias-button-primary-fill);background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}',
+      '.cs-tb-btn.primary:hover:not(:disabled){filter:brightness(1.06)}',
+      '.cs-tb-btn.danger{color:var(--dsw-alias-state-error-primary);border-color:hsl(0 70% 50%/.35)}',
+      '.cs-tb-modal{position:fixed;inset:0;z-index:9001;background:rgba(0,0,0,.4);display:flex;align-items:center;justify-content:center;padding:24px}',
+      '.cs-tb-modal-panel{width:min(620px,100%);max-height:85vh;overflow:auto;border-radius:14px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);box-shadow:0 24px 64px rgba(0,0,0,.3)}',
+      '.cs-tb-modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);font-family:var(--cs-font-display);font-size:16px;font-weight:600}',
+      '.cs-tb-modal-x{background:transparent;border:none;font-size:20px;cursor:pointer;color:var(--dsw-alias-label-tertiary);line-height:1}',
+      '.cs-tb-modal-body{padding:18px}',
+      '.cs-tb-rb-sep{display:flex;align-items:center;gap:10px;margin:18px 0 12px;font-family:var(--cs-font-display);font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+      '.cs-tb-rb-sep::after{content:"";flex:1;height:1px;background:var(--dsw-alias-border-l1)}',
+      '.cs-tb-rb{display:flex;flex-direction:column;gap:10px}',
+      '.cs-tb-rb-desc{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);margin-bottom:2px}',
+      '.cs-tb-rb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}',
+      '.cs-tb-rb-card{display:flex;flex-direction:column;gap:4px;align-items:flex-start;padding:11px 13px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-settings-card-fill);cursor:pointer;text-align:left;transition:border-color .15s,background .15s,transform .12s var(--cs-ease),box-shadow .15s}',
+      '.cs-tb-rb-note-text{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);font-weight:400}',
+      '.cs-tb-rb-card:hover:not(:disabled){border-color:hsl(var(--cs-brand)/.45);transform:translateY(-1px);box-shadow:0 3px 10px rgba(0,0,0,.06)}',
+      '.cs-tb-rb-card.sel{border-color:hsl(var(--cs-brand));background:hsl(var(--cs-brand)/.09);box-shadow:var(--cs-ring)}',
+      '.cs-tb-rb-card:disabled{opacity:.5;cursor:not-allowed}',
+      '.cs-tb-rb-ver{font-family:var(--cs-font-mono);font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}',
+      '.cs-tb-rb-card.sel .cs-tb-rb-ver{color:hsl(var(--cs-brand))}',
+      '.cs-tb-rb-meta{font-size:10.5px;color:var(--dsw-alias-label-tertiary);white-space:nowrap}',
+      '.cs-tb-rb-empty{padding:14px;border-radius:8px;border:1px dashed var(--dsw-alias-border-l2);font-size:12px;color:var(--dsw-alias-label-tertiary);text-align:center}',
+      '.cs-tb-rb-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}',
+      '.cs-tb-rb-more{display:flex;align-items:center;justify-content:center;width:100%;padding:8px;border-radius:8px;border:1px dashed var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;font-weight:500;cursor:pointer;transition:background .15s,border-color .15s,color .15s}',
+      '.cs-tb-rb-more:hover:not(:disabled){background:var(--dsw-alias-bg-hover,var(--dsw-alias-bg-base));border-color:hsl(var(--cs-brand)/.4);color:hsl(var(--cs-brand))}',
+      '.cs-tb-rb-more:disabled{opacity:.5;cursor:not-allowed}',
+      '.cs-tb-rb-note{font-size:11px;line-height:1.6;color:var(--dsw-alias-label-tertiary);padding:8px 10px;border-radius:8px;background:var(--dsw-alias-settings-card-fill)}',
+      '.cs-tb-rb-err{font-size:11.5px;color:var(--dsw-alias-state-error-primary)}',
+      '.cs-tb-rb-msg{font-size:11.5px;color:var(--dsw-alias-state-success-primary)}',
+      '@media(max-width:1180px){.cs-tb-bar{flex-wrap:wrap;justify-content:flex-end}}'
     ].join('\n')
 
-    // 样式只插一次：卸载时不回收，重新挂载复用同一份（幂等，避免重复 <style>）
+    // 样式只插一份，但内容始终刷成最新：老版本留下的同名 <style> 若只判断"存在"就跳过，
+    // 新工具栏的 .cs-tb-* 规则永远进不去 —— 这正是跨版本升级后图标消失的根因。
     function injectTheme() {
       try {
         if (typeof document === 'undefined' || !document.head) return
-        if (document.getElementById(THEME_ID)) return
-        const style = document.createElement('style')
+        let style = document.getElementById(THEME_ID)
+        if (style) {
+          if (style.textContent !== THEME_CSS) style.textContent = THEME_CSS
+          return
+        }
+        style = document.createElement('style')
         style.id = THEME_ID
         style.textContent = THEME_CSS
         document.head.appendChild(style)
@@ -391,7 +465,6 @@ window.__ModuleLoader__.load({
       return h('div', { id: id ? 'sync-section-' + id : undefined, className: 'cs-section', style },
         h('div', { style: S.sectionHead },
           h('div', { style: S.sectionHeadMain },
-            chapter ? h('div', { style: S.sectionKicker }, chapter) : null,
             h('div', { style: S.sectionTitle }, title),
           ),
           h('div', { style: S.sectionRule }, null),
@@ -2613,6 +2686,27 @@ window.__ModuleLoader__.load({
       )
     }
 
+    /**
+     * 版本回退首次展示条数：保证弹窗一屏放得下、首次加载不出纵向滚动条。
+     * 弹窗 max-height = 85vh、overflow:auto；宽度固定 min(620, 视口-48)，内边距各 18。
+     * 弹窗里的固定开销（页头 51 + 内边距 36 + 更新卡 ~230 + 分隔标题 ~49 + 回退区说明/按钮/备注 ~200）
+     * 约 560px 与版本条数无关，必须先扣掉；剩下的高度才能放卡片网格。
+     * 卡片高 78 + 间距 8 = 86px/行，列宽 190 + 8 = 198px/列。
+     * 取 列数 × 能放下的行数，夹在 2–12；拿不到 window（SSR/自检）时退回 4。
+     * 宁可少显示一两张——「加载更多」随时能补，一进来就出滚动条才是问题。
+     */
+    function rbInitialCount() {
+      try {
+        const w = Number(window.innerWidth) || 1200
+        const ht = Number(window.innerHeight) || 800
+        const modalW = Math.min(620, w - 48) - 36
+        const cols = Math.max(1, Math.floor((modalW + 8) / (190 + 8)))
+        const avail = Math.max(0, ht * 0.85 - 575)
+        const rows = Math.max(1, Math.floor(avail / 86))
+        return Math.max(2, Math.min(12, cols * rows))
+      } catch { return 4 }
+    }
+
     function ConfigSyncPanel() {
       const [checking, setChecking] = react.useState(false)
       const [toast, setToast] = react.useState('')
@@ -2629,6 +2723,7 @@ window.__ModuleLoader__.load({
       const [rbOpen, setRbOpen] = react.useState(false)
       const [rbList, setRbList] = react.useState(null)
       const [rbPick, setRbPick] = react.useState('')
+      const [rbVisible, setRbVisible] = react.useState(rbInitialCount)
       const [rbBusy, setRbBusy] = react.useState(false)
       const [rbMsg, setRbMsg] = react.useState('')
       const [rbErr, setRbErr] = react.useState('')
@@ -2638,6 +2733,9 @@ window.__ModuleLoader__.load({
       // 高级开关改成弹窗：入口固定在页头右上角，滚动时始终在；点开才占屏幕。
       // 42 项铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。
       const [showToggles, setShowToggles] = react.useState(false)
+      // 页头一体化工具栏：自动同步开关/按钮的忙碌态；插件更新弹窗的展开态
+      const [tbBusy, setTbBusy] = react.useState('')
+      const [showUpdate, setShowUpdate] = react.useState(false)
       // 待办明细展开态：按分组 id 记，点分组标题即展开/收起该组的具体名称（会话记录名 / 本机 profile 文件）
       const [pendingOpen, setPendingOpen] = react.useState({})
       // 待办卡总开关：默认展开，让具体会话记录名 / 本机 profile 一进来就可见
@@ -2695,6 +2793,49 @@ window.__ModuleLoader__.load({
         setToast(text)
         if (toastTimer.current) clearTimeout(toastTimer.current)
         toastTimer.current = setTimeout(() => setToast(''), 5000)
+      }
+      // ===== 页头一体化工具栏：接真实 API，不是演示用假按钮 =======
+      const tbSvg = {
+        paths: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('path', { d: 'M21 10V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V10z' }), h('path', { d: 'M3 10h18' })),
+        refresh: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('path', { d: 'M23 4v6h-6' }), h('path', { d: 'M1 20v-6h6' }), h('path', { d: 'M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15' })),
+        gear: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('circle', { cx: 12, cy: 12, r: 3 }), h('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 1 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z' })),
+        down: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }), h('polyline', { points: '7 10 12 15 17 10' }), h('line', { x1: 12, y1: 15, x2: 12, y2: 3 })),
+        up: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }), h('polyline', { points: '17 8 12 3 7 8' }), h('line', { x1: 12, y1: 3, x2: 12, y2: 15 })),
+      }
+      const tbAuto = (data && data.auto) || {}
+      const tbRepo = (data && data.repo) || {}
+      // 插件更新按钮状态：与 updCard 用的是同一份 upd 数据，保持口径一致。
+      //   update  = 有新版本（品牌高亮 + 橙色呼吸点）
+      //   pending = 已下载待安装 / 已安装待重启（蓝色点 + 蓝色描边）
+      //   ok      = 已是最新（普通图标 + 绿点）
+      //   error   = 检查失败（红点）
+      //   idle    = 检查中/未检查（灰点，不加 class）
+      const updState = !upd ? 'idle'
+        : ((upd.restartRequired || (upd.prepared && upd.prepared.ready)) ? 'pending'
+          : (upd.hasUpdate === true ? 'update'
+            : (upd.ok === false ? 'error' : (upd.checkedAt ? 'ok' : 'idle'))))
+      const updRemoteVer = (upd && upd.remote && upd.remote.version) || ''
+      const updTip = updState === 'update' ? M('有新版本 ' + updRemoteVer, 'New version ' + updRemoteVer)
+        : (updState === 'pending' ? M('已下载/安装，待重启生效', 'Downloaded/installed, restart to apply')
+          : (updState === 'ok' ? M('已是最新版本', 'Up to date')
+            : (updState === 'error' ? M('检查更新失败', 'Update check failed') : M('插件更新', 'Plugin update'))))
+      const tbSave = async (key, val) => {
+        setTbBusy(key)
+        try {
+          await callSettings({ [key]: val })
+          showToast(val ? M('已开启', 'On') : M('已关闭', 'Off'))
+          if (typeof refresh === 'function') refresh()
+        } catch (e) { showToast(M('保存失败：', 'Save failed: ') + String((e && e.message) || e)) }
+        finally { setTbBusy('') }
+      }
+      const tbAct = async (action) => {
+        setTbBusy(action)
+        try {
+          const r = await callAuto({ action })
+          showToast(action === 'cancel' ? M('已取消排队', 'Queue cancelled') : ((r && r.closeRequested) ? M('已排队：退出后执行', 'Queued: runs after exit') : M('已排队', 'Queued')))
+          if (typeof refresh === 'function') refresh()
+        } catch (e) { showToast(M('失败：', 'Failed: ') + String((e && e.message) || e)) }
+        finally { setTbBusy('') }
       }
 
       // 「重新检测」按钮：必须给明确反馈。状态本就是最新时数据不会变，按钮只是闪一下
@@ -2790,6 +2931,7 @@ window.__ModuleLoader__.load({
         try {
           const r = await callUpdate({ action: 'rollback-list' })
           setRbList(r || null)
+          setRbVisible(rbInitialCount())
           if (r && r.ok) {
             const first = (r.versions && r.versions[0] && r.versions[0].version) || ''
             setRbPick((prev) => (prev && (r.versions || []).some((x) => x.version === prev) ? prev : first))
@@ -2996,14 +3138,6 @@ window.__ModuleLoader__.load({
                     onClick: downloadUpdate,
                   }, updBusy ? M('下载中…', 'Downloading…') : M(`下载更新 ${remote}`, `Download ${remote}`)) : null)),
               h('button', { type: 'button', style: S.btn, disabled: updBusy, onClick: checkUpdateNow }, M('检查更新', 'Check for updates')),
-              // 版本回退入口：放在「检查更新」旁边而不是塞进配置区 ——
-              // 它是升级的反向操作，用户找它的时候正在找「更新」这一排按钮。
-              h('button', {
-                type: 'button',
-                style: rbOpen ? S.btnPrimary : S.btn,
-                disabled: updBusy || rbBusy,
-                onClick: toggleRollback,
-              }, rbOpen ? M('收起版本回退', 'Hide version rollback') : M('版本回退', 'Version rollback')),
               updEdit
                 ? null
                 : h('button', { type: 'button', style: S.btn, disabled: !u.local, onClick: startEditUpd }, M('修改配置', 'Edit config')),
@@ -3075,62 +3209,6 @@ window.__ModuleLoader__.load({
                     })
                   : null,
             ),
-          // ---- 版本回退（0.4.29）----
-          // 位置就在「插件更新」卡里、更新按钮下方：升级与降级是同一个诉求的两端，
-          // 分散到别的卡片会让人以为"回退"是另一套机制。
-          rbOpen
-            ? h('div', null,
-              h('div', { style: { ...S.hint, marginTop: '8px' } }, M(
-                `从 npm 版本清单里挑一个比当前 ${local} 更旧的版本回退。下载同样校验 integrity；安装与重启发生在退出之后，运行中的页面不会被中断。`,
-                `Pick an older version than ${local} from the npm version list. The download is verified against integrity too; install and relaunch happen after exit, so this page is never interrupted.`,
-              )),
-              rbList && rbList.ok
-                ? h('div', { style: S.kvRow },
-                  h('div', { style: S.kvKey }, M('目标版本', 'Target version')),
-                  h('select', {
-                    value: rbPick,
-                    disabled: rbBusy,
-                    onChange: (e) => setRbPick(e.target.value),
-                    style: {
-                      fontSize: '12px', padding: '3px 6px', borderRadius: '6px',
-                      border: '1px solid var(--dsw-alias-border-l2)',
-                      background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)',
-                    },
-                  }, (rbList.versions || []).map((v) => h('option', { key: v.version, value: v.version },
-                    `${v.version}${v.at ? ` · ${String(v.at).slice(0, 10)}` : ''}${v.unpackedSize ? ` · ${(v.unpackedSize / 1048576).toFixed(1)} MB` : ''}`))),
-                )
-                : null,
-              rbList && rbList.ok
-                ? h('div', { style: S.footnote }, M(
-                  `共 ${rbList.total} 个更旧的版本可用（列前 ${(rbList.versions || []).length} 个，新→旧）；清单来源 ${rbList.source || ''}`,
-                  `${rbList.total} older version(s) available (first ${(rbList.versions || []).length} shown, newest first); manifest from ${rbList.source || ''}`,
-                ))
-                : null,
-              h('div', { style: S.actions },
-                h('button', {
-                  type: 'button', style: S.btnPrimary,
-                  disabled: rbBusy || !rbPick || !(rbList && rbList.ok),
-                  onClick: doRollback,
-                }, rbBusy ? M('处理中…', 'Working…') : M(`回退到 ${rbPick || '…'}`, `Roll back to ${rbPick || '…'}`)),
-                h('button', { type: 'button', style: S.btn, disabled: rbBusy, onClick: loadRollback }, M('重新读取版本清单', 'Reload version list')),
-              ),
-              // 已下好但还没装上的旧版包：刷新页面后仍然显示，免得用户以为白下了
-              (() => {
-                const rbp = u.rollback
-                if (!rbp || !rbp.ready || rbp.version === rbPick) return null
-                return h('div', { style: S.footnote }, M(
-                  `已下载待安装：${rbp.version}（${Math.round((rbp.size || 0) / 1024)} KB，来自 ${rbp.from || '?'}）`,
-                  `Downloaded, install pending: ${rbp.version} (${Math.round((rbp.size || 0) / 1024)} KB, from ${rbp.from || '?'})`,
-                ))
-              })(),
-              h('div', { style: S.footnote }, M(
-                '回退前会先把当前插件整份备份到 backups\\plugin-<当前版本>-<时间戳>，退错了可以用「还原备份」里那份插件备份再退回来；profile 的依赖版本会一起写回，避免下次拉取又被装成新版。',
-                'Before rolling back, the current plugin is copied to backups\\plugin-<version>-<timestamp>; if the rollback was a mistake, restore that plugin backup. The profile dependency version is rewritten too, so the next pull will not reinstall the newer build.',
-              )),
-              rbErr ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, rbErr) : null,
-              rbMsg ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-success-primary)' } }, rbMsg) : null,
-            )
-            : null,
           h('div', { style: S.footnote },
             M(
               '下载只写 update-staging 并校验 sha256，插件目录不动；「重启并安装」在退出后覆盖安装并自动重开，失败自动回滚。令牌只存本机。',
@@ -3138,6 +3216,99 @@ window.__ModuleLoader__.load({
             )),
           updErr ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`保存失败：${updErr}`, `Save failed: ${updErr}`)) : null,
           updMsg ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-success-primary)' } }, updMsg) : null,
+        )
+      })()
+      // 版本回退单独拎成一块：在「插件更新」弹窗里占一个独立位置，跟升级信息分区展示。
+      // 状态与 loadRollback / toggleRollback / doRollback 仍共用同一套，功能一件不少。
+      const rollbackCard = (() => {
+        const u = upd || {}
+        const local = (u.local && u.local.version) || '…'
+        const versions = (rbList && rbList.ok && rbList.versions) || []
+        const shown = versions.slice(0, rbVisible)
+        const more = versions.length - shown.length
+        // 每个版本的发布说明首句（取自 GitHub Releases，随插件内置）。npm packument 的
+        // description 每版相同、market-index 只有版本号，真正能解释"这版改了什么"的只有发布说明。
+        // 未收录的版本统一显示"历史版本"，不会误导。
+        const VERSION_NOTES = {
+          '0.4.34': ['修复拉取后 runtime memories.json 损坏、技能管理空白', 'Fix corrupted runtime memories.json & blank skills after pull'],
+          '0.4.33': ['修复拉取 0.4.32 后 apply 崩溃自动回滚', 'Fix apply crash & auto-rollback after pulling 0.4.32'],
+          '0.4.32': ['移除路径提示清单 + 大文件快筛提速', 'Drop path-hint list, faster large-file screening'],
+          '0.4.31': ['通用插件开关 + dataDir 发现 + 防爆破', 'Generic plugin toggles, dataDir discovery & guard'],
+          '0.4.30': ['mnemon 同步防爆破 + 4 个细粒度开关', 'mnemon sync hardening + 4 fine-grained toggles'],
+          '0.4.29': ['新增插件版本回退 + 分类跳转条固定', 'Version rollback + sticky section tabs'],
+          '0.4.28': ['长路径不再打死整轮同步', 'Long paths no longer abort the whole sync'],
+          '0.4.27': ['修复跨机同步三处缺陷（版本回退/明细/落地误报）', 'Fix three cross-machine sync defects'],
+          '0.4.26': ['面板视觉重构，纯样式零功能改动', 'Panel visual redesign, style only'],
+          '0.4.25': ['移除 prepare，统一退出后执行', 'Drop prepare, unify post-exit execution'],
+          '0.4.24': ['Windows-MCP 版本状态 + MCP 连接器补全', 'Windows-MCP version state & MCP connectors'],
+          '0.4.23': ['修复多出 MnemonSkills/未命名会话', 'Fix stray MnemonSkills / unnamed sessions'],
+          '0.4.22': ['修复幽灵 default-workspace 条目', 'Fix ghost default-workspace entries'],
+          '0.4.21': ['修复更新安装失败（兼容两种包结构）', 'Fix update install (two package layouts)'],
+          '0.4.20': ['拉取崩溃修复', 'Fix pull crash'],
+          '0.4.19': ['契约单向采纳 + 落地链路加固', 'One-way contract adoption & landing hardening'],
+          '0.4.18': ['修复拉取前置检查过严', 'Relax over-strict pull precheck'],
+          '0.4.17': ['拉取落地加固，工作区/会话纳入必需组', 'Pull landing hardening'],
+          '0.4.16': ['修复跨机拉取后 bundle 解析失败', 'Fix bundle resolution after cross-machine pull'],
+          '0.4.15': ['MCP 连接器同步修复', 'MCP connector sync fix'],
+        }
+        const noteOf = (ver) => {
+          const pair = VERSION_NOTES[ver]
+          return pair ? (langIsZh() ? pair[0] : pair[1]) : M('历史版本', 'Historical version')
+        }
+        // 回退按钮 + 反馈放到说明下方、网格上方；版本默认列 5 条，其余滚动加载。
+        return h('div', { className: 'cs-tb-rb' },
+          h('div', { className: 'cs-tb-rb-desc' }, M(
+            `从 npm 挑一个比当前 ${local} 更旧的版本回退；下载校验 integrity，安装与重启在退出后进行。`,
+            `Pick an older version than ${local} from npm; verified against integrity, installed after exit.`,
+          )),
+          h('div', { className: 'cs-tb-rb-actions' },
+            h('button', {
+              type: 'button', className: 'cs-tb-btn primary',
+              disabled: rbBusy || !rbPick || !(rbList && rbList.ok),
+              onClick: doRollback,
+            }, rbBusy ? M('处理中…', 'Working…') : M(`回退到 ${rbPick || '…'}`, `Roll back to ${rbPick || '…'}`)),
+            h('button', { type: 'button', className: 'cs-tb-btn', disabled: rbBusy, onClick: loadRollback }, M('重新读取清单', 'Reload list')),
+          ),
+          rbErr ? h('div', { className: 'cs-tb-rb-err' }, rbErr) : null,
+          rbMsg ? h('div', { className: 'cs-tb-rb-msg' }, rbMsg) : null,
+          (() => {
+            const rbp = u.rollback
+            if (!rbp || !rbp.ready || rbp.version === rbPick) return null
+            return h('div', { className: 'cs-tb-rb-note' }, M(
+              `已下载待安装：${rbp.version}（${Math.round((rbp.size || 0) / 1024)} KB，来自 ${rbp.from || '?'}）`,
+              `Downloaded, install pending: ${rbp.version} (${Math.round((rbp.size || 0) / 1024)} KB, from ${rbp.from || '?'})`,
+            ))
+          })(),
+          rbBusy && !rbList
+            ? h('div', { className: 'cs-tb-rb-empty' }, M('正在读取版本清单…', 'Loading version list…'))
+            : shown.length
+              ? h('div', { className: 'cs-tb-rb-grid' }, shown.map((v) =>
+                h('button', {
+                  type: 'button', key: v.version,
+                  className: 'cs-tb-rb-card' + (rbPick === v.version ? ' sel' : ''),
+                  disabled: rbBusy,
+                  onClick: () => setRbPick(v.version),
+                  title: M('点选此版本', 'Select this version'),
+                },
+                  h('span', { className: 'cs-tb-rb-ver' }, v.version),
+                  h('span', { className: 'cs-tb-rb-note-text' }, noteOf(v.version)),
+                  h('span', { className: 'cs-tb-rb-meta' }, [
+                    v.at ? String(v.at).slice(0, 10) : null,
+                    v.unpackedSize ? (v.unpackedSize / 1048576).toFixed(1) + ' MB' : null,
+                  ].filter(Boolean).join(' · '))
+                )
+              ))
+              : h('div', { className: 'cs-tb-rb-empty' }, rbErr || M('没有可回退的更旧版本', 'No older version available')),
+          more > 0
+            ? h('button', {
+              type: 'button', className: 'cs-tb-rb-more', disabled: rbBusy,
+              onClick: () => setRbVisible((n) => n + 4),
+            }, M(`加载更多（还有 ${more} 个）`, `Load more (${more} left)`))
+            : null,
+          h('div', { className: 'cs-tb-rb-note' }, M(
+            '回退前整份备份当前插件到 backups\\plugin-<版本>-<时间戳>，退错可从「还原备份」撤回；profile 依赖版本一并写回，避免下次拉取又装成新版。',
+            'Backs up the current plugin before rollback; reversible via Restore backup. The profile dependency is rewritten too, so the next pull will not reinstall the newer build.',
+          )),
         )
       })()
 
@@ -3264,6 +3435,18 @@ window.__ModuleLoader__.load({
       // 「高级开关」改成页头右上角的固定入口 + 弹窗（0.4.28）：不再占页面分区，
       // 只有 showToggles 为真时才挂载弹窗（未打开就不发 /config-sync/toggles 请求）。
       const togglesModal = showToggles ? h(TogglesCard, { onClose: () => setShowToggles(false) }) : null
+      // 插件更新弹窗：原「自动化与插件更新」区里的 updCard 整块搬进来，功能一件不少
+      const updateModal = showUpdate
+        ? h('div', { className: 'cs-tb-modal', onClick: (e) => { if (e.target.classList && e.target.classList.contains('cs-tb-modal')) setShowUpdate(false) } },
+            h('div', { className: 'cs-tb-modal-panel' },
+              h('div', { className: 'cs-tb-modal-head' },
+                h('span', null, M('插件更新', 'Plugin update')),
+                h('button', { type: 'button', className: 'cs-tb-modal-x', onClick: () => setShowUpdate(false) }, '×')),
+              h('div', { className: 'cs-tb-modal-body' },
+                updCard,
+                h('div', { className: 'cs-tb-rb-sep' }, M('版本回退', 'Version rollback')),
+                rollbackCard)))
+        : null
       // 「本机路径」与「问题反馈」自己持有数据（roots 文件是本机私有，feedback 在仓库里）
       // 这一区平时不进页面：只有标题行的按钮被点开才渲染。
       // 两类都算告警（待确认路径 / 被覆盖的配置），数量挂在按钮上；根外绝对路径清单 0.4.32 起移除。
@@ -3280,12 +3463,12 @@ window.__ModuleLoader__.load({
         h('div', { style: S.pageHeaderWrap },
           h('div', { style: S.pageHeaderInner },
             h('div', { style: S.pageHeader },
-            h('div', { style: S.pageHeaderMain },
               h('div', { style: S.eyebrow },
                 h('span', { style: S.eyebrowText }, M('DSH 插件 · 配置同步', 'DSH PLUGIN · CONFIG SYNC')),
                 h('span', { style: S.eyebrowRule }, null),
                 h('span', { style: S.eyebrowTag }, 'v' + ((data && data.version && data.version.local) || '?')),
               ),
+            h('div', { style: S.pageHeaderMain },
               h('div', { style: S.pageTitleRow },
                 h('div', { style: S.pageTitle }, M('配置同步', 'Config Sync')),
                 h('div', { style: S.badgeGroup },
@@ -3314,33 +3497,48 @@ window.__ModuleLoader__.load({
                 M('配置在本机、仓库、云端之间流转。改完立即生效；写回与还原在退出客户端后执行。',
                   'Configs flow between this machine, the repo and the cloud. Edits apply at once; write-back and restore run after the client quits.')),
             ),
-            h('div', { style: S.headerActions },
-              // 「高级开关」固定入口：页头在滚动区之外，滚动时它始终停在右上角。
-              // 有改动过的项时带数字，一眼能看出「策略被调过」。
-              h('button', {
-                type: 'button',
-                style: S.btn,
-                title: M('打开高级开关（8 类 42 项，可随同步到另一台机器）', 'Open advanced toggles (8 groups, 42 switches, syncable to the other machine)'),
-                onClick: () => setShowToggles(true),
-              }, M('高级开关', 'Toggles')),
-              // 「本机路径」区唯一的入口：平时普通按钮，只有根外路径/被覆盖这两类告警才变橙并带数字
-              h('button', {
-                type: 'button',
-                style: (!showRoots && lpAlert > 0)
-                  ? { ...S.btn, color: 'var(--dsw-alias-state-warn-primary)', borderColor: 'var(--dsw-alias-state-warn-primary)' }
-                  : S.btn,
-                title: (!showRoots && lpAlert > 0)
-                  ? M('本机路径有告警（根外路径 / 被覆盖的配置）', 'Local paths need attention (outside-root paths / overwritten configs)')
-                  : M('查看本机路径与占位符的对照', 'Show local paths and their placeholders'),
-                onClick: () => setShowRoots((v) => !v),
-              },
-                showRoots
-                  ? M('收起本机路径', 'Hide local paths')
-                  : (lpAlert > 0
-                    ? M(`本机路径 · ${lpAlert} 项告警`, `Local paths · ${lpAlert} alert(s)`)
-                    : M('本机路径', 'Local paths'))),
-              h('button', { type: 'button', style: S.btn, disabled: busy, onClick: doRefresh },
-                busy ? M('检测中…', 'Checking…') : M('重新检测', 'Re-check')),
+            h('div', { style: S.tbWrap },
+              h('div', { className: 'cs-tb-bar' },
+                h('div', { className: 'cs-tb-icons' },
+                  h('button', { type: 'button', className: 'cs-tb-icon' + ((!showRoots && lpAlert > 0) ? ' alert' : ''),
+                    title: lpAlert > 0 ? M(`本机路径 · ${lpAlert} 项告警（根外路径 / 被覆盖的配置）`, `Local paths · ${lpAlert} alert(s) (outside-root / overwritten)`) : M('查看本机路径与占位符的对照', 'Show local paths and their placeholders'),
+                    onClick: () => setShowRoots((v) => !v) }, tbSvg.paths),
+                  h('button', { type: 'button', className: 'cs-tb-icon', disabled: busy,
+                    title: M('重新检测', 'Re-check'), onClick: doRefresh }, tbSvg.refresh),
+                  h('button', { type: 'button', className: 'cs-tb-icon',
+                    title: M('打开高级开关（8 类 42 项，可随同步到另一台机器）', 'Open advanced toggles (8 groups, 42 switches, syncable to the other machine)'),
+                    onClick: () => setShowToggles(true) }, tbSvg.gear),
+                  h('button', {
+                    type: 'button',
+                    // 已是最新 / 检查中时不加点、不加状态色，跟其它三个图标按钮一个样；
+                    // 只有需要用户注意的状态（有更新/待重启/失败）才用点和颜色提醒。
+                    className: 'cs-tb-icon' + (updState === 'update' ? ' update' : (updState === 'pending' || updState === 'error') ? ' ' + updState : ''),
+                    title: updTip, onClick: () => { setShowUpdate(true); if (!rbList) loadRollback() } },
+                    (updState === 'ok' || updState === 'idle') ? null : h('span', { className: 'cs-tb-dot ' + updState }), tbSvg.down,
+                    h('span', { className: 'cs-tb-tip' }, updTip)),
+                ),
+                h('span', { className: 'cs-tb-divider' }),
+                h('div', { className: 'cs-tb-switches' },
+                  h('label', { className: 'cs-tb-switch' + ((tbAuto.pull === true) ? ' on' : ''), title: M('启动时自动拉取', 'Pull on startup') },
+                    h('input', { type: 'checkbox', checked: tbAuto.pull === true, disabled: Boolean(tbBusy), onChange: (e) => tbSave('autoPull', e.target.checked) }),
+                    h('span', { className: 'cs-tb-label' }, M('自动拉取', 'Auto pull')),
+                    h('span', { className: 'cs-tb-track' })),
+                  h('label', { className: 'cs-tb-switch' + ((tbAuto.push === true) ? ' on' : ''), title: M('退出时自动推送', 'Push on exit') },
+                    h('input', { type: 'checkbox', checked: tbAuto.push === true, disabled: Boolean(tbBusy), onChange: (e) => tbSave('autoPush', e.target.checked) }),
+                    h('span', { className: 'cs-tb-label' }, M('自动推送', 'Auto push')),
+                    h('span', { className: 'cs-tb-track' })),
+                ),
+                h('span', { className: 'cs-tb-divider' }),
+                h('div', { className: 'cs-tb-actions' },
+                  h('button', { type: 'button', className: 'cs-tb-btn primary', disabled: Boolean(tbBusy) || tbRepo.pullAllowed !== true,
+                    title: tbRepo.pullAllowed === true ? '' : M('云端还是空的：没有内容可拉，先初始化推送', 'The cloud is still empty — initialize push first'),
+                    onClick: () => tbAct('pull-now') }, tbSvg.down, M('拉取', 'Pull')),
+                  h('button', { type: 'button', className: 'cs-tb-btn primary', disabled: Boolean(tbBusy) || tbRepo.pushAllowed !== true,
+                    title: tbRepo.pushAllowed === true ? '' : M('云端已有内容：本机还是空的，先拉取', 'The cloud already has content — pull first'),
+                    onClick: () => tbAct('push-now') }, tbSvg.up, M('推送', 'Push')),
+                  tbAuto.pending ? h('button', { type: 'button', className: 'cs-tb-btn danger', disabled: Boolean(tbBusy), onClick: () => tbAct('cancel') }, M('取消', 'Cancel')) : null,
+                ),
+              ),
             ),
             h('div', { style: { display: 'flex', gap: '0', flexWrap: 'wrap', width: '100%', borderTop: '1px solid var(--dsw-alias-border-l1)', paddingTop: '4px' } },
               [
@@ -3348,8 +3546,7 @@ window.__ModuleLoader__.load({
                 ...(conflictCard ? [['conflict', M('同步冲突', 'Sync conflicts')]] : []),
                 ...(showRoots ? [['roots', M('本机路径', 'Local paths')]] : []),
                 ['targets', M('同步目标', 'Targets')],
-                // 导航文案与 Section 标题口径对齐：key 仍是滚动锚点，只改显示标签，不改功能分组。
-                ['automation', M('自动化与插件更新', 'Automation & plugin update')],
+
                 ['restore', M('还原备份', 'Restore backup')],
                 ['scope', M('同步内容', 'Sync content')],
                 ['extra', M('插件数据与额外路径', 'Plugin data & extra paths')],
@@ -3408,7 +3605,6 @@ window.__ModuleLoader__.load({
             : null,
           Section(M('本机路径', 'Local paths'), M('每台机器确认一次即可：仓库里用占位符，落地时按这里展开', 'Confirm once per machine: the repo stores placeholders, expanded with these paths'), [rootsCard], 'roots'),
           Section(M('同步目标', 'Sync targets'), M('仓库与远端都是本机设置，改完即生效', 'Repo and remote are local settings, applied at once'), [repoCard, remoteCard].filter(Boolean), 'targets'),
-          Section(M('自动化与插件更新', 'Automation & plugin update'), M('退出后自动做什么、插件自己怎么升级', 'What runs automatically after exit, and how the plugin upgrades'), [autoCard, updCard].filter(Boolean), 'automation'),
           Section(M('还原备份', 'Restore backup'), M('点快照 → 确认差异 → 排队还原（退出客户端后执行）', 'Pick a snapshot → confirm the diff → queued restore (runs after the client quits)'), [restoreCard].filter(Boolean), 'restore'),
           Section(M('同步内容', 'Sync content'), M('十二组内容，默认全勾；必需组锁定', 'Twelve groups, all checked; required groups are locked'), [scopeCard], 'scope'),
           Section(M('插件数据与额外路径', 'Plugin data & extra paths'), M('插件自己的配置与数据：默认自动收，可改排除名单与体积上限', 'A plugin\'s own config and data: collected automatically, with editable exclusions and a size cap'), [extraCard], 'extra'),
@@ -3421,6 +3617,7 @@ window.__ModuleLoader__.load({
         ),
         // 弹窗挂在滚动区之外（position: fixed 铺满可视区），这样滚动页面时它不会跟着动
         togglesModal,
+        updateModal,
       )
     }
 

@@ -270,23 +270,21 @@ try {
     !source.includes('个文件 · ${size(s.bytes)}'),
     '仍在列表里渲染体积')
   // ---- 0.4.29 版本回退：接线断言（schema 无关，纯 client.js 结构）----
-  check('版本回退：按钮挂在「插件更新」卡、与「检查更新」同一排',
-    source.includes("M('版本回退', 'Version rollback')") && /onClick: checkUpdateNow[\s\S]{0,900}onClick: toggleRollback/.test(source),
-    '找不到「版本回退」按钮或它不在更新按钮排里')
-  check('版本回退：列表按需拉取（点开才请求，不在面板打开时白等一次网络）',
-    source.includes('const toggleRollback = () => {') && /if \(next && !rbList\) loadRollback\(\)/.test(source),
-    '缺 toggleRollback 的按需加载')
+  check('版本回退：独立分区直接展示、打开弹窗即加载清单',
+    source.includes('cs-tb-rb-sep') && source.includes('cs-tb-rb-grid') && source.includes('rollbackCard')
+    && source.includes('if (!rbList) loadRollback()'),
+    '找不到直接展示的版本回退分区或自动加载接线')
   check('版本回退：下载与安装分两步（先 rollback-prepare 校验，再 rollback 排队退出）',
     source.includes("action: 'rollback-prepare'") && source.includes("action: 'rollback'")
     && source.indexOf("action: 'rollback-prepare'") < source.indexOf("action: 'rollback', version: rbPick"),
     '两步顺序不对或缺其中一步')
   check('版本回退：界面明确写了「回退前先备份当前插件」',
-    source.includes('回退前会先把当前插件整份备份'), '缺备份说明')
+    source.includes('回退前整份备份当前插件'), '缺备份说明')
   check('版本回退：已下载待安装的旧版包在刷新后仍显示',
     source.includes('已下载待安装：'), '缺 rollback 待安装提示')
-  check('版本回退：列表里每个选项都带版本号与日期',
-    /v\.version\}\$\{v\.at \? ` · \$\{String\(v\.at\)\.slice\(0, 10\)\}`/.test(source),
-    '选项文案缺日期')
+  check('版本回退：版本卡片带版本号与日期',
+    source.includes('cs-tb-rb-meta') && source.includes('String(v.at).slice(0, 10)'),
+    '版本卡片缺日期')
   // ---- 0.4.31 通用插件开关来源标注 + 自定义 dataDir 说明 ----
   check('通用插件开关：source=plugin-toggle-registry.json 的项带「来自插件声明」灰标',
     source.includes("t.source === 'plugin-toggle-registry.json'")
