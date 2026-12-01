@@ -7,6 +7,6 @@
   "notes": "0.4.38：插件更新说明增加「跨版本」展示——从当前版本升级到目标版本时，把中间跨越的每个版本及其发布说明一并列出（此前只显示目标版本一条）。\n\n1) 版本说明字典与 noteOf() 提到共享作用域，升级说明与版本回退复用同一份，口径一致；补 0.4.35/0.4.36/0.4.37 三条说明。\n2) 新增 verCmp() 按数字段比较版本，过滤 (当前, 目标) 区间按新→旧排序，不含两端。\n3) 新增 .cs-tb-cross 区块（虚线分隔、等宽版本号）放在目标版本完整说明上方，标题显示「本次跨越 N 个版本」。\n\n实测：从 0.4.30 升级到 0.4.35 正确列出 0.4.34/33/32/31 共 4 版；clientcheck X=0；selftest OK=451/X=0；node --check 四项通过。纯展示改动，同步功能零改动。",
   "notesEn": "0.4.38: Update notes now show cross-version changes — when upgrading, list every version in between with its release note (previously only the target version showed).\n\n1) Version-notes dictionary and noteOf() moved to shared scope, reused by both update notes and rollback; added 0.4.35/0.4.36/0.4.37 notes.\n2) Added verCmp() for numeric version comparison to filter the (current, target) range, newest-first, excluding both ends.\n3) Added a .cs-tb-cross block (dashed divider, monospace version) above the target version notes, titled \"N version(s) in between\".\n\nVerified: upgrading 0.4.30 -> 0.4.35 lists 0.4.34/33/32/31 (4 versions); clientcheck X=0; selftest OK=451/X=0; node --check all pass. Display-only change, sync functionality untouched.",
   "minClient": "0.2.2-rc.2",
-  "npmSha256": "84756b9fd8c53ff0d68ce13c3f315a46b834135affb84cab23ff2f8ecefad704",
-  "npmBytes": 531910
+  "npmSha256": "e4bb974877a2e84812338d8478d30f94b42dea4a413211658ca6082bbae7ee5b",
+  "npmBytes": 533006
 }
