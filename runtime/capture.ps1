@@ -340,7 +340,7 @@ function Sync-WorkspaceCapture {
     if ($bundleFirst -or ($bundleState.IsBundle -and $bundleState.Changed)) {
       $bm = Sync-BundleSlot $RepoRoot $e.Slot $srcRoot $DshHome $T
       if ($bm) {
-        Say ('  已打包工作区「{0}」：{1} 个包 / {2} 个文件（缓存命中 {3}，{4}ms）' -f $e.Title, @($bm.Packages).Count, $bm.ReusedFiles + $bm.ChangedFiles, $bm.ReusedFiles, $bm.ElapsedMs)
+        Say ('  已打包工作区「{0}」：{1} 个包 / {2} 个文件（缓存命中 {3}，{4}ms）' -f ($e.Title), (@($bm.Packages).Count), ($bm.ReusedFiles + $bm.ChangedFiles), ($bm.ReusedFiles), ($bm.ElapsedMs))
         $changed.Add(('workspace/bundles/{0}（bundle 包，{1} 个）' -f $e.Slot, @($bm.Packages).Count)) | Out-Null
         if (Test-SyncToggle $T 'bundle.autoRelease') {
           $gone = Set-BundleSlotActive $RepoRoot $e.Slot ''

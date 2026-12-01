@@ -1,12 +1,10 @@
 {
-  "version": "0.4.44",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.44/dsh-config-sync-plugin-0.4.44.tgz",
+  "version": "0.4.45",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.45/dsh-config-sync-plugin-0.4.45.tgz",
   "releasedAt": "2026-12-01",
-  "notes": "0.4.44 重新打包发布：与 0.4.43 同一份中文路径打包修复（bundle 不再用 tar -T 清单，改 stage 内硬链接后 tar -czf . 打整目录，解包侧跳过 ./ 首条目），单独发一版确保更新链路上的机器都能通过正常版本更新拿到完整修复，而不是靠就地补丁。同步语义零改动。实测：selftest 全绿、clientcheck 全通过、8 个 ps1 BOM+语法全 OK、三处 runtime 逐字节一致。",
-  "notesEn": "0.4.44 repackaged release: same Chinese-path bundle fix as 0.4.43 (bundle no longer uses a tar -T list file; it hardlinks the slice into a stage dir and runs tar -czf . on the whole dir, unpack side skips the ./ first entry). Published as a fresh version so every machine gets the complete fix through the normal update path instead of an in-place patch. Sync semantics unchanged. Verified: selftest all green, clientcheck all pass, 8 ps1 BOM+syntax OK, three runtime copies byte-identical.",
+  "notes": "0.4.45 修复 bundle 工作区重打包时的一行字符串格式化崩溃。capture.ps1:343 打印打包统计时，`$bm.ReusedFiles + $bm.ChangedFiles` 未加括号，PowerShell 把 `+` 与 `-f` 参数逗号列表解析冲突，抛「在设置字符串格式时出错: 索引必须小于参数列表的大小」，中断整轮 capture/push。工作区文件指纹变化触发重打包时才走到这行（本次是 dsh-windows-mcp 工具链文件更新触发），故 0.4.40–0.4.44 一直潜伏未被发现。修复：5 个 `-f` 参数全部加括号。与 tar 中文路径修复（0.4.43/0.4.44）无关，那个已验证有效。纯 bug 修复，同步语义零改动。实测：selftest 全绿、_verify-generic 19/19、三处 runtime 逐字节一致、语法 0 错误。",
+  "notesEn": "0.4.45 fix for a string-format crash during bundle workspace repackaging. In capture.ps1:343 the bundle stats line had `$bm.ReusedFiles + $bm.ChangedFiles` without parentheses; PowerShell parsed the `+` against the -f argument list and threw \"index must be less than the size of the argument list\", aborting the whole capture/push. It only runs when a workspace fingerprint changes and triggers a repack (this time dsh-windows-mcp toolchain files changed), so it stayed latent in 0.4.40-0.4.44. Fix: parenthesise all five -f arguments. Unrelated to the tar Chinese-path fix (0.4.43/0.4.44), which is verified working. Bug fix only, sync semantics unchanged. Verified: selftest all green, _verify-generic 19/19, three runtime copies byte-identical, syntax 0 errors.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 559857,
-  "sha256": "6fc9f2e52861c4440768dea32ccb8ceabe8297a48f78a1725e9547cc3bd697df",
-  "npmSha256": "2a50017968dd3143c35aa6fa78b565889839c728288c92523f71abd7c5881d9a",
-  "npmBytes": 547562
+  "tgzBytes": 559879,
+  "sha256": "44993dacff3cdaef2537fbb0420b839c3286ebfabc47f77b227bf1f706f62437"
 }
