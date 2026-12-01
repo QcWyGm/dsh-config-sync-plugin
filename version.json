@@ -6,5 +6,7 @@
   "releasedAt": "2026-12-01",
   "notes": "0.4.43 修复中文路径导致推送失败。旧版 bundle 打包用 tar -T 清单文件，Windows tar.exe 按系统 locale 解码 UTF-8 清单失败（DSH破甲 工作区的 10 个中文文件名触发），抛 \"Can't convert a path to a wchar_t string\" 中断整轮 capture/push。改为 stage 内硬链接当前分片文件后直接 tar -czf <pkg> . 打整个目录，绕开清单编码；解包侧配套跳过 ./ 首条目。纯 bug 修复。实测：selftest 全绿（含新增的「不用 tar -T 清单」断言）、clientcheck 全通过。改动文件仅 runtime/dsh-bundle.ps1。",
   "notesEn": "0.4.43 fix for push failures on Chinese paths. The old bundle packer used a tar -T list file; Windows tar.exe decoded the UTF-8 list with the system locale and failed on Chinese filenames (10 files in the DSH破甲 workspace), throwing \"Can't convert a path to a wchar_t string\" and aborting the whole capture/push. It now hardlinks the current slice into a stage dir and runs tar -czf <pkg> . on the whole dir, bypassing list encoding; the unpack side skips the ./ first entry. Bug fix only. Verified: selftest all green (incl. new \"no tar -T list\" assertion), clientcheck all pass. Only runtime/dsh-bundle.ps1 changed.",
-  "minClient": "0.2.2-rc.2"
+  "minClient": "0.2.2-rc.2",
+  "npmSha256": "ebb7547f3393ed338f6baec669df20280e3196a83bc223e681a61d7244780a55",
+  "npmBytes": 547553
 }
