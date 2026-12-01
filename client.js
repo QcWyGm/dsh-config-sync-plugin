@@ -170,6 +170,13 @@ window.__ModuleLoader__.load({
       '.cs-tb-rb-note{font-size:11px;line-height:1.6;color:var(--dsw-alias-label-tertiary);padding:8px 10px;border-radius:8px;background:var(--dsw-alias-settings-card-fill)}',
       '.cs-tb-rb-err{font-size:11.5px;color:var(--dsw-alias-state-error-primary)}',
       '.cs-tb-rb-msg{font-size:11.5px;color:var(--dsw-alias-state-success-primary)}',
+      '.cs-tb-notes{margin-top:12px;padding:12px 14px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-settings-card-fill)}',
+      '.cs-tb-notes-title{font-family:var(--cs-font-display);font-size:12px;font-weight:600;color:var(--dsw-alias-label-primary);margin-bottom:8px;letter-spacing:.2px}',
+      '.cs-tb-notes-body{display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto;padding-right:4px}',
+      '.cs-tb-notes-h{font-size:11.5px;font-weight:600;color:hsl(var(--cs-brand));margin-top:2px}',
+      '.cs-tb-notes-li{display:flex;gap:8px;align-items:flex-start;font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-secondary)}',
+      '.cs-tb-notes-mark{flex:0 0 auto;min-width:16px;font-family:var(--cs-font-mono);color:hsl(var(--cs-brand));font-weight:600}',
+      '.cs-tb-notes-p{font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);padding-left:2px}',
       '@media(max-width:1180px){.cs-tb-bar{flex-wrap:wrap;justify-content:flex-end}}'
     ].join('\n')
 
@@ -3084,6 +3091,26 @@ window.__ModuleLoader__.load({
         const failed = !has && u.ok === false && !restartRequired
         const kind = (restartRequired || preparedReady || has) ? 'warn' : (failed ? 'error' : 'ok')
         const notesText = (u.remote && (langIsZh() ? (u.remote.notes || u.remote.notesEn) : (u.remote.notesEn || u.remote.notes))) || ''
+        // 更新说明排版：notes 是带换行/「1)」「-」列表的多段文本，逐行拆开渲染，
+        // 别再拼进一行（那样 \n 和列表全挤成一团，看不出层次）。
+        const noteLines = notesText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+        const isBullet = (s) => /^([-*•]|\d+[.)])\s+/.test(s) || /^##\s+/.test(s)
+        const renderNotes = noteLines.length
+          ? h('div', { className: 'cs-tb-notes' },
+            h('div', { className: 'cs-tb-notes-title' }, M('更新内容', "What's new")),
+            h('div', { className: 'cs-tb-notes-body' }, noteLines.map((line, i) => {
+              if (/^##\s+/.test(line)) {
+                return h('div', { key: i, className: 'cs-tb-notes-h' }, line.replace(/^##\s+/, ''))
+              }
+              const bullet = line.match(/^([-*•]|\d+[.)])\s+(.*)$/)
+              if (bullet) {
+                return h('div', { key: i, className: 'cs-tb-notes-li' },
+                  h('span', { className: 'cs-tb-notes-mark' }, /^\d/.test(bullet[1]) ? bullet[1] : '•'),
+                  h('span', null, bullet[2]))
+              }
+              return h('div', { key: i, className: 'cs-tb-notes-p' }, line)
+            })))
+          : null
         // 检查失败时把每个源的失败原因摆出来，别只给一句 aborted
         const badSources = (Array.isArray(u.sources) ? u.sources : []).filter((x) => x && x.ok === false)
         const sourceNote = badSources.length
@@ -3111,8 +3138,8 @@ window.__ModuleLoader__.load({
             )
             : (has
               ? M(
-                `当前 ${local} → 可更新到 ${remote}${notesText ? ` · ${notesText}` : ''}`,
-                `Current ${local} → can update to ${remote}${notesText ? ` · ${notesText}` : ''}`,
+                `当前 ${local} → 可更新到 ${remote}`,
+                `Current ${local} → can update to ${remote}`,
               )
               : (failed
                 ? M(`读不到更新清单：${u.error || '未知原因'}${sourceNote}`, `Cannot read the manifest: ${u.error || 'unknown reason'}${sourceNote}`)
@@ -3144,6 +3171,7 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('div', { style: S.hint }, text),
+          has ? renderNotes : null,
           updEdit
             ? h('div', null,
               h('div', { style: S.kvRow },
