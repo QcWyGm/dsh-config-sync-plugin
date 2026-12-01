@@ -2219,6 +2219,13 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
   check('index.js status 暴露 bundleCandidates',
     indexB.includes('bundleCandidates:') && indexB.includes('scanBundleCandidates'),
     'index.js: 缺 bundleCandidates 数据源')
+  // 0.4.42：候选扫描性能——进面板 slow 元凶是每次递归 statSync 6.7 万文件（实测 ~2 秒）。
+  check('index.js 候选扫描有 5 分钟结果缓存（避免进面板每次全量扫描）',
+    indexB.includes('bundleCandidatesCache') && indexB.includes('BUNDLE_SCAN_TTL') && /bundleCandidatesCache\.at < BUNDLE_SCAN_TTL/.test(indexB),
+    'index.js: 候选扫描无内存缓存')
+  check('index.js 候选扫描优先读 bundle 缓存索引（0 扫描拿文件数/字节）',
+    indexB.includes('config-sync-bundle-cache.json') && /cacheIndex\[slot\]/.test(indexB) && indexB.includes('scanBundleCandidates(repo, minFiles, dshHome)'),
+    'index.js: 候选扫描未用缓存索引或未传 dshHome')
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

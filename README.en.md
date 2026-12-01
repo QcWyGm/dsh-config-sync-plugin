@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.41** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.42** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -24,6 +24,9 @@ Large rarely-changing small-file trees now use a local cache index + content-add
 ### 0.4.41 Cross-machine session hidden-state consistency (this update)
 
 Fix hidden-state divergence after pull: hiding and unhiding now both propagate. Hidden state is repo-authoritative, keeping only local-only sessions hidden; session content untouched.
+### 0.4.42 Faster panel status loading (this update)
+
+Opening the config-sync panel no longer waits seconds: candidate scanning now reads the cache index plus a 5-minute result cache; cold 2058ms->113ms (18x), warm 0ms. Performance only, sync semantics untouched.
 ## In one sentence
 
 It syncs your local **conversations, skills, plugin settings, and workspace visibility** across machines through a **local Git repo → cloud Git repo**. What you do in the panel is a *health check and a queue*; the actual disk writes, pushes, and restores run after the client exits, driven by `runtime\post-exit.ps1`.
@@ -43,7 +46,7 @@ There are two entry points: a full panel behind one line in the left sidebar, an
 
 | Method | Command / entry | Notes |
 |---|---|---|
-| npm | `npm i dsh-config-sync-plugin` | Or add `"dsh-config-sync-plugin": "^0.4.41"` to your profile's `package.json` and run `pnpm i` |
+| npm | `npm i dsh-config-sync-plugin` | Or add `"dsh-config-sync-plugin": "^0.4.42"` to your profile's `package.json` and run `pnpm i` |
 | Plugin market | Client → Plugins → Discover, search "配置同步" | Uses the git commit registered in the repo-root `market-index.json` |
 | Offline tgz | `releases\dsh-config-sync-plugin-<ver>.tgz` | GitHub Release asset, for air-gapped machines; the panel's "download update" pulls the same artifact |
 

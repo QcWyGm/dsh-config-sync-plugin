@@ -956,35 +956,72 @@ function canPull(phase, remoteFiles) {
  *   many-static = 文件数 ≥ minFiles
  * 只统计一层 slot 目录的文件总数，不递归哈希，开销 = 一次目录遍历。
  */
-function scanBundleCandidates(repo, minFiles = 2000) {
+// 0.4.42 性能：候选扫描结果内存缓存 5 分钟。inspect() 每次进面板都会调，
+// 而递归 statSync 6.7 万文件实测 ~2 秒 —— 面板进入慢的元凶。缓存期间直接复用。
+let bundleCandidatesCache = { at: 0, data: [] }
+const BUNDLE_SCAN_TTL = 300000
+
+function scanBundleCandidates(repo, minFiles = 2000, dshHome = '') {
   if (!repo) return []
+  const now = Date.now()
+  if (bundleCandidatesCache.data.length && now - bundleCandidatesCache.at < BUNDLE_SCAN_TTL) return bundleCandidatesCache.data
   const wsDir = join(repo, 'workspace')
   let slots = []
-  try { slots = readdirSync(wsDir, { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name) } catch { return [] }
+  try { slots = readdirSync(wsDir, { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== 'bundles').map(d => d.name) } catch { return [] }
   const structureMarkers = ['pyproject.toml', 'package.json', 'requirements.txt', 'site-packages', 'exploitdb', 'toolchain', 'vendor', 'node_modules']
+
+  // 数据源1（最快 0 扫描）：bundle 缓存索引 <DshHome>\config-sync-bundle-cache.json 记录了每个 slot 的
+  // { files:{rel:{size,mtime,sha}}, fingerprint }。直接读它的条目数/字节和，不再遍历磁盘。
+  const cacheIndex = {}
+  if (dshHome) {
+    try {
+      const p = join(dshHome, 'config-sync-bundle-cache.json')
+      const j = JSON.parse(readFileSync(p, 'utf8'))
+      for (const [k, v] of Object.entries(j)) {
+        const fs2 = v && v.files ? Object.values(v.files) : []
+        let bytes = 0
+        for (const f of fs2) bytes += Number(f && f.size) || 0
+        cacheIndex[k] = { files: fs2.length, bytes }
+      }
+    } catch { }
+  }
+
   const out = []
   for (const slot of slots) {
-    let files = 0, bytes = 0, hasMarker = false
-    const walk = (dir, depth) => {
-      if (depth > 8) return
-      let es
-      try { es = readdirSync(dir, { withFileTypes: true }) } catch { return }
-      for (const e of es) {
-        const full = join(dir, e.name)
-        if (e.isDirectory()) {
-          if (structureMarkers.some(m => e.name === m || e.name.includes(m))) hasMarker = true
-          walk(full, depth + 1)
-        } else if (e.isFile()) {
-          files++
-          try { bytes += statSync(full).size } catch { }
+    let files = 0, bytes = 0, hasMarker = false, fromCache = false
+    if (cacheIndex[slot]) {
+      // 缓存索引里有过这个 slot：用它的文件数/字节；目录结构标记从顶层目录名快速判断。
+      files = cacheIndex[slot].files
+      bytes = cacheIndex[slot].bytes
+      hasMarker = structureMarkers.some(m => slot === m || slot.includes(m))
+      fromCache = true
+    }
+    if (!fromCache) {
+      // 缓存没有：早退扫描。数到 minFiles 即停，且只对早退范围内 statSync（不再数完 5 万文件）。
+      const walk = (dir, depth) => {
+        if (depth > 8) return
+        let es
+        try { es = readdirSync(dir, { withFileTypes: true }) } catch { return }
+        for (const e of es) {
+          const full = join(dir, e.name)
+          if (e.isDirectory()) {
+            if (structureMarkers.some(m => e.name === m || e.name.includes(m))) hasMarker = true
+            walk(full, depth + 1)
+          } else if (e.isFile()) {
+            files++
+            try { bytes += statSync(full).size } catch { }
+          }
+          if (files >= minFiles && !hasMarker) return
         }
       }
+      walk(join(wsDir, slot), 0)
     }
-    walk(join(wsDir, slot), 0)
     const reason = hasMarker ? 'structure' : (files >= minFiles ? 'many-static' : '')
     if (reason) out.push({ slot, files, bytes, reason, mb: Math.round(bytes / 1048576 * 10) / 10 })
   }
-  return out.sort((a, b) => b.bytes - a.bytes)
+  const result = out.sort((a, b) => b.bytes - a.bytes)
+  bundleCandidatesCache = { at: now, data: result }
+  return result
 }
 
 async function inspect(config) {
@@ -1189,7 +1226,7 @@ async function inspect(config) {
         const tv = readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))
         if (tv['bundle.enabled'] === false) return []
         const minFiles = Number(tv['bundle.minFiles']) || 2000
-        return scanBundleCandidates(repo, minFiles)
+        return scanBundleCandidates(repo, minFiles, dshHome)
       } catch { return [] }
     })(),
     advice,
