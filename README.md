@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.40** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.41** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -24,6 +24,9 @@
 ### 0.4.40 静态大目录分包（本次更新）
 
 长期不变的超多小文件目录改走本地缓存索引 + 内容寻址分包：日常推送只比一次目录指纹，命中缓存 0 次深哈希，5 万文件推送从分钟级降到秒级。高级开关新增 bundle 分类（含强制分包/排除目录），默认双写不删文件。纯提速，同步语义零改动。
+### 0.4.41 会话隐藏状态跨机一致（本次更新）
+
+修复拉取后两台机器会话隐藏状态不一致：隐藏/取消隐藏现在都能完整传播。隐藏状态改为以仓库为准，仅保留本机独有会话的隐藏；会话内容零改动。
 ## 一句话简介
 
 把本机的**会话、技能、插件配置、工作区显示状态**，经过「本机 Git 仓库 → 云端 Git 仓库」在多台机器之间同步。你在面板里做的是**体检和排队**；真正写盘、推送、还原的动作，在客户端退出后由 `runtime\post-exit.ps1` 触发的脚本执行。
@@ -43,7 +46,7 @@
 
 | 方式 | 命令 / 入口 | 说明 |
 |---|---|---|
-| npm | `npm i dsh-config-sync-plugin` | 也可在 profile 的 `package.json` 写 `"dsh-config-sync-plugin": "^0.4.40"` 后 `pnpm i` |
+| npm | `npm i dsh-config-sync-plugin` | 也可在 profile 的 `package.json` 写 `"dsh-config-sync-plugin": "^0.4.41"` 后 `pnpm i` |
 | 插件市场 | 客户端「插件 → 发现」搜「配置同步」 | 走仓库根 `market-index.json` 登记的 git 提交 |
 | 离线 tgz | `releases\dsh-config-sync-plugin-<ver>.tgz` | GitHub Release 附件，适合内网机器；面板「下载更新」拿的也是它 |
 

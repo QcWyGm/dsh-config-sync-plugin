@@ -1975,6 +1975,19 @@ console.log('== 0.4.23：跨机隐藏对齐（Mnemon/子代理会话同步保留
     && apS3.includes('$allSids += $defaultSids')
     && apS3.includes("$allSids += @($localTable[$id2]['sessionIds'])"), 'apply.ps1')
 }
+console.log('== 0.4.41：会话隐藏状态跨机一致（取消隐藏能传播）==')
+{
+  const apS41 = readFileSync(join(pluginRootSelf, 'runtime', 'apply.ps1'), 'utf8')
+  // 修复前：隐藏状态取「仓库+本机」并集 → A 机取消隐藏后 B 机仍从本机旧值并回去，永远对不上。
+  // 修复后：以仓库为准，只保留本机独有会话（仓库全集里不存在）的隐藏/置顶。
+  check('apply.ps1 隐藏状态不再用「仓库+本机」无条件并集',
+    !apS41.includes('$gArchAll += @($localGlobal[\'archivedSessionIds\']'), 'apply.ps1: 仍是旧并集写法')
+  check('apply.ps1 用仓库会话全集判断本机独有会话（0.4.41 注释）',
+    apS41.includes('$repoSidUniverse') && apS41.includes('$repoWsSidSet') && apS41.includes('0.4.41'), 'apply.ps1: 缺仓库全集判定')
+  check('apply.ps1 本机独有会话才保留隐藏/置顶',
+    /if \(-not \$repoSidUniverse\.ContainsKey\(\$sidU\)\) \{ \$gArchAll \+= \$sidU \}/.test(apS41)
+    && /if \(-not \$repoWsSidSet\.ContainsKey\(\$sidW\)\)/.test(apS41), 'apply.ps1: 独有会话保留逻辑缺失')
+}
 
 console.log('== 0.4.24：Windows-MCP 版本状态 + MCP 连接器真实同步 + 桥行 DSH_HOME token ==')
 {

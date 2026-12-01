@@ -336,16 +336,32 @@ function Sync-WorkspaceApply {
   # 会指向一个被丢掉的 ID，登记表校验不过、工作区列表和会话一起读不出来。
   $localIdSet = @{}
   foreach ($k in @($localTable.Keys)) { $localIdSet[[string]$k] = $true }
-  # 全局归档/置顶会话：取「仓库 + 本机」并集（-ReplaceWorkspaceRegistry 时本机已清空，只剩仓库）
-  # 注意：$null 在管道里会被当成一个元素流过 ForEach-Object，[string]$null 就是 ""，
-  # 于是缺失的字段会变成 @("") 写进 json。"" 不是合法会话 id，这里统一滤掉。
+  # 全局归档/置顶会话（0.4.41 修复跨机隐藏不一致）：
+  #   旧版取「仓库 + 本机」并集，导致隐藏能传到对端、但「取消隐藏」永远传不过去——
+  #   A 机取消隐藏某会话并推送后，B 机拉取时本机旧值又被并回去，两台机器永远对不上。
+  #   正确语义 = 仓库的隐藏集合为准 + 本机独有会话（仓库会话全集里根本不存在）的隐藏保留。
+  #   这样：A 隐藏→B 隐藏；A 取消隐藏→B 取消隐藏；B 本机新建、仓库还没有的会话隐藏不丢。
+  #   注意：$null 过 ForEach-Object 会变成 ""，这里统一滤掉，"" 不是合法会话 id。
   $gArchAll = @(); $gPinAll = @()
   if ($mf.global) {
     $gArchAll += @($mf.global.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
     $gPinAll  += @($mf.global.pinnedSessionIds   | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
   }
-  if ($localGlobal.Contains('archivedSessionIds')) { $gArchAll += @($localGlobal['archivedSessionIds'] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
-  if ($localGlobal.Contains('pinnedSessionIds'))   { $gPinAll  += @($localGlobal['pinnedSessionIds']   | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
+  # 仓库会话全集：仓库登记表里出现过的所有会话 id（含隐藏/置顶/普通）。
+  # 判断某 id 是「本机独有」——它不在仓库全集里，才保留本机的隐藏/置顶状态。
+  $repoSidUniverse = @{}
+  foreach ($sidU in @($gArchAll + $gPinAll)) { if ($sidU) { $repoSidUniverse[[string]$sidU] = $true } }
+  foreach ($eU in $plan) { foreach ($sidU in @($eU.SessionIds)) { if ($sidU) { $repoSidUniverse[[string]$sidU] = $true } } }
+  if ($localGlobal.Contains('archivedSessionIds')) {
+    foreach ($sidU in @($localGlobal['archivedSessionIds'] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })) {
+      if (-not $repoSidUniverse.ContainsKey($sidU)) { $gArchAll += $sidU }
+    }
+  }
+  if ($localGlobal.Contains('pinnedSessionIds')) {
+    foreach ($sidU in @($localGlobal['pinnedSessionIds'] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })) {
+      if (-not $repoSidUniverse.ContainsKey($sidU)) { $gPinAll += $sidU }
+    }
+  }
 
   foreach ($e in $plan) {
     # 运行时字段取「仓库 + 本机」并集：既把 A 机历史会话带过来，也不丢 B 机自建会话
@@ -357,14 +373,27 @@ function Sync-WorkspaceApply {
     }
     $repoArch = @($e.ArchivedSessionIds)
     $repoPin  = @($e.PinnedSessionIds)
+    # 仓库该工作区的会话全集（合并本机之前）：用来判断某会话是否「本机独有」。
+    $repoWsSidSet = @{}
+    foreach ($sidW in @($e.SessionIds + $e.ArchivedSessionIds + $e.PinnedSessionIds)) { if ($sidW) { $repoWsSidSet[[string]$sidW] = $true } }
     $created = $e.CreatedAt; $updated = $e.UpdatedAt
     if ($localTable.Contains($e.Id)) {
       $prev = $localTable[$e.Id]
       foreach ($k in @('sessionIds','archivedSessionIds','pinnedSessionIds')) {
         if ($prev.Contains($k)) {
-          if     ($k -eq 'sessionIds')         { $repoSess += @($prev[$k] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
-          elseif ($k -eq 'archivedSessionIds') { $repoArch += @($prev[$k] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
-          else                                  { $repoPin  += @($prev[$k] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
+          if ($k -eq 'sessionIds') {
+            # 会话 id 仍取并集：既带 A 机历史会话，也不丢 B 机自建会话（会话是增量数据）。
+            $repoSess += @($prev[$k] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
+          } else {
+            # 0.4.41：隐藏/置顶是「状态」不是「增量」，取消隐藏必须能跨机传播。
+            # 只保留本机独有会话（仓库该工作区会话全集里不存在）的隐藏/置顶；
+            # 仓库里出现过的会话，隐藏状态一律以仓库为准。
+            foreach ($sidW in @($prev[$k] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })) {
+              if (-not $repoWsSidSet.ContainsKey($sidW)) {
+                if ($k -eq 'archivedSessionIds') { $repoArch += $sidW } else { $repoPin += $sidW }
+              }
+            }
+          }
         }
       }
       if ($prev.Contains('createdAt')) { $created = [string]$prev['createdAt'] }
