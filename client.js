@@ -185,6 +185,11 @@ window.__ModuleLoader__.load({
       '.cs-tb-notes-li{display:flex;gap:8px;align-items:flex-start;font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-secondary)}',
       '.cs-tb-notes-mark{flex:0 0 auto;min-width:16px;font-family:var(--cs-font-mono);color:hsl(var(--cs-brand));font-weight:600}',
       '.cs-tb-notes-p{font-size:11.5px;line-height:1.6;color:var(--dsw-alias-label-secondary);padding-left:2px}',
+      '.cs-tb-cross{display:flex;flex-direction:column;gap:4px;margin-bottom:10px;padding-bottom:10px;border-bottom:1px dashed var(--dsw-alias-border-l1)}',
+      '.cs-tb-cross-title{font-size:11px;font-weight:600;color:hsl(var(--cs-brand));letter-spacing:.2px}',
+      '.cs-tb-cross-row{display:flex;gap:10px;align-items:baseline;font-size:11.5px;line-height:1.5}',
+      '.cs-tb-cross-ver{flex:0 0 auto;font-family:var(--cs-font-mono);font-size:11px;font-weight:600;color:var(--dsw-alias-label-primary);min-width:44px}',
+      '.cs-tb-cross-note{color:var(--dsw-alias-label-secondary)}',
       '@media(max-width:1180px){.cs-tb-bar{flex-wrap:wrap;justify-content:flex-end}}'
     ].join('\n')
 
@@ -2722,6 +2727,52 @@ window.__ModuleLoader__.load({
       } catch { return 4 }
     }
 
+    /**
+     * 版本说明字典（取自 GitHub Releases，随插件内置，中英双语）。
+     * npm packument 的 description 每版相同、market-index 只有版本号，真正能解释
+     * "这版改了什么"的只有发布说明。未收录的版本统一显示"历史版本"，不会误导。
+     * 升级说明与版本回退共用这一份，保证两处口径一致。
+     */
+    const VERSION_NOTES = {
+      '0.4.37': ['本机路径弹窗化 + 弹窗去掉卡片特效', 'Local paths dialog + card effects removed'],
+      '0.4.36': ['插件更新说明排版（列表分行）', 'Readable update notes (list layout)'],
+      '0.4.35': ['顶部一体化工具栏 + 版本回退交互重做', 'Header toolbar + version rollback rework'],
+      '0.4.34': ['修复拉取后 runtime memories.json 损坏、技能管理空白', 'Fix corrupted runtime memories.json & blank skills after pull'],
+      '0.4.33': ['修复拉取 0.4.32 后 apply 崩溃自动回滚', 'Fix apply crash & auto-rollback after pulling 0.4.32'],
+      '0.4.32': ['移除路径提示清单 + 大文件快筛提速', 'Drop path-hint list, faster large-file screening'],
+      '0.4.31': ['通用插件开关 + dataDir 发现 + 防爆破', 'Generic plugin toggles, dataDir discovery & guard'],
+      '0.4.30': ['mnemon 同步防爆破 + 4 个细粒度开关', 'mnemon sync hardening + 4 fine-grained toggles'],
+      '0.4.29': ['新增插件版本回退 + 分类跳转条固定', 'Version rollback + sticky section tabs'],
+      '0.4.28': ['长路径不再打死整轮同步', 'Long paths no longer abort the whole sync'],
+      '0.4.27': ['修复跨机同步三处缺陷（版本回退/明细/落地误报）', 'Fix three cross-machine sync defects'],
+      '0.4.26': ['面板视觉重构，纯样式零功能改动', 'Panel visual redesign, style only'],
+      '0.4.25': ['移除 prepare，统一退出后执行', 'Drop prepare, unify post-exit execution'],
+      '0.4.24': ['Windows-MCP 版本状态 + MCP 连接器补全', 'Windows-MCP version state & MCP connectors'],
+      '0.4.23': ['修复多出 MnemonSkills/未命名会话', 'Fix stray MnemonSkills / unnamed sessions'],
+      '0.4.22': ['修复幽灵 default-workspace 条目', 'Fix ghost default-workspace entries'],
+      '0.4.21': ['修复更新安装失败（兼容两种包结构）', 'Fix update install (two package layouts)'],
+      '0.4.20': ['拉取崩溃修复', 'Fix pull crash'],
+      '0.4.19': ['契约单向采纳 + 落地链路加固', 'One-way contract adoption & landing hardening'],
+      '0.4.18': ['修复拉取前置检查过严', 'Relax over-strict pull precheck'],
+      '0.4.17': ['拉取落地加固，工作区/会话纳入必需组', 'Pull landing hardening'],
+      '0.4.16': ['修复跨机拉取后 bundle 解析失败', 'Fix bundle resolution after cross-machine pull'],
+      '0.4.15': ['MCP 连接器同步修复', 'MCP connector sync fix'],
+    }
+    const noteOf = (ver) => {
+      const pair = VERSION_NOTES[String(ver || '')]
+      return pair ? (langIsZh() ? pair[0] : pair[1]) : M('历史版本', 'Historical version')
+    }
+    // 版本号比较：按数字段逐位比，返回 1 / 0 / -1。用于列出 (current, target] 区间的版本。
+    function verCmp(a, b) {
+      const pa = String(a || '').split('.').map((n) => parseInt(n, 10) || 0)
+      const pb = String(b || '').split('.').map((n) => parseInt(n, 10) || 0)
+      for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+        const x = pa[i] || 0, y = pb[i] || 0
+        if (x !== y) return x > y ? 1 : -1
+      }
+      return 0
+    }
+
     function ConfigSyncPanel() {
       const [checking, setChecking] = react.useState(false)
       const [toast, setToast] = react.useState('')
@@ -3102,22 +3153,41 @@ window.__ModuleLoader__.load({
         // 更新说明排版：notes 是带换行/「1)」「-」列表的多段文本，逐行拆开渲染，
         // 别再拼进一行（那样 \n 和列表全挤成一团，看不出层次）。
         const noteLines = notesText.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-        const isBullet = (s) => /^([-*•]|\d+[.)])\s+/.test(s) || /^##\s+/.test(s)
-        const renderNotes = noteLines.length
+        // 中间跨越版本：把 (当前版本, 目标版本) 之间每个版本都列出来，让人知道这次升级
+        // 一共跨了几版、中间都改了什么，而不只看到目标版本一条。目标版本本身有完整
+        // 发布说明（notesText），这里只列严格在中间的版本，按新→旧排。
+        const curVer = (u.local && u.local.version) || ''
+        const tgtVer = (u.remote && u.remote.version) || ''
+        const crossVersions = Object.keys(VERSION_NOTES)
+          .filter((v) => verCmp(v, curVer) > 0 && verCmp(v, tgtVer) < 0)
+          .sort((a, b) => verCmp(b, a))
+        const renderCross = crossVersions.length
+          ? h('div', { className: 'cs-tb-cross' },
+            h('div', { className: 'cs-tb-cross-title' }, M(
+              `本次跨越 ${crossVersions.length} 个版本`,
+              `${crossVersions.length} version(s) in between`)),
+            crossVersions.map((v) => h('div', { key: v, className: 'cs-tb-cross-row' },
+              h('span', { className: 'cs-tb-cross-ver' }, v),
+              h('span', { className: 'cs-tb-cross-note' }, noteOf(v)))))
+          : null
+        const renderNotes = (renderCross || noteLines.length)
           ? h('div', { className: 'cs-tb-notes' },
             h('div', { className: 'cs-tb-notes-title' }, M('更新内容', "What's new")),
-            h('div', { className: 'cs-tb-notes-body' }, noteLines.map((line, i) => {
-              if (/^##\s+/.test(line)) {
-                return h('div', { key: i, className: 'cs-tb-notes-h' }, line.replace(/^##\s+/, ''))
-              }
-              const bullet = line.match(/^([-*•]|\d+[.)])\s+(.*)$/)
-              if (bullet) {
-                return h('div', { key: i, className: 'cs-tb-notes-li' },
-                  h('span', { className: 'cs-tb-notes-mark' }, /^\d/.test(bullet[1]) ? bullet[1] : '•'),
-                  h('span', null, bullet[2]))
-              }
-              return h('div', { key: i, className: 'cs-tb-notes-p' }, line)
-            })))
+            renderCross,
+            noteLines.length
+              ? h('div', { className: 'cs-tb-notes-body' }, noteLines.map((line, i) => {
+                if (/^##\s+/.test(line)) {
+                  return h('div', { key: i, className: 'cs-tb-notes-h' }, line.replace(/^##\s+/, ''))
+                }
+                const bullet = line.match(/^([-*•]|\d+[.)])\s+(.*)$/)
+                if (bullet) {
+                  return h('div', { key: i, className: 'cs-tb-notes-li' },
+                    h('span', { className: 'cs-tb-notes-mark' }, /^\d/.test(bullet[1]) ? bullet[1] : '•'),
+                    h('span', null, bullet[2]))
+                }
+                return h('div', { key: i, className: 'cs-tb-notes-p' }, line)
+              }))
+              : null)
           : null
         // 检查失败时把每个源的失败原因摆出来，别只给一句 aborted
         const badSources = (Array.isArray(u.sources) ? u.sources : []).filter((x) => x && x.ok === false)
@@ -3262,35 +3332,7 @@ window.__ModuleLoader__.load({
         const versions = (rbList && rbList.ok && rbList.versions) || []
         const shown = versions.slice(0, rbVisible)
         const more = versions.length - shown.length
-        // 每个版本的发布说明首句（取自 GitHub Releases，随插件内置）。npm packument 的
-        // description 每版相同、market-index 只有版本号，真正能解释"这版改了什么"的只有发布说明。
-        // 未收录的版本统一显示"历史版本"，不会误导。
-        const VERSION_NOTES = {
-          '0.4.34': ['修复拉取后 runtime memories.json 损坏、技能管理空白', 'Fix corrupted runtime memories.json & blank skills after pull'],
-          '0.4.33': ['修复拉取 0.4.32 后 apply 崩溃自动回滚', 'Fix apply crash & auto-rollback after pulling 0.4.32'],
-          '0.4.32': ['移除路径提示清单 + 大文件快筛提速', 'Drop path-hint list, faster large-file screening'],
-          '0.4.31': ['通用插件开关 + dataDir 发现 + 防爆破', 'Generic plugin toggles, dataDir discovery & guard'],
-          '0.4.30': ['mnemon 同步防爆破 + 4 个细粒度开关', 'mnemon sync hardening + 4 fine-grained toggles'],
-          '0.4.29': ['新增插件版本回退 + 分类跳转条固定', 'Version rollback + sticky section tabs'],
-          '0.4.28': ['长路径不再打死整轮同步', 'Long paths no longer abort the whole sync'],
-          '0.4.27': ['修复跨机同步三处缺陷（版本回退/明细/落地误报）', 'Fix three cross-machine sync defects'],
-          '0.4.26': ['面板视觉重构，纯样式零功能改动', 'Panel visual redesign, style only'],
-          '0.4.25': ['移除 prepare，统一退出后执行', 'Drop prepare, unify post-exit execution'],
-          '0.4.24': ['Windows-MCP 版本状态 + MCP 连接器补全', 'Windows-MCP version state & MCP connectors'],
-          '0.4.23': ['修复多出 MnemonSkills/未命名会话', 'Fix stray MnemonSkills / unnamed sessions'],
-          '0.4.22': ['修复幽灵 default-workspace 条目', 'Fix ghost default-workspace entries'],
-          '0.4.21': ['修复更新安装失败（兼容两种包结构）', 'Fix update install (two package layouts)'],
-          '0.4.20': ['拉取崩溃修复', 'Fix pull crash'],
-          '0.4.19': ['契约单向采纳 + 落地链路加固', 'One-way contract adoption & landing hardening'],
-          '0.4.18': ['修复拉取前置检查过严', 'Relax over-strict pull precheck'],
-          '0.4.17': ['拉取落地加固，工作区/会话纳入必需组', 'Pull landing hardening'],
-          '0.4.16': ['修复跨机拉取后 bundle 解析失败', 'Fix bundle resolution after cross-machine pull'],
-          '0.4.15': ['MCP 连接器同步修复', 'MCP connector sync fix'],
-        }
-        const noteOf = (ver) => {
-          const pair = VERSION_NOTES[ver]
-          return pair ? (langIsZh() ? pair[0] : pair[1]) : M('历史版本', 'Historical version')
-        }
+        // 版本说明字典与 noteOf() 已提到组件共享作用域（升级说明与回退复用同一份）。
         // 回退按钮 + 反馈放到说明下方、网格上方；版本默认列 5 条，其余滚动加载。
         return h('div', { className: 'cs-tb-rb' },
           h('div', { className: 'cs-tb-rb-desc' }, M(
