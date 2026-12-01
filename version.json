@@ -7,6 +7,6 @@
   "notes": "0.4.41：修复「另一台机器拉取后会话隐藏状态不一致」。在 A 机隐藏或取消隐藏会话后推送，B 机拉取现在能完整对齐，包括取消隐藏。\n\n根因：apply.ps1 拉取时把隐藏状态取「仓库 + 本机」并集，隐藏能传到对端，但「取消隐藏」被本机旧值并回去，永远传不过去，两台机器因此长期不一致。\n\n修复：隐藏/置顶状态改为「以仓库为准 + 仅保留本机独有会话（仓库会话全集里根本不存在）的隐藏」。这样：A 隐藏→B 隐藏；A 取消隐藏→B 取消隐藏；B 本机新建、仓库还没有的会话隐藏不丢。会话 id 集合仍取并集（会话是增量数据，不丢对端自建会话）。\n\n实测：6 条语义单测全过（隐藏传播 / 取消隐藏传播 / 本机独有保留，global+每工作区各一组）；selftest 新增 0.4.41 断言 3 条；clientcheck X=0、selftest OK=461/X=0、node --check 四项通过。纯状态同步语义修复，会话内容零改动。",
   "notesEn": "0.4.41: Fix session hidden-state divergence across machines. Hiding or unhiding a session on machine A and pushing now fully syncs to machine B on pull, including unhide.\n\nRoot cause: apply.ps1 merged hidden state as a union of repo + local, so hiding propagated but unhide was always re-added from the stale local value — the two machines never converged.\n\nFix: hidden/pinned state is now repo-authoritative, keeping only local-only sessions (ids absent from the repo session universe) hidden. So: A hides -> B hides; A unhides -> B unhides; B's own not-yet-synced sessions keep their hidden state. Session id sets still use a union (sessions are additive data).\n\nVerified: 6 semantic unit tests pass (hide/unhide propagation + local-only preservation, global and per-workspace); 3 new selftest assertions; clientcheck X=0, selftest OK=461/X=0, node --check all pass. State-semantics fix only, session content untouched.",
   "minClient": "0.2.2-rc.2",
-  "npmSha256": "d3c9b288c241d3e94aab5f250b9f4d2dbd34d002fe09eaa18dbc53911fa17bbe",
-  "npmBytes": 547155
+  "npmSha256": "be10ddecd77110ab61ec39c4d72e2c6774ee87cc7ab4bcd6f3f17bedaae1b118",
+  "npmBytes": 551669
 }
