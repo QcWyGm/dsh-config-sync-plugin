@@ -2,10 +2,13 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.42** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.43** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
+### 0.4.43 Chinese-path bundle fix (this update)
+
+Fix push failing with `tar.exe: Can't convert a path to a wchar_t string`: when a workspace contains Chinese filenames, the old bundle packer used `tar -T <listfile>`, and Windows tar.exe decoded the UTF-8 list with the system locale and failed. It now hardlinks the current slice into a stage dir and runs `tar -czf <pkg> .` on the whole dir, bypassing list encoding entirely; the unpack side skips the `./` first entry accordingly. Chinese-named workspaces such as DSH破甲 no longer abort a push. Bug fix only, sync semantics unchanged.
 ### 0.4.36 Update-notes formatting (this update)
 
 Update notes in "Check for updates" now render as a dedicated block with `##` headings, `1)` list items and paragraphs on separate lines, instead of one squashed line. UI only, no sync changes.

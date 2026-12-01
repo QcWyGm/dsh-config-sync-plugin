@@ -2210,6 +2210,11 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
   check('dsh-bundle.ps1 有 tar-slip 防护与 mtime 还原',
     bundleMod.includes('Get-BundleSafeJoin') && bundleMod.includes("'..'") && bundleMod.includes('Set-BundleUtcTicks') && bundleMod.includes('__bundle_mtimes.json'),
     'dsh-bundle.ps1: 缺路径安全或 mtime 还原')
+  // 0.4.43：中文路径打包崩溃修复 —— 不再用 tar -T 清单（Windows tar.exe 按 locale 解码 UTF-8 列表失败），
+  // 改为在 stage 里硬链接好当前包的文件后直接 tar 整个目录（.）。回归断言盯住这一点。
+  check('dsh-bundle.ps1 不用 tar -T 清单、改为 tar 整个 stage（0.4.43 中文路径修复）',
+    bundleMod.includes('-czf $pkg .') && !bundleMod.includes('-T $listFile'),
+    'dsh-bundle.ps1: 仍是 tar -T 清单法，中文工作区会崩')
   check('capture.ps1 点源 dsh-bundle 且有 bundle 快路径与首次打包分支',
     captureB.includes("'dsh-bundle.ps1'") && captureB.includes('Test-BundleSlotCaptured') && captureB.includes('Sync-BundleSlot') && captureB.includes('$bundleFirst'),
     'capture.ps1: bundle 接线缺失')

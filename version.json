@@ -1,12 +1,10 @@
 {
-  "version": "0.4.42",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.42/dsh-config-sync-plugin-0.4.42.tgz",
-  "tgzBytes": 559782,
-  "sha256": "dc2df2508ed98b3316b24bd65900946385817d5760f6f7bd71c6185b7388d50c",
+  "version": "0.4.43",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.43/dsh-config-sync-plugin-0.4.43.tgz",
+  "tgzBytes": 559839,
+  "sha256": "7f024c1e13ea4cc84d3917d1bb36b839e7f3f2d92209e5d7229e9e0dca98ad87",
   "releasedAt": "2026-12-01",
-  "notes": "0.4.42：配置同步面板状态加载提速。进入面板后要等几秒才刷新，根因是 status 接口里的静态大目录候选扫描每次递归 statSync 6.7 万文件（实测 2058ms）。\n\n修复 scanBundleCandidates 三层优化：\n1) 扫描结果内存缓存 5 分钟，期间进面板直接复用（0ms）；\n2) 优先读 bundle 缓存索引 <DshHome>\\config-sync-bundle-cache.json 拿文件数/字节，不再遍历磁盘；\n3) 缓存未覆盖的目录用早退扫描，数到 minFiles 门槛即停，不再数完 5 万文件。\n\n实测：冷启动 2058ms → 113ms（18×），5 分钟内再进面板 0ms；候选数据准确（DSH破甲 49111 文件 / 208.5MB）。\n\n回归：node --check 四项通过、clientcheck X=0、selftest OK=463/X=0（新增 2 条缓存断言）。纯性能优化，同步语义零改动。",
-  "notesEn": "0.4.42: Faster config-sync panel status. Opening the panel waited several seconds because the status endpoint scanned big-directory candidates by statSync-ing 67k files on every call (2058ms measured).\n\nOptimized scanBundleCandidates in three layers:\n1) in-memory result cache for 5 minutes (0ms on subsequent panel opens);\n2) read the bundle cache index <DshHome>\\config-sync-bundle-cache.json for file counts/bytes instead of walking the disk;\n3) early-exit scanning for uncached slots — stop at the minFiles threshold instead of counting all 50k files.\n\nMeasured: cold 2058ms -> 113ms (18x), 0ms within 5 minutes; candidate data accurate (DSH破甲 49111 files / 208.5MB).\n\nVerified: node --check all pass, clientcheck X=0, selftest OK=463/X=0 (2 new cache assertions). Performance only, sync semantics untouched.",
-  "minClient": "0.2.2-rc.2",
-  "npmSha256": "31043d1a28390054b8b894495fcac0a89d9765d8a35aa153cef1dc0c389412c2",
-  "npmBytes": 552834
+  "notes": "0.4.43 修复中文路径导致推送失败。旧版 bundle 打包用 tar -T 清单文件，Windows tar.exe 按系统 locale 解码 UTF-8 清单失败（DSH破甲 工作区的 10 个中文文件名触发），抛 \"Can't convert a path to a wchar_t string\" 中断整轮 capture/push。改为 stage 内硬链接当前分片文件后直接 tar -czf <pkg> . 打整个目录，绕开清单编码；解包侧配套跳过 ./ 首条目。纯 bug 修复。实测：selftest 全绿（含新增的「不用 tar -T 清单」断言）、clientcheck 全通过。改动文件仅 runtime/dsh-bundle.ps1。",
+  "notesEn": "0.4.43 fix for push failures on Chinese paths. The old bundle packer used a tar -T list file; Windows tar.exe decoded the UTF-8 list with the system locale and failed on Chinese filenames (10 files in the DSH破甲 workspace), throwing \"Can't convert a path to a wchar_t string\" and aborting the whole capture/push. It now hardlinks the current slice into a stage dir and runs tar -czf <pkg> . on the whole dir, bypassing list encoding; the unpack side skips the ./ first entry. Bug fix only. Verified: selftest all green (incl. new \"no tar -T list\" assertion), clientcheck all pass. Only runtime/dsh-bundle.ps1 changed.",
+  "minClient": "0.2.2-rc.2"
 }

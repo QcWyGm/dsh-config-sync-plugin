@@ -309,10 +309,13 @@ function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [s
       }
       $mtimeFile = Join-Path $stage '__bundle_mtimes.json'
       [IO.File]::WriteAllText($mtimeFile, (($mtimes | ConvertTo-Json -Depth 8 -Compress)), (New-Object Text.UTF8Encoding($false)))
-      $listFile = Join-Path $stage '__bundle-files.lst'
-      $listText = ([string]::Join("`r`n", @('__bundle_mtimes.json') + $rels)) + "`r`n"
-      [IO.File]::WriteAllText($listFile, $listText, (New-Object Text.UTF8Encoding($false)))
-      & $tar -czf $pkg -C $stage -T $listFile 2>&1 | Out-Null
+      # 0.4.43 修复：不再用 tar -T 清单（文件列表里含中文名时，Windows tar.exe 按系统 locale
+      # 解码 UTF-8 清单失败 → "Can't convert a path to a wchar_t string"，DSH破甲 10 个中文文件名触发）。
+      # 改为：stage 里已经只硬链接了当前包的文件，直接 tar 整个 stage（用 .），完全绕开清单文件的编码问题。
+      # tar 递归 stage 时会把中文路径按 UTF-8 原样写入归档，解包侧 Get-BundleSafeJoin 仍做路径安全校验。
+      Push-Location -LiteralPath $stage
+      try { & $tar -czf $pkg . 2>&1 | Out-Null }
+      finally { Pop-Location }
       if ($LASTEXITCODE -ne 0) { throw ('tar 打包失败：exit=' + $LASTEXITCODE + ' pkg=' + $pkg) }
       $fi = [IO.FileInfo]::new($pkg)
       [void]$results.Add([pscustomobject]@{
@@ -394,6 +397,9 @@ function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$
     if ($LASTEXITCODE -ne 0) { throw ('tar 列包失败：exit=' + $LASTEXITCODE + ' pkg=' + $PkgPath) }
     foreach ($entry in @($tf)) {
       if ([string]::IsNullOrWhiteSpace($entry)) { continue }
+      # 0.4.43：tar 整个 stage（用 .）打包时归档首条目是 './'（stage 根目录本身），
+      # 它不是文件也不是越界路径，直接跳过；真正的 '..'/绝对路径/UNC 仍由 Get-BundleSafeJoin 拒绝。
+      if ($entry -eq './' -or $entry -eq '.') { continue }
       if (-not (Get-BundleSafeJoin $tmp ([string]$entry))) {
         throw ('拒绝不安全 tar 条目：' + $entry)
       }
