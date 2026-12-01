@@ -6,5 +6,7 @@
   "notesEn": "0.4.45 fix for a string-format crash during bundle workspace repackaging. In capture.ps1:343 the bundle stats line had `$bm.ReusedFiles + $bm.ChangedFiles` without parentheses; PowerShell parsed the `+` against the -f argument list and threw \"index must be less than the size of the argument list\", aborting the whole capture/push. It only runs when a workspace fingerprint changes and triggers a repack (this time dsh-windows-mcp toolchain files changed), so it stayed latent in 0.4.40-0.4.44. Fix: parenthesise all five -f arguments. Unrelated to the tar Chinese-path fix (0.4.43/0.4.44), which is verified working. Bug fix only, sync semantics unchanged. Verified: selftest all green, _verify-generic 19/19, three runtime copies byte-identical, syntax 0 errors.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 559879,
-  "sha256": "44993dacff3cdaef2537fbb0420b839c3286ebfabc47f77b227bf1f706f62437"
+  "sha256": "44993dacff3cdaef2537fbb0420b839c3286ebfabc47f77b227bf1f706f62437",
+  "npmSha256": "2722647f8f6a02f7b74d67daa7849efb3d3b0c6bffc9c60e3b8a1c23eb0f01b3",
+  "npmBytes": 547590
 }
