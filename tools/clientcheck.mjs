@@ -256,10 +256,11 @@ try {
   check('打开面板会自动检查云端（无手动点击也会跑 check）', /callAuto\(\{ action: 'check'/.test(source))
   check('云端状态在标题行右侧（自动检查，靠徽标红绿显示，无手动按钮）',
     source.includes('云端检查中') && source.includes('云端与本机不一致') && !source.includes('立即检查'))
-  check('本机路径区默认不进页面（只有标题行按钮点开才渲染）',
-    source.includes('const rootsCard = showRoots ? h(RootsCard, { onRootsSaved: refresh }) : null') &&
-    !source.includes('props.forceShow'),
-    '缺 showRoots 三元 / 仍留着 forceShow')
+  check('本机路径区改成弹窗（工具栏图标点开才渲染 RootsCard）',
+    source.includes('const rootsModal = showRoots') &&
+    source.includes('h(RootsCard, { onRootsSaved: refresh })') &&
+    source.includes("onClick: () => setShowRoots(true)"),
+    '缺 rootsModal 弹窗 / 图标打开接线')
   check('标题行按钮把告警数量挂在文案上（三类合计）',
     source.includes('项告警') && source.includes('data.localPaths && data.localPaths.alert'))
   check('status 请求带超时与自动重试（一次抖动不该让面板卡在「读取失败」）',

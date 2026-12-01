@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.36** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.37** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -12,6 +12,9 @@
 ### 0.4.36 更新说明排版（本次更新）
 
 「检查更新」里的版本说明改为独立区块，按 `##` 小标题 / `1)` 列表 / 段落分行显示，不再挤成一行。纯界面改动，同步功能零改动。
+### 0.4.37 弹窗化改造（本次更新）
+
+本机路径改为弹窗展示（页头工具栏文件夹图标进入），不再占页面分区与跳转 tab；本机路径与插件更新两个弹窗内去掉卡片边框/底色/阴影等效果。纯界面改动，同步功能零改动。
 ## 一句话简介
 
 把本机的**会话、技能、插件配置、工作区显示状态**，经过「本机 Git 仓库 → 云端 Git 仓库」在多台机器之间同步。你在面板里做的是**体检和排队**；真正写盘、推送、还原的动作，在客户端退出后由 `runtime\post-exit.ps1` 触发的脚本执行。
@@ -31,7 +34,7 @@
 
 | 方式 | 命令 / 入口 | 说明 |
 |---|---|---|
-| npm | `npm i dsh-config-sync-plugin` | 也可在 profile 的 `package.json` 写 `"dsh-config-sync-plugin": "^0.4.36"` 后 `pnpm i` |
+| npm | `npm i dsh-config-sync-plugin` | 也可在 profile 的 `package.json` 写 `"dsh-config-sync-plugin": "^0.4.37"` 后 `pnpm i` |
 | 插件市场 | 客户端「插件 → 发现」搜「配置同步」 | 走仓库根 `market-index.json` 登记的 git 提交 |
 | 离线 tgz | `releases\dsh-config-sync-plugin-<ver>.tgz` | GitHub Release 附件，适合内网机器；面板「下载更新」拿的也是它 |
 

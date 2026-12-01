@@ -1,11 +1,11 @@
 {
-  "version": "0.4.36",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.36/dsh-config-sync-plugin-0.4.36.tgz",
-  "tgzBytes": 539360,
-  "sha256": "2e5ef2cf924bcda20b47da2f1367df567a90541ca36804b754ac87a786d94343",
+  "version": "0.4.37",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.37/dsh-config-sync-plugin-0.4.37.tgz",
+  "tgzBytes": 539777,
+  "sha256": "f13df2cb69f03ca0aa0ce7cadd91fcb263698582694f84f03fa454dfb0ad1e16",
   "releasedAt": "2026-12-01",
-  "notes": "0.4.36 插件更新说明排版优化（纯 UI，功能零改动）。\n\n「检查更新」里的版本更新说明原来把 notes 拼进一行，多行换行与「1)」「-」列表全挤成一团看不出层次。现在改成独立「更新内容」区块：\n- `##` 开头的行渲染成版本小标题（品牌蓝）；\n- `1)` / `-` / `•` 开头的行渲染成列表项，编号/符号单独一列对齐；\n- 其余行渲染成段落；内容区超高内部滚动，不再把整段说明挤成一行。\n\n实测：clientcheck X=0；selftest OK=451/X=0；node --check 四项通过；SSR 渲染确认标题/版本小标题/5 条列表/段落分行正确。",
-  "notesEn": "0.4.36 Update-notes formatting (UI only, no functional change).\n\nThe update notes used to be concatenated into one line, so line breaks and 1) / - lists were squashed together. They now render as a dedicated \"What's new\" block:\n- `##` lines become a version heading (brand blue);\n- `1)` / `-` / `•` lines become aligned list items;\n- other lines become paragraphs; the block scrolls internally when tall.\n\nVerified: clientcheck X=0; selftest OK=451/X=0; node --check all pass; SSR render confirms heading / list items / paragraphs render on separate lines.",
+  "notes": "0.4.37 弹窗化改造 + 去卡片效果（纯 UI，功能零改动）。\n\n1) 本机路径改为弹窗展示：点页头工具栏文件夹图标弹出本机路径窗口，不再占页面分区与跳转 tab；未打开时不发 /config-sync/roots 请求，告警仍让图标变橙。\n2) 本机路径弹窗与插件更新弹窗里的卡片效果去掉：边框/底色/圆角/内边距/阴影/顶部渐变线/hover 上浮全部取消（用 !important 覆盖内联 S.card），内容直接铺在弹窗里。\n\n实测：clientcheck X=0；selftest OK=451/X=0；node --check 四项通过；SSR + 浏览器实测两个弹窗 border=0/透明背景/无圆角/无内边距/无阴影/顶线隐藏，本机路径无页面分区与 tab。",
+  "notesEn": "0.4.37 Dialog conversion + card-effect removal (UI only, no functional change).\n\n1) Local paths now opens in a dialog: click the folder icon in the header toolbar to open it; it no longer occupies a page section or jump tab, and issues no /config-sync/roots request until opened. The icon still turns orange on alerts.\n2) Card effects removed inside the Local paths and Plugin update dialogs: border / background / radius / padding / shadow / top gradient line / hover lift are all cancelled (!important overrides inline S.card), so content sits directly in the dialog.\n\nVerified: clientcheck X=0; selftest OK=451/X=0; node --check all pass; SSR + browser confirm both dialogs have border=0 / transparent background / no radius / no padding / no shadow / hidden top line, and no Local paths page section or tab.",
   "minClient": "0.2.2-rc.2",
   "npmSha256": "ad5f8da688f74ab57a0205902de5a713b3b17848393193c1d1f41236692bf4bd",
   "npmBytes": 531605

@@ -149,6 +149,14 @@ window.__ModuleLoader__.load({
       '.cs-tb-modal-head{display:flex;align-items:center;justify-content:space-between;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);font-family:var(--cs-font-display);font-size:16px;font-weight:600}',
       '.cs-tb-modal-x{background:transparent;border:none;font-size:20px;cursor:pointer;color:var(--dsw-alias-label-tertiary);line-height:1}',
       '.cs-tb-modal-body{padding:18px}',
+      // 本机路径弹窗：去掉里面 RootsCard 的卡片效果（边框/底色/圆角/顶线/hover 上浮），像普通内容块
+      '.cs-tb-roots-body .cs-card{border:none!important;background:transparent!important;border-radius:0!important;padding:0!important;box-shadow:none!important;transform:none!important}',
+      '.cs-tb-roots-body .cs-card::before{display:none}',
+      '.cs-tb-roots-body .cs-card:hover{transform:none!important;box-shadow:none!important}',
+      // 插件更新弹窗：同样去掉 updCard 的卡片效果
+      '.cs-tb-update-body .cs-card{border:none!important;background:transparent!important;border-radius:0!important;padding:0!important;box-shadow:none!important;transform:none!important}',
+      '.cs-tb-update-body .cs-card::before{display:none}',
+      '.cs-tb-update-body .cs-card:hover{transform:none!important;box-shadow:none!important}',
       '.cs-tb-rb-sep{display:flex;align-items:center;gap:10px;margin:18px 0 12px;font-family:var(--cs-font-display);font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary)}',
       '.cs-tb-rb-sep::after{content:"";flex:1;height:1px;background:var(--dsw-alias-border-l1)}',
       '.cs-tb-rb{display:flex;flex-direction:column;gap:10px}',
@@ -2734,8 +2742,8 @@ window.__ModuleLoader__.load({
       const [rbBusy, setRbBusy] = react.useState(false)
       const [rbMsg, setRbMsg] = react.useState('')
       const [rbErr, setRbErr] = react.useState('')
-      // 「本机路径」平时不占版面：只在标题行按钮被点开时才渲染；按钮本身在
-      // 「根外路径 / 被覆盖的配置」两类告警下变橙并带数字（待确认路径不算告警）。
+      // 「本机路径」改成弹窗展示：入口是页头工具栏的文件夹图标，点开才渲染 RootsCard。
+      // 告警（根外路径 / 被覆盖的配置）仍让图标变橙提醒；待确认路径不算告警。
       const [showRoots, setShowRoots] = react.useState(false)
       // 高级开关改成弹窗：入口固定在页头右上角，滚动时始终在；点开才占屏幕。
       // 42 项铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。
@@ -3470,16 +3478,22 @@ window.__ModuleLoader__.load({
               h('div', { className: 'cs-tb-modal-head' },
                 h('span', null, M('插件更新', 'Plugin update')),
                 h('button', { type: 'button', className: 'cs-tb-modal-x', onClick: () => setShowUpdate(false) }, '×')),
-              h('div', { className: 'cs-tb-modal-body' },
+              h('div', { className: 'cs-tb-modal-body cs-tb-update-body' },
                 updCard,
                 h('div', { className: 'cs-tb-rb-sep' }, M('版本回退', 'Version rollback')),
                 rollbackCard)))
         : null
-      // 「本机路径」与「问题反馈」自己持有数据（roots 文件是本机私有，feedback 在仓库里）
-      // 这一区平时不进页面：只有标题行的按钮被点开才渲染。
-      // 两类都算告警（待确认路径 / 被覆盖的配置），数量挂在按钮上；根外绝对路径清单 0.4.32 起移除。
+      // 「本机路径」改成弹窗：入口是页头工具栏文件夹图标，点开才渲染 RootsCard（未打开不发请求）。
+      // 两类告警（待确认路径 / 被覆盖的配置）让图标变橙提醒；根外绝对路径清单 0.4.32 起移除。
       const lpAlert = (data && data.localPaths && data.localPaths.alert) || 0
-      const rootsCard = showRoots ? h(RootsCard, { onRootsSaved: refresh }) : null
+      const rootsModal = showRoots
+        ? h('div', { className: 'cs-tb-modal', onClick: (e) => { if (e.target.classList && e.target.classList.contains('cs-tb-modal')) setShowRoots(false) } },
+            h('div', { className: 'cs-tb-modal-panel' },
+              h('div', { className: 'cs-tb-modal-head' },
+                h('span', null, M('本机路径', 'Local paths')),
+                h('button', { type: 'button', className: 'cs-tb-modal-x', onClick: () => setShowRoots(false) }, '×')),
+              h('div', { className: 'cs-tb-modal-body cs-tb-roots-body' }, h(RootsCard, { onRootsSaved: refresh }))))
+        : null
       const feedbackCard = h(FeedbackCard, {})
       // 冲突卡只在真有清单时才出现：没冲突就不占版面
       const conflictCard = data && data.conflicts && data.conflicts.exists
@@ -3530,7 +3544,7 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'cs-tb-icons' },
                   h('button', { type: 'button', className: 'cs-tb-icon' + ((!showRoots && lpAlert > 0) ? ' alert' : ''),
                     title: lpAlert > 0 ? M(`本机路径 · ${lpAlert} 项告警（根外路径 / 被覆盖的配置）`, `Local paths · ${lpAlert} alert(s) (outside-root / overwritten)`) : M('查看本机路径与占位符的对照', 'Show local paths and their placeholders'),
-                    onClick: () => setShowRoots((v) => !v) }, tbSvg.paths),
+                    onClick: () => setShowRoots(true) }, tbSvg.paths),
                   h('button', { type: 'button', className: 'cs-tb-icon', disabled: busy,
                     title: M('重新检测', 'Re-check'), onClick: doRefresh }, tbSvg.refresh),
                   h('button', { type: 'button', className: 'cs-tb-icon',
@@ -3572,7 +3586,6 @@ window.__ModuleLoader__.load({
               [
                 ['overview', M('概览', 'Overview')],
                 ...(conflictCard ? [['conflict', M('同步冲突', 'Sync conflicts')]] : []),
-                ...(showRoots ? [['roots', M('本机路径', 'Local paths')]] : []),
                 ['targets', M('同步目标', 'Targets')],
 
                 ['restore', M('还原备份', 'Restore backup')],
@@ -3631,7 +3644,6 @@ window.__ModuleLoader__.load({
           conflictCard
             ? Section(M('同步冲突', 'Sync conflicts'), M('这些文件挡住了拉取：逐项选完保存，再点「立即拉取」', 'These files block the pull: pick per file, save, then pull'), [conflictCard], 'conflict')
             : null,
-          Section(M('本机路径', 'Local paths'), M('每台机器确认一次即可：仓库里用占位符，落地时按这里展开', 'Confirm once per machine: the repo stores placeholders, expanded with these paths'), [rootsCard], 'roots'),
           Section(M('同步目标', 'Sync targets'), M('仓库与远端都是本机设置，改完即生效', 'Repo and remote are local settings, applied at once'), [repoCard, remoteCard].filter(Boolean), 'targets'),
           Section(M('还原备份', 'Restore backup'), M('点快照 → 确认差异 → 排队还原（退出客户端后执行）', 'Pick a snapshot → confirm the diff → queued restore (runs after the client quits)'), [restoreCard].filter(Boolean), 'restore'),
           Section(M('同步内容', 'Sync content'), M('十二组内容，默认全勾；必需组锁定', 'Twelve groups, all checked; required groups are locked'), [scopeCard], 'scope'),
@@ -3646,6 +3658,7 @@ window.__ModuleLoader__.load({
         // 弹窗挂在滚动区之外（position: fixed 铺满可视区），这样滚动页面时它不会跟着动
         togglesModal,
         updateModal,
+        rootsModal,
       )
     }
 

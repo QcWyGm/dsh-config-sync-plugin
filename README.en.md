@@ -2,13 +2,16 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.36** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.37** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
 ### 0.4.36 Update-notes formatting (this update)
 
 Update notes in "Check for updates" now render as a dedicated block with `##` headings, `1)` list items and paragraphs on separate lines, instead of one squashed line. UI only, no sync changes.
+### 0.4.37 Dialog conversion (this update)
+
+Local paths now opens in a dialog via the header folder icon, no longer a page section or jump tab; card borders/backgrounds/shadows removed inside the Local paths and Plugin update dialogs. UI only, no sync changes.
 ## In one sentence
 
 It syncs your local **conversations, skills, plugin settings, and workspace visibility** across machines through a **local Git repo → cloud Git repo**. What you do in the panel is a *health check and a queue*; the actual disk writes, pushes, and restores run after the client exits, driven by `runtime\post-exit.ps1`.
@@ -28,7 +31,7 @@ There are two entry points: a full panel behind one line in the left sidebar, an
 
 | Method | Command / entry | Notes |
 |---|---|---|
-| npm | `npm i dsh-config-sync-plugin` | Or add `"dsh-config-sync-plugin": "^0.4.36"` to your profile's `package.json` and run `pnpm i` |
+| npm | `npm i dsh-config-sync-plugin` | Or add `"dsh-config-sync-plugin": "^0.4.37"` to your profile's `package.json` and run `pnpm i` |
 | Plugin market | Client → Plugins → Discover, search "配置同步" | Uses the git commit registered in the repo-root `market-index.json` |
 | Offline tgz | `releases\dsh-config-sync-plugin-<ver>.tgz` | GitHub Release asset, for air-gapped machines; the panel's "download update" pulls the same artifact |
 

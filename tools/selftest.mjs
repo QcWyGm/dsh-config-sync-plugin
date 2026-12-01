@@ -1219,10 +1219,11 @@ console.log('== 0.3.37：本机路径区默认不进页面 ==')
     && /const total = pending \+ overwrite/.test(index37)
     && /alert: total, total/.test(index37),
     'status 没给 localPaths 计数/告警数：面板只能把整张卡摊在页面上当提示')
-  check('本机路径区只由标题行按钮控制（组件不再自己 return null）',
-    /const rootsCard = showRoots \? h\(RootsCard, \{ onRootsSaved: refresh \}\) : null/.test(client37)
+  check('本机路径区改成弹窗（工具栏图标点开才渲染，不再占页面分区）',
+    /const rootsModal = showRoots/.test(client37)
+    && /h\(RootsCard, \{ onRootsSaved: refresh \}\)/.test(client37)
     && !/props\.forceShow/.test(client37),
-    '显示条件不在父层：组件 return null 时 Section 仍会渲染空标题')
+    '缺 rootsModal 弹窗：本机路径应点图标才渲染，不再有页面 Section')
   const st37 = JSON.parse((await call('/config-sync/status', { headers: { host: 'localhost:3080' } })).body || '{}')
   check('status 运行时真的带 localPaths 计数与告警数（面板按钮靠它变橙）',
     Boolean(st37.localPaths) && typeof st37.localPaths.total === 'number'
@@ -1552,9 +1553,9 @@ console.log('== 配置同步页面 5 点调整 ==')
     tabIdx('extra') > 0 && tabIdx('feedback') > tabIdx('extra')
     && tabBlock.indexOf("['workspace',") > tabIdx('extra')
     && tabBlock.indexOf("['workspace',") < tabIdx('feedback'), 'tab 顺序')
-  // 7) 条件区（同步冲突/本机路径）按卡片是否存在动态出现在 tab
-  check('快速跳转 tab：条件区 conflict/roots 动态过滤',
-    cliSrc.includes('...(conflictCard ?') && cliSrc.includes('...(showRoots ?'), 'tab 条件区')
+  // 7) 条件区：同步冲突按卡片是否存在动态出现在 tab；本机路径已改弹窗，不再占 tab
+  check('快速跳转 tab：conflict 动态过滤，roots 已移入弹窗',
+    cliSrc.includes('...(conflictCard ?') && !cliSrc.includes('...(showRoots ?'), 'tab 条件区')
   // 8) 滚动区从标题下方开始：页头不滚动、内容区独立 overflow 且落点是固定 8px
   check('滚动落点在标题下方：内容区独立滚动 + 固定 scrollMarginTop',
     /pageBody:\s*\{[^}]*overflowY: 'auto'/.test(cliSrc)
