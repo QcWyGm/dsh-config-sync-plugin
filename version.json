@@ -7,6 +7,6 @@
   "notes": "0.4.39：页头一体化工具栏改成纵向三块布局，并把整体高度压缩到不超过左边标题行。纯 UI 布局改动，同步功能零改动。\n\n1) 工具栏从「图标+开关+按钮挤在两行」改成纵向三块：第一行四个图标按钮（本机路径/重新检测/高级开关/插件更新），中间一行两个自动同步开关（自动拉取/自动推送），下面一行拉取/推送按钮（有排队时追加「取消排队」）。\n2) 三块用 .cs-tb-bar-stack 纵向排列，图标居中、开关左右分开、按钮等宽居中。\n3) 整体高度从 122px 压缩到 92px：图标 34→28px、SVG 18→16px、滑块 32×18→28×16px、按钮 32→26px、行间距 6→3px，不再超出左边标题区（实测工具栏底 y=158 ≤ 标题区底 y=160）。\n\n实测：clientcheck X=0；selftest OK=451/X=0；node --check 四项通过。同步功能零改动。",
   "notesEn": "0.4.39: Header toolbar reorganized into three stacked rows and compressed so it no longer exceeds the title row height. UI-only layout change, sync functionality untouched.\n\n1) Toolbar goes from two crammed rows to three stacked blocks: row 1 four icon buttons (Local paths / Recheck / Advanced toggles / Plugin update); middle row two auto-sync switches (Auto pull / Auto push); bottom row Pull / Push buttons (plus Cancel when queued).\n2) The three blocks stack via .cs-tb-bar-stack — icons centered, switches spread apart, buttons equal-width centered.\n3) Overall height compressed from 122px to 92px: icons 34→28px, SVG 18→16px, track 32×18→28×16px, buttons 32→26px, row gap 6→3px — no longer exceeds the title area (toolbar bottom y=158 ≤ title bottom y=160).\n\nVerified: clientcheck X=0; selftest OK=451/X=0; node --check all pass. Sync functionality untouched.",
   "minClient": "0.2.2-rc.2",
-  "npmSha256": "e4bb974877a2e84812338d8478d30f94b42dea4a413211658ca6082bbae7ee5b",
-  "npmBytes": 533006
+  "npmSha256": "3b3343b6d8ce5da33f907c17bc67b0515d6d8c841331b8fe3d4eae516b45280a",
+  "npmBytes": 533361
 }
