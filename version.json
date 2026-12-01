@@ -7,6 +7,6 @@
   "notes": "0.4.36 插件更新说明排版优化（纯 UI，功能零改动）。\n\n「检查更新」里的版本更新说明原来把 notes 拼进一行，多行换行与「1)」「-」列表全挤成一团看不出层次。现在改成独立「更新内容」区块：\n- `##` 开头的行渲染成版本小标题（品牌蓝）；\n- `1)` / `-` / `•` 开头的行渲染成列表项，编号/符号单独一列对齐；\n- 其余行渲染成段落；内容区超高内部滚动，不再把整段说明挤成一行。\n\n实测：clientcheck X=0；selftest OK=451/X=0；node --check 四项通过；SSR 渲染确认标题/版本小标题/5 条列表/段落分行正确。",
   "notesEn": "0.4.36 Update-notes formatting (UI only, no functional change).\n\nThe update notes used to be concatenated into one line, so line breaks and 1) / - lists were squashed together. They now render as a dedicated \"What's new\" block:\n- `##` lines become a version heading (brand blue);\n- `1)` / `-` / `•` lines become aligned list items;\n- other lines become paragraphs; the block scrolls internally when tall.\n\nVerified: clientcheck X=0; selftest OK=451/X=0; node --check all pass; SSR render confirms heading / list items / paragraphs render on separate lines.",
   "minClient": "0.2.2-rc.2",
-  "npmSha256": "1dde21f7735a3b4c74ff5dff902f8b8cfb1ef06763595252cf01542e94ea2027",
-  "npmBytes": 530822
+  "npmSha256": "ad5f8da688f74ab57a0205902de5a713b3b17848393193c1d1f41236692bf4bd",
+  "npmBytes": 531605
 }
