@@ -2,11 +2,11 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.43** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.44** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
-### 0.4.43 中文工作区打包修复（本次更新）
+### 0.4.44 中文工作区打包修复重新发布（本次更新）
 
 修复推送时 `tar.exe: Can't convert a path to a wchar_t string` 导致整轮 push 失败：工作区含中文文件名时，旧版 bundle 打包用 `tar -T <清单文件>`，Windows tar.exe 按系统 locale 解码 UTF-8 清单失败。改为在 stage 里硬链接好当前分片的文件后直接 `tar -czf <pkg> .` 打整个目录，彻底绕开清单编码问题；解包侧配套跳过 `./` 首条目。DSH破甲 这类中文名工作区不再中断推送。纯 bug 修复，同步语义零改动。
 ### 0.4.35 面板顶部重设计（本次更新）

@@ -1,12 +1,10 @@
 {
-  "version": "0.4.43",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.43/dsh-config-sync-plugin-0.4.43.tgz",
-  "tgzBytes": 559839,
-  "sha256": "7f024c1e13ea4cc84d3917d1bb36b839e7f3f2d92209e5d7229e9e0dca98ad87",
+  "version": "0.4.44",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.44/dsh-config-sync-plugin-0.4.44.tgz",
   "releasedAt": "2026-12-01",
-  "notes": "0.4.43 修复中文路径导致推送失败。旧版 bundle 打包用 tar -T 清单文件，Windows tar.exe 按系统 locale 解码 UTF-8 清单失败（DSH破甲 工作区的 10 个中文文件名触发），抛 \"Can't convert a path to a wchar_t string\" 中断整轮 capture/push。改为 stage 内硬链接当前分片文件后直接 tar -czf <pkg> . 打整个目录，绕开清单编码；解包侧配套跳过 ./ 首条目。纯 bug 修复。实测：selftest 全绿（含新增的「不用 tar -T 清单」断言）、clientcheck 全通过。改动文件仅 runtime/dsh-bundle.ps1。",
-  "notesEn": "0.4.43 fix for push failures on Chinese paths. The old bundle packer used a tar -T list file; Windows tar.exe decoded the UTF-8 list with the system locale and failed on Chinese filenames (10 files in the DSH破甲 workspace), throwing \"Can't convert a path to a wchar_t string\" and aborting the whole capture/push. It now hardlinks the current slice into a stage dir and runs tar -czf <pkg> . on the whole dir, bypassing list encoding; the unpack side skips the ./ first entry. Bug fix only. Verified: selftest all green (incl. new \"no tar -T list\" assertion), clientcheck all pass. Only runtime/dsh-bundle.ps1 changed.",
+  "notes": "0.4.44 重新打包发布：与 0.4.43 同一份中文路径打包修复（bundle 不再用 tar -T 清单，改 stage 内硬链接后 tar -czf . 打整目录，解包侧跳过 ./ 首条目），单独发一版确保更新链路上的机器都能通过正常版本更新拿到完整修复，而不是靠就地补丁。同步语义零改动。实测：selftest 全绿、clientcheck 全通过、8 个 ps1 BOM+语法全 OK、三处 runtime 逐字节一致。",
+  "notesEn": "0.4.44 repackaged release: same Chinese-path bundle fix as 0.4.43 (bundle no longer uses a tar -T list file; it hardlinks the slice into a stage dir and runs tar -czf . on the whole dir, unpack side skips the ./ first entry). Published as a fresh version so every machine gets the complete fix through the normal update path instead of an in-place patch. Sync semantics unchanged. Verified: selftest all green, clientcheck all pass, 8 ps1 BOM+syntax OK, three runtime copies byte-identical.",
   "minClient": "0.2.2-rc.2",
-  "npmSha256": "ebb7547f3393ed338f6baec669df20280e3196a83bc223e681a61d7244780a55",
-  "npmBytes": 547553
+  "tgzBytes": 559857,
+  "sha256": "6fc9f2e52861c4440768dea32ccb8ceabe8297a48f78a1725e9547cc3bd697df"
 }
