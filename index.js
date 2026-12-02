@@ -1386,12 +1386,23 @@ async function inspect(config) {
     bundles: { total: bundles.length, unresolved },
     deps: { total: deps.length, missing },
     // 静态大目录分包候选（只读扫描，面板提示卡用）。bundle.enabled=false 时返回空数组。
+    // 0.4.49：①透出 bundleProbeEnabled 供前端控制探测按钮；②过滤掉用户已在高级开关里
+    // 决定过（includeSlots/excludeSlots 命中）的槽——已决定的槽不再出现在"已分包候选"里。
+    bundleProbeEnabled: (() => {
+      try { return readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))['bundle.probeEnabled'] !== false } catch { return true }
+    })(),
     bundleCandidates: (() => {
       try {
         const tv = readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))
         if (tv['bundle.enabled'] === false) return []
         const minFiles = Number(tv['bundle.minFiles']) || 2000
-        return scanBundleCandidates(repo, minFiles, dshHome)
+        const all = scanBundleCandidates(repo, minFiles, dshHome)
+        const incl = Array.isArray(tv['bundle.includeSlots']) ? tv['bundle.includeSlots'].map(String) : []
+        const excl = Array.isArray(tv['bundle.excludeSlots']) ? tv['bundle.excludeSlots'].map(String) : []
+        const keyOf = (c) => c.slot || ''
+        const leafOf = (c) => String(keyOf(c)).split(':').pop()
+        const decided = (list, c) => list.some((x) => x === keyOf(c) || x === leafOf(c))
+        return all.filter((c) => !decided(incl, c) && !decided(excl, c))
       } catch { return [] }
     })(),
     advice,

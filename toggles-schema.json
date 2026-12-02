@@ -414,6 +414,19 @@
           "wired": "runtime/capture.ps1 Sync-WorkspaceCapture / runtime/apply.ps1 Sync-WorkspaceApply"
         },
         {
+          "id": "bundle.probeEnabled",
+          "type": "bool",
+          "default": false,
+          "sync": false,
+          "labelZh": "显示主动探测按钮",
+          "labelEn": "Show probe button",
+          "descZh": "控制「静态大目录分包」卡片上的「主动探测」按钮是否可用。默认关闭——主动扫描会遍历本机磁盘，按需在高级开关里打开。仅影响面板显示，不影响实际分包。",
+          "descEn": "Controls whether the \"Probe now\" button on the bundling card is available. Off by default — probing scans local disks, so enable it in advanced toggles only when needed. Panel-only; does not affect actual bundling.",
+          "riskZh": "打开后按钮会出现在分包卡片上；探测会遍历本机目录，大磁盘首次扫描可能耗时。",
+          "riskEn": "On shows the probe button on the bundling card; probing scans local dirs and may take time on large disks the first time.",
+          "wired": "index.js inspect.bundleProbeEnabled / client.js BundleCard"
+        },
+        {
           "id": "bundle.minFiles",
           "type": "number",
           "default": 2000,

@@ -2309,6 +2309,20 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
     && indexB.includes("if (hit(incl, s.key, s.slot)) {")
     && indexB.includes('decided,'),
     'index.js: 探测未把已决策槽分离到 decided')
+
+  // 0.4.49：主动探测开关 / 已分包候选过滤已决策槽 / 已分包候选也能决策
+  check('toggles-schema 有 bundle.probeEnabled 开关（0.4.49，默认关）',
+    Boolean(bundleCat && bundleCat.toggles.some((t) => t.id === 'bundle.probeEnabled' && t.default === false && t.sync === false)),
+    'schema: 缺 bundle.probeEnabled（default=false, sync=false）')
+  check('index.js status 透出 bundleProbeEnabled 且 bundleCandidates 过滤已决策槽（0.4.49）',
+    indexB.includes('bundleProbeEnabled:')
+    && indexB.includes("readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))['bundle.probeEnabled']")
+    && indexB.includes('const decided = (list, c) =>')
+    && indexB.includes('return all.filter((c) => !decided(incl, c) && !decided(excl, c))'),
+    'index.js: 未透出探测开关或未过滤已决策槽')
+  check('dsh-sync-common.ps1 有 bundle.probeEnabled 默认值（0.4.49）',
+    readFileSync(join(pluginRootSelf, 'runtime', 'dsh-sync-common.ps1'), 'utf8').includes("'bundle.probeEnabled'"),
+    'dsh-sync-common.ps1: 缺 bundle.probeEnabled 默认值')
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

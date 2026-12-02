@@ -1140,6 +1140,7 @@ $SyncToggleDefaults = [ordered]@{
   'limits.defaultWorkspaceFiles'  = $false
   # 静态大目录分包（0.4.40+）。默认开启但保守：只处理候选大目录，其余逐文件不变。
   'bundle.enabled'                = $true
+  'bundle.probeEnabled'           = $false
   'bundle.includeSlots'           = @()
   'bundle.excludeSlots'           = @()
   'bundle.autoRelease'            = $false

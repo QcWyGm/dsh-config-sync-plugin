@@ -2507,92 +2507,108 @@ window.__ModuleLoader__.load({
       const [err, setErr] = react.useState('')
       const [msg, setMsg] = react.useState('')
 
+      const probeEnabled = props.data && props.data.bundleProbeEnabled !== false
+      const refresh = () => { if (typeof props.onTogglesChanged === 'function') props.onTogglesChanged() }
+
       const runProbe = async () => {
         setBusy('probe'); setErr(''); setMsg('')
         try { setProbe(await callBundleProbe()) }
         catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy('') }
       }
-      // 0.4.48：用户点「走分包 / 不走分包 / 撤销」，写进高级开关 include/exclude；后端回传重扫结果直接替换
+      // 走/不走/撤销：写进高级开关 include/exclude；后端回传重扫结果 → setProbe + refresh 让已分包候选同步过滤
       const decide = async (key, decision) => {
         setBusy(key); setErr(''); setMsg('')
         try {
           const body = await callBundleProbe({ key, decision })
           setProbe(body)
           const label = decision === 'include' ? M('走分包', 'bundle it') : decision === 'exclude' ? M('不走分包', 'skip it') : M('撤销决定', 'cleared')
-          setMsg(M(`已决定「${label}」并写入高级开关（另一台机器拉取后同步生效）`, `Decision "${label}" saved to advanced toggles (syncs to the other machine on pull)`))
-          if (typeof props.onTogglesChanged === 'function') props.onTogglesChanged()
+          setMsg(M(`已决定「${label}」，写入高级开关（同步到另一台机器）`, `Decision "${label}" saved to advanced toggles (syncs to the other machine)`))
+          refresh()
         } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy('') }
       }
 
-      const PARTITION_LABEL = {
-        workspace: M('工作区', 'Workspace'),
-        'plugin-data': M('插件数据', 'Plugin data'),
-        extra: M('额外路径', 'Extra paths'),
-      }
-      const REASON_LABEL = {
-        structure: M('结构特征', 'structure'),
-        'many-static': M('大目录', 'many files'),
-        included: M('强制分包', 'force-included'),
-      }
-      const miniBtn = { ...S.btn, fontSize: '11px', lineHeight: '16px', padding: '2px 9px', borderRadius: '7px' }
+      const PARTITION_LABEL = { workspace: M('工作区', 'Workspace'), 'plugin-data': M('插件数据', 'Plugin data'), extra: M('额外路径', 'Extra paths') }
+      const REASON_LABEL = { structure: M('结构特征', 'structure'), 'many-static': M('大目录', 'many files'), included: M('强制分包', 'force-included') }
+
+      // 0.4.49 样式：分区标题 + 徽标 + 行内操作，统一圆角/间距；按钮右对齐
+      const subHead = { display: 'flex', alignItems: 'center', gap: '7px', fontSize: '11.5px', lineHeight: '18px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)', marginTop: '2px' }
+      const dot = (bg) => ({ width: '7px', height: '7px', borderRadius: '50%', background: bg, flexShrink: 0 })
+      const row = { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', padding: '6px 9px', borderRadius: '8px', background: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-layer-2))' }
+      const slotName = { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)', fontWeight: 500, overflowWrap: 'break-word' }
+      const metaText = { ...S.footnote, marginLeft: 'auto' }
+      const miniBtn = { ...S.btn, fontSize: '11px', lineHeight: '16px', padding: '3px 10px', borderRadius: '7px' }
+      const btnBundle = { ...miniBtn, borderColor: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-button-primary-fill)' }
+      const btnSkip = miniBtn
+      const group = { display: 'flex', flexDirection: 'column', gap: '5px' }
+      const decideBtns = (key) => [
+        h('button', { key: 'i', type: 'button', style: btnBundle, disabled: Boolean(busy), onClick: () => decide(key, 'include') }, M('走分包', 'Bundle')),
+        h('button', { key: 's', type: 'button', style: btnSkip, disabled: Boolean(busy), onClick: () => decide(key, 'exclude') }, M('不走分包', 'Skip')),
+      ]
+
       const candidates = (props.data && Array.isArray(props.data.bundleCandidates)) ? props.data.bundleCandidates : []
       const decided = probe && Array.isArray(probe.decided) ? probe.decided : []
-      return h('div', { style: { ...S.card, gap: '8px', padding: '10px 13px', className: 'cs-card' } },
+      return h('div', { style: { ...S.card, gap: '10px', padding: '14px 16px', className: 'cs-card' } },
+        // 卡片头
         h('div', { style: S.cardHead },
           h('div', { style: S.cardTitle }, M('静态大目录分包', 'Static big-dir bundles')),
           h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M('已启用', 'Enabled')),
-          h('button', {
-            type: 'button', style: { ...S.btn, marginLeft: 'auto' }, disabled: Boolean(busy),
-            onClick: runProbe,
-            title: M('扫描本机源目录，列出符合分包条件的槽名', 'Scan local source dirs and list slots eligible for bundling'),
-          }, busy === 'probe' ? M('探测中…', 'Scanning…') : M('主动探测', 'Probe now')),
+          probeEnabled
+            ? h('button', {
+                key: 'probe', type: 'button', style: { ...S.btn, marginLeft: 'auto' }, disabled: Boolean(busy),
+                onClick: runProbe,
+                title: M('扫描本机源目录，列出可分包槽名', 'Scan local source dirs for bundlable slots'),
+              }, busy === 'probe' ? M('探测中…', 'Scanning…') : M('主动探测', 'Probe now'))
+            : null,
         ),
-        h('div', { style: S.footnote }, M('下列目录长期不变，已走内容寻址分包：推送只比对一次目录指纹，命中缓存时 0 次深哈希。点「主动探测」可查看本机所有可分包目录，并直接决定哪些走/不走分包（写入高级开关，自动探测不再重复列出已决定的）。', 'These rarely-changing trees use content-addressed bundles: one fingerprint per push, zero deep hashes on cache hits. Click "Probe now" to list all bundlable dirs and decide which to bundle/skip (saved to advanced toggles; decided slots are excluded from future probes).')),
-
-        // status 已分包列表
-        candidates.length
-          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
-              h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, M('已分包候选：', 'Bundled candidates:')),
-              candidates.map((c, i) =>
-                h('div', { key: 'b' + i, style: { display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' } },
-                  h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' } }, c.slot),
-                  h('span', { style: S.footnote }, `${c.files} 文件 · ${c.mb} MB · ${c.reason === 'structure' ? M('结构特征', 'structure') : M('大目录', 'many files')}`),
-                )
-              )
-            )
-          : null,
+        h('div', { style: S.footnote }, M('长期不变的超多小文件目录走缓存索引 + 内容寻址包，推送只比一次目录指纹。可对任意目录决定走/不走分包，决定写入高级开关并同步到另一台机器。', 'Rarely-changing big trees use a cache index + content-addressed bundles: one fingerprint per push. Decide bundle/skip for any slot — saved to advanced toggles and synced to the other machine.')),
 
         err ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`操作失败：${err}`, `Action failed: ${err}`)) : null,
         msg ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-success-primary)' } }, msg) : null,
 
-        // 探测结果：每个候选取三个决策按钮
-        probe ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
-          h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } },
-            probe.enabled
-              ? M(`探测结果：${probe.candidates.length} 个待决策槽（扫描 ${probe.scannedCount} 个目录，minFiles=${probe.minFiles}）`, `Probe result: ${probe.candidates.length} undecided slots (${probe.scannedCount} dirs scanned, minFiles=${probe.minFiles})`)
-              : M('分包已关闭（bundle.enabled=false），探测到的候选不会生效', 'Bundling disabled (bundle.enabled=false); probed candidates will not take effect'),
-          ),
-          probe.candidates.length
-            ? probe.candidates.map((c, i) =>
-                h('div', { key: 'p' + i, style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
-                  h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' } }, c.slot),
+        // 已分包候选（仓库侧，已过滤已决策槽）——也能决策
+        h('div', { style: group },
+          h('div', { style: subHead }, h('span', { style: dot('hsl(var(--cs-brand))') }), M('已分包候选', 'Bundled candidates'),
+            h('span', { style: S.footnote, fontWeight: 400 }, `(${candidates.length})`)),
+          candidates.length
+            ? candidates.map((c, i) =>
+                h('div', { key: 'b' + i, style: row },
+                  h('span', { style: slotName }, c.slot),
                   h('span', { style: { ...S.chip, background: 'var(--dsw-alias-bg-base)', fontSize: '10px' } }, PARTITION_LABEL[c.partition] || c.partition),
-                  h('span', { style: S.footnote }, `${c.files} 文件 · ${REASON_LABEL[c.reason] || c.reason}`),
-                  h('button', { type: 'button', style: { ...miniBtn, borderColor: 'var(--dsw-alias-button-primary-fill)' }, disabled: Boolean(busy), onClick: () => decide(c.key, 'include') }, M('走分包', 'Bundle')),
-                  h('button', { type: 'button', style: miniBtn, disabled: Boolean(busy), onClick: () => decide(c.key, 'exclude') }, M('不走分包', 'Skip')),
+                  h('span', { style: metaText }, `${c.files} 文件 · ${c.mb} MB · ${c.reason === 'structure' ? M('结构特征', 'structure') : M('大目录', 'many files')}`),
+                  ...decideBtns(c.slot),
                 )
               )
-            : h('div', { style: S.footnote }, M('本机没有待决策的大目录（已决定过的不再列出，可在高级开关里改回）。', 'No undecided big dirs found (decided slots are hidden; change them in advanced toggles).')),
+            : h('div', { style: S.footnote }, M('仓库里暂无可分包候选。', 'No bundlable candidates in the repo yet.')),
+        ),
 
-          // 已决策列表：给撤销入口
+        // 主动探测结果（本机侧）
+        probe ? h('div', { style: group },
+          h('div', { style: subHead }, h('span', { style: dot('var(--dsw-alias-state-warn-primary)') }), M('本机探测结果', 'Local probe'),
+            h('span', { style: S.footnote, fontWeight: 400 },
+              probe.enabled
+                ? M(`（${probe.candidates.length} 个待决策 · 扫描 ${probe.scannedCount} 目录）`, `(${probe.candidates.length} undecided · ${probe.scannedCount} dirs)`)
+                : M('（分包已关闭，候选不生效）', '(bundling off — candidates inactive)'))),
+          probe.candidates.length
+            ? probe.candidates.map((c, i) =>
+                h('div', { key: 'p' + i, style: row },
+                  h('span', { style: slotName }, c.slot),
+                  h('span', { style: { ...S.chip, background: 'var(--dsw-alias-bg-base)', fontSize: '10px' } }, PARTITION_LABEL[c.partition] || c.partition),
+                  h('span', { style: metaText }, `${c.files} 文件 · ${REASON_LABEL[c.reason] || c.reason}`),
+                  ...decideBtns(c.key),
+                )
+              )
+            : h('div', { style: S.footnote }, M('本机没有待决策的大目录。', 'No undecided big dirs on this machine.')),
+
+          // 已决定（含撤销）
           decided.length
-            ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px', marginTop: '4px' } },
-                h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, M('已决定（不再参与自动探测）：', 'Decided (excluded from auto-probe):')),
+            ? h('div', { style: { ...group, marginTop: '4px' } },
+                h('div', { style: subHead }, h('span', { style: dot('var(--dsw-alias-label-tertiary)') }), M('已决定', 'Decided'),
+                  h('span', { style: S.footnote, fontWeight: 400 }, M('（不再参与探测）', '(excluded from probe)'))),
                 decided.map((c, i) =>
-                  h('div', { key: 'd' + i, style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
-                    h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' } }, c.slot),
+                  h('div', { key: 'd' + i, style: row },
+                    h('span', { style: slotName }, c.slot),
                     h('span', { style: { ...S.chip, fontSize: '10px', background: c.decision === 'include' ? 'var(--dsw-alias-state-success-tertiary)' : 'var(--dsw-alias-bg-base)' } }, c.decision === 'include' ? M('走分包', 'Bundle') : M('不走分包', 'Skip')),
-                    h('button', { type: 'button', style: miniBtn, disabled: Boolean(busy), onClick: () => decide(c.key, 'remove') }, M('撤销', 'Undo')),
+                    h('button', { key: 'u', type: 'button', style: { ...miniBtn, marginLeft: 'auto' }, disabled: Boolean(busy), onClick: () => decide(c.key, 'remove') }, M('撤销', 'Undo')),
                   )
                 )
               )
@@ -3604,8 +3620,8 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, meta, groupRows)
       })() : null
 
-      // 0.4.40：静态大目录分包提示卡；0.4.47 改成可交互 BundleCard（带主动探测按钮）。
-      const bundleBlock = data ? h(BundleCard, { data }) : null
+      // 0.4.40：静态大目录分包提示卡；0.4.47 可交互；0.4.49 决策后 refresh 让已分包候选过滤生效。
+      const bundleBlock = data ? h(BundleCard, { data, onTogglesChanged: refresh }) : null
 
       const overview = h('div', { style: { gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '8px' } },
         metrics,

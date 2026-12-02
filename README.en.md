@@ -435,6 +435,9 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.49 Bundling card polish + probe toggle (this update)
+
+Bundling card styling reworked: section eyebrows (Bundled candidates / Local probe / Decided) + dots + rounded rows + badges for a clearer hierarchy. The "bundled candidates" list also gets Bundle/Skip buttons for direct decisions with auto-refresh; decided slots (include/exclude hits) no longer appear there. A new advanced toggle bundle.probeEnabled (**off by default**, to avoid accidental local disk scans) controls the Probe button — enable it in advanced toggles when needed. UI/style-only enhancement, sync semantics unchanged.
 ### 0.4.48 Link bundling decisions to advanced toggles (this update)
 
 Each probed candidate now has "Bundle / Skip" buttons: clicking writes the slot into the advanced toggles `bundle.includeSlots` / `bundle.excludeSlots` (visible in the advanced-toggles panel and synced to the other machine). Decided slots no longer appear in auto-probe results; they move to a dedicated "Decided" section with one-click undo. UI-only enhancement, bundling/sync semantics unchanged.

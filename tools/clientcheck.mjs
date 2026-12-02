@@ -308,7 +308,7 @@ check('面板不再消费 absolutePaths 报告',
 // ---- 0.4.47 静态大目录分包主动探测按钮 ----
 check('分包卡：有主动探测按钮与 BundleCard 组件',
   source.includes('function BundleCard(props)')
-  && source.includes('const bundleBlock = data ? h(BundleCard, { data }) : null')
+  && source.includes('h(BundleCard, { data, onTogglesChanged: refresh })')
   && source.includes('async function callBundleProbe(payload)'),
   '缺 BundleCard / callBundleProbe / 组件挂载')
 check('分包卡：探测按钮调 /config-sync/bundle-probe 并展示三分区槽名',
@@ -322,7 +322,8 @@ check('分包卡：探测按钮调 /config-sync/bundle-probe 并展示三分区�
 check('分包卡：每个候选有走分包/不走分包决策按钮（0.4.48）',
   source.includes('const decide = async (key, decision) =>')
   && source.includes("callBundleProbe({ key, decision })")
-  && source.includes("decide(c.key, 'include')") && source.includes("decide(c.key, 'exclude')")
+  && source.includes("const decideBtns = (key) =>")
+  && source.includes("...decideBtns(c.slot)") && source.includes("...decideBtns(c.key)")
   && source.includes("M('走分包', 'Bundle')") && source.includes("M('不走分包', 'Skip')"),
   '决策按钮或 decide() 缺失')
 check('分包卡：callBundleProbe 带 payload 走 POST + 已决策列表与撤销（0.4.48）',
@@ -330,8 +331,23 @@ check('分包卡：callBundleProbe 带 payload 走 POST + 已决策列表与撤�
   && source.includes('const isPost = Boolean(payload)')
   && source.includes("method: 'POST'")
   && source.includes("probe.decided") && source.includes("decide(c.key, 'remove')")
-  && source.includes("M('已决定（不再参与自动探测）：'"),
+  && source.includes("M('已决定', 'Decided')"),
   'POST 决策 / 已决策列表 / 撤销入口不全')
+
+// ---- 0.4.49 探测开关 / 已分包候选决策 / 样式 ----
+check('分包卡：探测按钮受 bundleProbeEnabled 开关控制（0.4.49）',
+  source.includes('props.data.bundleProbeEnabled !== false')
+  && source.includes('probeEnabled\n            ? h('),
+  '探测按钮未按 bundleProbeEnabled 控制')
+check('分包卡：已分包候选也有决策按钮 + 传 onTogglesChanged 刷新（0.4.49）',
+  source.includes("h(BundleCard, { data, onTogglesChanged: refresh })")
+  && source.includes('...decideBtns(c.slot)')
+  && source.includes('const decideBtns = (key) =>'),
+  '已分包候选决策按钮或刷新回调缺失')
+check('分包卡：样式分组标题/圆角行/徽标（0.4.49）',
+  source.includes('const subHead =') && source.includes('const row =')
+  && source.includes('const dot = (bg) =>') && source.includes('const btnBundle ='),
+  '样式常量缺失')
 
 console.log(failures === 0 ? '结论：全部通过（真实 UI 仍需重启后目视确认）' : `结论：${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)
