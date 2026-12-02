@@ -433,6 +433,9 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.47 分包卡片增加主动探测按钮（本次更新）
+
+静态大目录分包卡片新增「主动探测」按钮：点击后扫描本机三分区源目录（workspace / plugin-data / extra），列出所有符合分包条件、但可能尚未分包的槽名（含分区徽标、文件数、判定理由、本机路径）。判定口径与实际分包逻辑一致（结构特征 / 文件数阈值 / 强制分包白名单 / 排除黑名单）。此前卡片只展示仓库侧已分包的候选（带缓存），看不到本机可分包但未分包的目录。纯功能增强，同步语义零改动。
 ### 0.4.46 静态大目录分包泛化到所有同步分区（本次更新）
 
 此前 bundle 只对仓库 `workspace\<槽名>\` 已存在的目录有效，`plugin-data`（插件数据）与 `extra`（额外路径）里的大目录即使被强制分包也不生效。本次让所有同步大目录都能走分包：manifest key 加分区前缀（workspace 沿用纯名向后兼容，plugin-data/extra 用 `分区:槽名`，三分区同名槽互不覆盖）；`includeSlots`/`excludeSlots` 支持裸槽名与 `分区:槽名` 两种写法、排除优先于强制；capture 的 plugin-data/extra 两段接入 bundle 快路径（指纹基于本机源目录、打包基于仓库侧归一化目录，autoRelease 后不写回再删空转）；apply 的 plugin-data/extra 还原优先从 bundle 解包；面板候选扫描从只看 workspace 泛化到三分区。同步语义零改动。实测：selftest 全绿（含端到端 capture→apply）、clientcheck 全绿、三个端到端运行时探针通过。

@@ -49,6 +49,9 @@ const ROUTE_WORKSPACE_VIEW = '/config-sync/workspace-view'
 // 0.3.96：页面卸载信标（pagehide/beforeunload 的 navigator.sendBeacon）。
 // 不依赖 Electron 的 closed 事件——插件跑在 host 子进程里拿不到 app，且 browser-window-created 在插件 apply 时早就错过了。
 const ROUTE_AUTO_EXIT = '/config-sync/auto-exit'
+// 0.4.47：静态大目录分包主动探测（GET，前端按钮触发）。扫描本机三分区源目录，
+// 按 bundle 判定口径列出「符合条件、可分包」的槽名，不吃 status 的 5 分钟缓存。
+const ROUTE_BUNDLE_PROBE = '/config-sync/bundle-probe'
 const SETTINGS_NAME = 'dsh-config-sync.json'
 /** 本插件自己的安装目录（插件根，含 runtime\ 与 index.js）—— 插件备份还原时的目标。 */
 const PLUGIN_ROOT = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]+$/, '')
@@ -1038,6 +1041,141 @@ function scanBundleCandidates(repo, minFiles = 2000, dshHome = '') {
   const result = out.sort((a, b) => b.bytes - a.bytes)
   bundleCandidatesCache = { at: now, data: result }
   return result
+}
+
+/**
+ * 0.4.47：主动探测本机哪些目录符合分包条件（与 status 里的 bundleCandidates 不同）：
+ * - status 扫的是「仓库侧已存在的槽」，带 5 分钟缓存，展示"已分包"；
+ * - 这里扫的是「本机源目录」，无缓存，列出"可分包"——用户点按钮主动触发。
+ * 三分区口径与 runtime/dsh-bundle.ps1 的 Test-BundleCandidatePath / Get-BundleCandidates 对齐：
+ *   workspace 槽名用 Get-SlotName(title,id) 同款算法；plugin-data 用一级目录名；extra 用登记 id。
+ *   structure 标记命中 / 文件数 ≥ minFiles / includeSlots 强制 → 候选；excludeSlots 命中 → 排除（优先）。
+ */
+const BUNDLE_STRUCTURE_MARKERS = ['pyproject.toml', 'requirements.txt', 'package.json', '.git', 'site-packages', 'vendor', 'exploitdb', 'toolchain', 'node_modules']
+
+function countFilesEarly(dir, cap) {
+  let n = 0
+  try {
+    const stack = [dir]
+    while (stack.length && n < cap) {
+      const cur = stack.pop()
+      let entries = []
+      try { entries = readdirSync(cur, { withFileTypes: true }) } catch { continue }
+      for (const e of entries) {
+        if (n >= cap) break
+        if (e.isDirectory()) { stack.push(join(cur, e.name)); continue }
+        if (e.isFile()) n++
+      }
+    }
+  } catch { }
+  return n
+}
+
+function hasStructureMarker(dir) {
+  try {
+    let entries = []
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return false }
+    for (const e of entries) {
+      if (BUNDLE_STRUCTURE_MARKERS.some((m) => e.name === m || (e.name && e.name.includes(m)))) return true
+    }
+  } catch { }
+  return false
+}
+
+function slotNameLikeCapture(title, id) {
+  let s = (typeof title === 'string' && title.trim()) ? title.trim() : String(id || '')
+  s = s.replace(/[\\/:*?<>|]/g, '_').trim().replace(/\.+$/, '')
+  if (!s.trim()) s = String(id || '')
+  return s
+}
+
+function probeBundleCandidates(config) {
+  const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+  const flat = flattenToggleSchema(readToggleSchema() || { categories: [] })
+  const tv = readToggleValues(dshHome, flat)
+  const enabled = tv['bundle.enabled'] !== false
+  const minFiles = Math.max(1, Math.floor(Number(tv['bundle.minFiles']) || 2000))
+  const incl = Array.isArray(tv['bundle.includeSlots']) ? tv['bundle.includeSlots'].map(String) : []
+  const excl = Array.isArray(tv['bundle.excludeSlots']) ? tv['bundle.excludeSlots'].map(String) : []
+  const appRoot = resolveAppRoot(config?.appRoot) || ''
+  const wsHome = guessWorkspaceHome(dshHome)
+  // 判定口径：完整 key / 去前缀 / 末段三种写法都认，排除优先
+  const hit = (list, key, plain) => list.some((x) => x === key || x === plain || x === key.split(':').pop())
+
+  // 收集本机源目录：{ partition, slot, key, src }
+  const sources = []
+  // 1) workspace：storages/workspace.json 的 tables.workspaces（title + path）
+  try {
+    const reg = readJson(join(dshHome, 'storages', 'workspace.json')) || {}
+    const table = (reg.tables && reg.tables.workspaces) || reg.workspaces || {}
+    const items = Array.isArray(table)
+      ? table.map((w, i) => [String((w && w.id) || i), w])
+      : Object.keys(table).map((id) => [id, table[id]])
+    for (const [id, w] of items) {
+      if (!w || typeof w.path !== 'string' || !w.path) continue
+      const title = typeof w.title === 'string' && w.title.trim() ? w.title.trim() : id
+      const slot = slotNameLikeCapture(title, id)
+      sources.push({ partition: 'workspace', slot, key: slot, src: w.path })
+    }
+  } catch { }
+  // 2) plugin-data：DshHome 一级目录，排除 skipDirs（与 dsh-sync-common Get-PluginDataSlots 一致）
+  let skipDirs = [...EXTRA_DEFAULT_SKIP_DIRS]
+  let extraCfg = { extra: { paths: [] }, pluginData: { enabled: true } }
+  try { extraCfg = readExtraConfig(dshHome) } catch { }
+  if (extraCfg.pluginData && Array.isArray(extraCfg.pluginData.skipDirs)) skipDirs = extraCfg.pluginData.skipDirs.map(String)
+  for (const name of listSubDirs(dshHome)) {
+    if (skipDirs.some((s) => s === name) || name.startsWith('.')) continue
+    sources.push({ partition: 'plugin-data', slot: name, key: 'plugin-data:' + name, src: join(dshHome, name) })
+  }
+  // 3) extra：config-sync-extra.json 里登记的目录型路径（用 id 作槽名）
+  for (const p of (extraCfg.extra && Array.isArray(extraCfg.extra.paths) ? extraCfg.extra.paths : [])) {
+    if (!p || typeof p.src !== 'string' || !p.src) continue
+    let isDir = false
+    try { isDir = statSync(p.src).isDirectory() } catch { }
+    if (!isDir) continue
+    const slot = String(p.id || basename(p.src))
+    sources.push({ partition: 'extra', slot, key: 'extra:' + slot, src: p.src })
+  }
+
+  const candidates = []
+  const scanned = []
+  for (const s of sources) {
+    if (hit(excl, s.key, s.slot)) continue
+    let files = 0
+    let reason = ''
+    let exists = false
+    try { exists = statSync(s.src).isDirectory() } catch { }
+    if (exists) {
+      const structure = hasStructureMarker(s.src)
+      files = countFilesEarly(s.src, minFiles)
+      if (structure) reason = 'structure'
+      else if (files >= minFiles) reason = 'many-static'
+      if (hit(incl, s.key, s.slot)) reason = 'included'
+    }
+    scanned.push({ slot: s.slot, partition: s.partition, src: s.src, files, exists })
+    if (!reason) continue
+    candidates.push({
+      slot: s.slot,
+      partition: s.partition,
+      key: s.key,
+      src: s.src,
+      files,
+      reason,
+      canBundle: enabled,
+    })
+  }
+  candidates.sort((a, b) => b.files - a.files)
+  return {
+    ok: true,
+    enabled,
+    minFiles,
+    includeSlots: incl,
+    excludeSlots: excl,
+    candidates,
+    scannedCount: scanned.length,
+    scanned: scanned.slice(0, 30),
+    at: new Date().toISOString(),
+  }
 }
 
 async function inspect(config) {
@@ -4094,6 +4232,16 @@ async function handleStatus(req, res, config) {
   }
 }
 
+/** 0.4.47：静态大目录分包主动探测（GET）。前端按钮触发，扫描本机源目录列出可分包槽名。 */
+async function handleBundleProbe(req, res, config) {
+  if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: 'GET only' }); return }
+  try {
+    sendJson(res, 200, probeBundleCandidates(config))
+  } catch (error) {
+    sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
 /**
  * 自动同步 / 自动推送的控制口：
  *   {action:'check'}      立刻做一次只读 fetch，返回 ahead/behind
@@ -5350,6 +5498,12 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: ROUTE_STATUS,
         handler: withLang(handleStatus),
+      }))
+      // 0.4.47：静态大目录分包主动探测（前端按钮触发，扫本机源目录列可分包槽名）
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_BUNDLE_PROBE,
+        handler: withLang(handleBundleProbe),
       }))
       scoped.effect(() => scoped.webServer.register({
         kind: 'exact',

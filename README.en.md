@@ -435,6 +435,9 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.47 Add a probe button to the bundling card (this update)
+
+The static big-dir bundling card now has a "Probe now" button: it scans local source dirs across all three partitions (workspace / plugin-data / extra) and lists every slot eligible for bundling but not yet bundled (with partition badge, file count, decision reason and local path). The decision matches the real bundling logic (structure marker / file-count threshold / force-include whitelist / exclude blacklist). Previously the card only showed repo-side already-bundled candidates (cached), so local eligible-but-unbundled dirs were invisible. Feature addition only, sync semantics unchanged.
 ### 0.4.46 Static big-directory bundling generalized to all sync partitions (this update)
 
 Previously bundles only worked for directories already under repo `workspace\<slot>\`; large trees in `plugin-data` and `extra` were ignored even when force-included. Now every synced big directory can use bundling: manifest keys are partition-prefixed (workspace keeps the plain name for backward compatibility, plugin-data/extra use `partition:slot`, so same-named slots never collide); `includeSlots`/`excludeSlots` accept both bare slot names and `partition:slot`, with exclude taking priority; capture wires the bundle fast path into plugin-data/extra (fingerprint from the local source dir, packing from the repo-side normalized dir, so autoRelease no longer causes write-back/delete churn); apply restores plugin-data/extra from bundles first; the panel candidate scanner now covers all three partitions instead of workspace only. Sync semantics unchanged. Verified: selftest all green (incl. end-to-end capture->apply), clientcheck all green, three end-to-end runtime probes pass.

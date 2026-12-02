@@ -177,7 +177,7 @@ if (envInfo.isolated) {
   console.log(`  [SKIP] 自检：DSH_HOME 隔离 — selftest.isolatedHome 关着，本套自检直接操作 ${envInfo.realHome}`)
   console.log(`         会真写 settings / scope / conflict / backups，跑完靠 finally 还原，中途被杀会留下改动。`)
 }
-check('apply() 注册了路由', routes.size === 13 && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+check('apply() 注册了路由', routes.size === 14 && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
 
 const status = await call('/config-sync/status', { headers: { host: 'localhost:3080' } })
 const body = JSON.parse(status.body || '{}')
@@ -2263,6 +2263,35 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
     Boolean(bundleCat && bundleCat.toggles.some((t) => t.id === 'bundle.includeSlots' && t.descZh.includes('plugin-data') && t.descEn.includes('extra'))
       && bundleCat.toggles.some((t) => t.id === 'bundle.excludeSlots' && t.descZh.includes('plugin-data'))),
     'schema: includeSlots/excludeSlots 文案仍说只对 workspace 有效')
+
+  // 0.4.47：静态大目录分包主动探测（后端路由 + 前端按钮）
+  check('index.js 有 bundle-probe 路由常量与注册（0.4.47）',
+    indexB.includes("const ROUTE_BUNDLE_PROBE = '/config-sync/bundle-probe'")
+    && indexB.includes('async function handleBundleProbe')
+    && indexB.includes('handler: withLang(handleBundleProbe)'),
+    'index.js: 缺 bundle-probe 路由')
+  check('index.js probeBundleCandidates 扫本机三分区源目录（0.4.47）',
+    indexB.includes('function probeBundleCandidates(config)')
+    && indexB.includes("partition: 'workspace'") && indexB.includes("partition: 'plugin-data'") && indexB.includes("partition: 'extra'")
+    && indexB.includes('function countFilesEarly') && indexB.includes('function slotNameLikeCapture')
+    && indexB.includes('reason = \'included\''),
+    'index.js: probeBundleCandidates 未扫三分区或判定口径不全')
+  check('index.js 探测按 include/exclude 三口径匹配、排除优先（0.4.47）',
+    indexB.includes('const hit = (list, key, plain) =>')
+    && indexB.includes('if (hit(excl, s.key, s.slot)) continue'),
+    'index.js: 探测未用白/黑名单三口径或排除不优先')
+  // 运行时真调一次 bundle-probe：证明路由注册 + handler 不抛 + 返回结构完整
+  {
+    const res = await call('/config-sync/bundle-probe', { method: 'GET', headers: { 'accept-language': 'zh' } })
+    let body = null
+    try { body = JSON.parse(res.body) } catch { }
+    check('bundle-probe 路由运行时返回结构正确（0.4.47）',
+      res.statusCode === 200 && body && body.ok === true
+      && Array.isArray(body.candidates) && typeof body.scannedCount === 'number'
+      && typeof body.minFiles === 'number' && Array.isArray(body.includeSlots)
+      && typeof body.excludeSlots !== 'undefined' && typeof body.at === 'string',
+      `status=${res.statusCode} body=${String(res.body).slice(0, 200)}`)
+  }
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

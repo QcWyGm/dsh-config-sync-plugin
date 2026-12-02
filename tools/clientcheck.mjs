@@ -305,5 +305,18 @@ check('面板不再消费 absolutePaths 报告',
   !source.includes('data.absolutePaths') && !source.includes('adoptAbsolute'),
   'client.js: 仍引用 absolutePaths/adoptAbsolute')
 
+// ---- 0.4.47 静态大目录分包主动探测按钮 ----
+check('分包卡：有主动探测按钮与 BundleCard 组件',
+  source.includes('function BundleCard(props)')
+  && source.includes('const bundleBlock = data ? h(BundleCard, { data }) : null')
+  && source.includes('async function callBundleProbe()'),
+  '缺 BundleCard / callBundleProbe / 组件挂载')
+check('分包卡：探测按钮调 /config-sync/bundle-probe 并展示三分区槽名',
+  source.includes("fetch('/config-sync/bundle-probe'")
+  && source.includes("M('主动探测', 'Probe now')")
+  && source.includes("'plugin-data': M('插件数据', 'Plugin data')")
+  && source.includes("extra: M('额外路径', 'Extra paths')"),
+  '探测按钮路由/文案/分区标签不全')
+
 console.log(failures === 0 ? '结论：全部通过（真实 UI 仍需重启后目视确认）' : `结论：${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

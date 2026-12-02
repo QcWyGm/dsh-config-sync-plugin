@@ -787,6 +787,20 @@ window.__ModuleLoader__.load({
     }
 
     /** 工作区显示状态：三态（显示 / 隐藏会话 / 归档工作区）+ 会话级独立隐藏。 */
+    /** 0.4.47：静态大目录分包主动探测（GET）。前端按钮触发，扫本机源目录列可分包槽名。 */
+    async function callBundleProbe() {
+      const res = await fetch('/config-sync/bundle-probe', {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: langHeaders(),
+      })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
     async function callWorkspaceView(payload, opts) {
       // 两类默认折叠的会话各有一个开关：agents=1 放回智能体，blank=1 放回空会话。
       const q = []
@@ -2485,6 +2499,82 @@ window.__ModuleLoader__.load({
      * 打开后：启动延迟检查一次；云端更新 → 系统确认框 → 退出后拉取（按设置自动重启）；
      * 本机领先 → 排队等 DSH 退出后推送。插件不自己退进程后干活，原因见宿主注释。
      */
+    // 0.4.47：静态大目录分包卡 —— 加「主动探测」按钮，扫本机源目录列出可分包槽名。
+    // status 里的 bundleCandidates 是仓库侧已分包展示（带 5 分钟缓存）；探测是无缓存的本机实时扫描。
+    function BundleCard(props) {
+      const [probe, setProbe] = react.useState(null)
+      const [busy, setBusy] = react.useState(false)
+      const [err, setErr] = react.useState('')
+
+      const runProbe = async () => {
+        setBusy(true); setErr(''); setProbe(null)
+        try {
+          const body = await callBundleProbe()
+          setProbe(body)
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
+      }
+
+      const PARTITION_LABEL = {
+        workspace: M('工作区', 'Workspace'),
+        'plugin-data': M('插件数据', 'Plugin data'),
+        extra: M('额外路径', 'Extra paths'),
+      }
+      const REASON_LABEL = {
+        structure: M('结构特征', 'structure'),
+        'many-static': M('大目录', 'many files'),
+        included: M('强制分包', 'force-included'),
+      }
+
+      const candidates = (props.data && Array.isArray(props.data.bundleCandidates)) ? props.data.bundleCandidates : []
+      return h('div', { style: { ...S.card, gap: '8px', padding: '10px 13px', className: 'cs-card' } },
+        h('div', { style: S.cardHead },
+          h('div', { style: S.cardTitle }, M('静态大目录分包', 'Static big-dir bundles')),
+          h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M('已启用', 'Enabled')),
+          h('button', {
+            type: 'button', style: { ...S.btn, marginLeft: 'auto' }, disabled: busy,
+            onClick: runProbe,
+            title: M('扫描本机源目录，列出符合分包条件的槽名', 'Scan local source dirs and list slots eligible for bundling'),
+          }, busy ? M('探测中…', 'Scanning…') : M('主动探测', 'Probe now')),
+        ),
+        h('div', { style: S.footnote }, M('下列目录长期不变，已走内容寻址分包：推送只比对一次目录指纹，命中缓存时 0 次深哈希。点「主动探测」可查看本机所有符合条件、但可能尚未分包的目录。', 'These rarely-changing trees use content-addressed bundles: one fingerprint per push, zero deep hashes on cache hits. Click "Probe now" to see all local dirs eligible for bundling, including not-yet-bundled ones.')),
+
+        // status 已分包列表
+        candidates.length
+          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+              h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } }, M('已分包候选：', 'Bundled candidates:')),
+              candidates.map((c, i) =>
+                h('div', { key: 'b' + i, style: { display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' } },
+                  h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' } }, c.slot),
+                  h('span', { style: S.footnote }, `${c.files} 文件 · ${c.mb} MB · ${c.reason === 'structure' ? M('结构特征', 'structure') : M('大目录', 'many files')}`),
+                )
+              )
+            )
+          : null,
+
+        // 探测错误
+        err ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`探测失败：${err}`, `Probe failed: ${err}`)) : null,
+
+        // 探测结果
+        probe ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
+          h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-label-primary)', fontWeight: 600 } },
+            probe.enabled
+              ? M(`探测结果：${probe.candidates.length} 个可分包槽（扫描 ${probe.scannedCount} 个目录，minFiles=${probe.minFiles}）`, `Probe result: ${probe.candidates.length} eligible slots (${probe.scannedCount} dirs scanned, minFiles=${probe.minFiles})`)
+              : M('分包已关闭（bundle.enabled=false），探测到的候选不会生效', 'Bundling disabled (bundle.enabled=false); probed candidates will not take effect'),
+          ),
+          probe.candidates.length
+            ? probe.candidates.map((c, i) =>
+                h('div', { key: 'p' + i, style: { display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' } },
+                  h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' } }, c.slot),
+                  h('span', { style: { ...S.chip, background: 'var(--dsw-alias-bg-base)', fontSize: '10px' } }, PARTITION_LABEL[c.partition] || c.partition),
+                  h('span', { style: S.footnote }, `${c.files} 文件 · ${REASON_LABEL[c.reason] || c.reason}`),
+                  h('span', { style: { ...S.footnote, opacity: 0.7, wordBreak: 'break-all' } }, c.src),
+                )
+              )
+            : h('div', { style: S.footnote }, M('本机没有符合条件的大目录。', 'No eligible big directories found on this machine.')),
+        ) : null,
+      )
+    }
+
     function AutoCard(props) {
       const auto = (props.data && props.data.auto) || {}
       const repo = (props.data && props.data.repo) || {}
@@ -3488,23 +3578,8 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, meta, groupRows)
       })() : null
 
-      // 0.4.40：静态大目录分包提示卡。列出被识别为候选的大目录（长期不变、文件数多），
-      // 它们走缓存索引 + 内容寻址包，推送只算一次目录指纹，不再逐文件深哈希。
-      const bundleBlock = data && Array.isArray(data.bundleCandidates) && data.bundleCandidates.length
-        ? h('div', { style: { ...S.card, gap: '6px', padding: '10px 13px', className: 'cs-card' } },
-          h('div', { style: S.cardHead },
-            h('div', { style: S.cardTitle }, M('静态大目录分包', 'Static big-dir bundles')),
-            h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M('已启用', 'Enabled')),
-          ),
-          h('div', { style: S.footnote }, M('下列目录长期不变，已走内容寻址分包：推送只比对一次目录指纹，命中缓存时 0 次深哈希。', 'These rarely-changing trees use content-addressed bundles: one fingerprint per push, zero deep hashes on cache hits.')),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } }, data.bundleCandidates.map((c, i) =>
-            h('div', { key: i, style: { display: 'flex', gap: '8px', alignItems: 'baseline', flexWrap: 'wrap' } },
-              h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '12px', color: 'var(--dsw-alias-label-primary)' } }, c.slot),
-              h('span', { style: S.footnote }, `${c.files} 文件 · ${c.mb} MB · ${c.reason === 'structure' ? M('结构特征', 'structure') : M('大目录', 'many files')}`),
-            )
-          )),
-        )
-        : null
+      // 0.4.40：静态大目录分包提示卡；0.4.47 改成可交互 BundleCard（带主动探测按钮）。
+      const bundleBlock = data ? h(BundleCard, { data }) : null
 
       const overview = h('div', { style: { gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '8px' } },
         metrics,
