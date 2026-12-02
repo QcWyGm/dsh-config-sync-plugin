@@ -6,30 +6,6 @@
 
 ![panel](docs/panel-1.png)
 
-### 0.4.45 bundle repack string-format crash fix (this update)
-
-Fix push failing with `tar.exe: Can't convert a path to a wchar_t string`: when a workspace contains Chinese filenames, the old bundle packer used `tar -T <listfile>`, and Windows tar.exe decoded the UTF-8 list with the system locale and failed. It now hardlinks the current slice into a stage dir and runs `tar -czf <pkg> .` on the whole dir, bypassing list encoding entirely; the unpack side skips the `./` first entry accordingly. Chinese-named workspaces such as DSH破甲 no longer abort a push. Bug fix only, sync semantics unchanged.
-### 0.4.36 Update-notes formatting (this update)
-
-Update notes in "Check for updates" now render as a dedicated block with `##` headings, `1)` list items and paragraphs on separate lines, instead of one squashed line. UI only, no sync changes.
-### 0.4.37 Dialog conversion (this update)
-
-Local paths now opens in a dialog via the header folder icon, no longer a page section or jump tab; card borders/backgrounds/shadows removed inside the Local paths and Plugin update dialogs. UI only, no sync changes.
-### 0.4.38 Cross-version update notes (this update)
-
-Update notes now list every version in between the current and target version with its release note (previously only the target showed). Display-only change, no sync changes.
-### 0.4.39 Header toolbar three-row layout (this update)
-
-The header toolbar is now three stacked blocks: icon buttons, auto-sync switches, then Pull/Push buttons; overall height compressed to 92px so it no longer exceeds the title row. UI-only layout change, no sync changes.
-### 0.4.40 Static big-directory bundles (this update)
-
-Large rarely-changing small-file trees now use a local cache index + content-addressed bundles: one fingerprint per push, zero deep hashes on cache hits; a 50k-file push drops from minutes to seconds. New bundle toggle category (force-include / exclude slots), dual-write default. Speed only, sync semantics unchanged.
-### 0.4.41 Cross-machine session hidden-state consistency (this update)
-
-Fix hidden-state divergence after pull: hiding and unhiding now both propagate. Hidden state is repo-authoritative, keeping only local-only sessions hidden; session content untouched.
-### 0.4.42 Faster panel status loading (this update)
-
-Opening the config-sync panel no longer waits seconds: candidate scanning now reads the cache index plus a 5-minute result cache; cold 2058ms->113ms (18x), warm 0ms. Performance only, sync semantics untouched.
 ## In one sentence
 
 It syncs your local **conversations, skills, plugin settings, and workspace visibility** across machines through a **local Git repo → cloud Git repo**. What you do in the panel is a *health check and a queue*; the actual disk writes, pushes, and restores run after the client exits, driven by `runtime\post-exit.ps1`.
@@ -359,36 +335,6 @@ Four `kind`s: `too-large` (over the per-file cap: >100MB skipped at capture, ≥
 
 Two pre-push checks: after `git add -A`, stat every file, unstage anything ≥95MB and add it to `.git\info\exclude` (one big file shouldn't stall the whole sync); then scan `git ls-tree -r -l HEAD` for historical over-limit files and report early that "the remote will reject this push", offering "initialize a fresh empty repo" or `git filter-repo` to clean history — it **reports only, never rewrites history automatically**. Raw `git push` output is attributed by signature (file too large / repo quota / remote rejection / network auth) instead of always saying "network failure".
 
-## FAQ
-
-**Q: After a pull my plugin version dropped from 0.4.26 to 0.4.17, and the profile dependency is pinned. What happened?**
-That's an old bug, **fixed in 0.4.27**: `capture.ps1` used to normalize only `link:` dependencies into npm versions, leaving bare versions (`"0.4.17"`) in `profile\package.json` as-is. Plugin self-update also replaced only the plugin dir, not the profile dependency — so "self-update to new → next capture still pushes old → the other machine pulls the old one back" formed a loop. Now capture always normalizes to the real version in local `node_modules\dsh-config-sync-plugin\package.json` (both `link:` and bare versions), and `post-exit.ps1`'s update mode rewrites each profile's dependency immediately after install. The lockfile isn't hard-edited; apply's existing `--no-frozen-lockfile` rewrites it. After upgrading, just click **Pull now** again.
-
-**Q: "Unsynced files: N" shows no details, only "manifest: …\sync-notices.json"?**
-Also an old bug, **fixed in 0.4.27**: the post-exit window summary listed only six notice kinds and missed the `landing` kind produced by apply's landing self-check; when landing was the only kind, the title printed a number with an empty detail list. It now adds a `landing` group (after `context-state`), and the panel caption notes "N landing checks failed".
-
-**Q: The panel keeps showing "Landing check: storages / session_projcache / sessions" and it won't clear?**
-**Fixed in 0.4.27**: the old rule matched `\{\{(APP_ROOT|WORKSPACE_HOME|DSH_HOME)\}\}` against the **entire text** of projcache json files, but those files store conversation content — a user-pasted log, an `apply.ps1` comment, or `selftest` output containing `{{APP_ROOT}}` all triggered false positives. Now only placeholders in `record.identity.cwd` count, so a real leftover is required to report.
-
-**Q: Can two machines with different DSH versions still sync?**
-Yes, since 0.4.10 a version mismatch is a warning, not a pull blocker (experimental bundles are still stripped). Keeping plugin versions aligned is still recommended so state badges mean the same thing on both sides.
-
-**Q: Workspaces list fine, but opening an old conversation points at the other machine's directory?**
-Cross-machine use relies on three path rewrites: the `workspace\workspace-registry.json` landing is expanded to `{{APP_ROOT}}/xxx`; the first-frame `cwd` in conversation logs is rewritten to "where is this workspace locally" (via Node to decode zstd; without a runtime it **skips rather than lays down a bad file**); and `record.identity.cwd` in `conversations\session_projcache\<sessionId>.json` is rewritten by reverse-looking-up `sessionIds` in the registry. Anything it can't infer is left alone and surfaced in the panel. The default workspace's files stay machine-local — only conversations sync, under the stable name `--default-workspace--`.
-
-**Q: New sessions land in the last-used workspace; how do I pin them back to the default?**
-`<DshHome>\storages\workspace.json` → `global.defaultWorkspaceId` decides where new sessions go. DSH writes it only on first init, so after a few syncs it can stay on "last used workspace". `post-exit.ps1` corrects it after the client has fully exited but before relaunch (writing earlier gets overwritten on exit): it looks for a workspace titled `default-workspace` or whose path ends in `\deepseek-harness\default-workspace`. To pick a different one, set `defaultWorkspace` in `~\.dsh\dsh-config-sync.json` to an ID or absolute path; `off` / `none` disables the feature. It backs up `workspace.json.bak-<timestamp>` before writing and re-reads to verify; if nothing matches, it does nothing. Side effect: a manually chosen "default workspace" gets overwritten back on the next sync.
-
-**Q: How do I fill in a token for a private repo?**
-In the Plugin update card enter a Gitee personal token; manifest and package then use the Gitee API raw endpoint (`?ref=main&access_token=…`, branch passed via `ref`, never written into the path). The token is stored locally, never synced; saving with it blank keeps the stored token. Anonymous raw reads fail for private GitHub/GitLab repos — a known limitation; prefer an SSH address.
-
-**Q: Why can't I find this plugin in dshmarket?**
-Expected. dshmarket's list comes only from its own curated catalog (`awesome-dsh-plugin.com/plugins.json`), and its source has no custom-index path. To appear there, open a PR against [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin). The `market-index.json` at this repo's root is for DSH's **official discover page** (`format: 1`, `source.type: git` + a 40-char commit) and requires the official `@deepseek-ai/dsh-experimental-plugin-market-bundle` enabled in the profile. Index URL:
-
-```
-https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-index.json
-```
-
 ## Advanced settings & troubleshooting
 
 ### Self-check commands
@@ -403,22 +349,6 @@ pwsh -File tools\pack-plugin.ps1       # packs and writes sha256 back into versi
 
 `pack-plugin.ps1` must be PowerShell 7: the script is BOM-less UTF-8, so 5.1 reads it as GBK and mis-parses Chinese text. Environment-related X items in selftest (e.g. no remote configured, config repo not found causing a SKIP) are normal and aren't caused by README edits.
 
-### Troubleshooting scripts
-
-Two scripts at the repo root target the three known issues above:
-
-```powershell
-# Read-only diagnosis: writes 同步诊断-<timestamp>.txt next to itself; never changes config, repo, or network
-powershell -ExecutionPolicy Bypass -File 诊断-同步问题.ps1
-
-# One-click fix: default target version 0.4.27, auto-backs up *.bak-fix-<timestamp>, restart DSH afterwards
-powershell -ExecutionPolicy Bypass -File 修复-同步问题.ps1
-powershell -ExecutionPolicy Bypass -File 修复-同步问题.ps1 -WhatIf   # preview, no changes
-```
-
-Fix-script options: `-Version 0.4.27` (target version), `-NoNotices` (don't clear projcache false positives), `-RepoRoot` / `-AppRoot` / `-DshHome` (explicit paths), `-Force` (reinstall even if the same version is installed). It fixes three things: pins profile dependencies to the target version and actually installs it into `node_modules`, adds the `landing` group so details appear, and clears projcache false positives.
-
-For other problems, start with `~\.dsh\logs\auto-sync-launch.log`, `auto-sync-wait.log`, and `auto-sync-result.json`, then submit through the panel's **Feedback** card (the environment block is attached automatically; offline submissions queue).
 
 ### HTTP endpoints
 
@@ -472,4 +402,61 @@ Entry registration: sidebar `sidebar.panellist` (`id: config-sync`), panel `main
 
 ---
 
+
+## FAQ
+
+**Q: After a pull my plugin version dropped from 0.4.26 to 0.4.17, and the profile dependency is pinned. What happened?**
+That's an old bug, **fixed in 0.4.27**: `capture.ps1` used to normalize only `link:` dependencies into npm versions, leaving bare versions (`"0.4.17"`) in `profile\package.json` as-is. Plugin self-update also replaced only the plugin dir, not the profile dependency — so "self-update to new → next capture still pushes old → the other machine pulls the old one back" formed a loop. Now capture always normalizes to the real version in local `node_modules\dsh-config-sync-plugin\package.json` (both `link:` and bare versions), and `post-exit.ps1`'s update mode rewrites each profile's dependency immediately after install. The lockfile isn't hard-edited; apply's existing `--no-frozen-lockfile` rewrites it. After upgrading, just click **Pull now** again.
+
+**Q: "Unsynced files: N" shows no details, only "manifest: …\sync-notices.json"?**
+Also an old bug, **fixed in 0.4.27**: the post-exit window summary listed only six notice kinds and missed the `landing` kind produced by apply's landing self-check; when landing was the only kind, the title printed a number with an empty detail list. It now adds a `landing` group (after `context-state`), and the panel caption notes "N landing checks failed".
+
+**Q: The panel keeps showing "Landing check: storages / session_projcache / sessions" and it won't clear?**
+**Fixed in 0.4.27**: the old rule matched `\{\{(APP_ROOT|WORKSPACE_HOME|DSH_HOME)\}\}` against the **entire text** of projcache json files, but those files store conversation content — a user-pasted log, an `apply.ps1` comment, or `selftest` output containing `{{APP_ROOT}}` all triggered false positives. Now only placeholders in `record.identity.cwd` count, so a real leftover is required to report.
+
+**Q: Can two machines with different DSH versions still sync?**
+Yes, since 0.4.10 a version mismatch is a warning, not a pull blocker (experimental bundles are still stripped). Keeping plugin versions aligned is still recommended so state badges mean the same thing on both sides.
+
+**Q: Workspaces list fine, but opening an old conversation points at the other machine's directory?**
+Cross-machine use relies on three path rewrites: the `workspace\workspace-registry.json` landing is expanded to `{{APP_ROOT}}/xxx`; the first-frame `cwd` in conversation logs is rewritten to "where is this workspace locally" (via Node to decode zstd; without a runtime it **skips rather than lays down a bad file**); and `record.identity.cwd` in `conversations\session_projcache\<sessionId>.json` is rewritten by reverse-looking-up `sessionIds` in the registry. Anything it can't infer is left alone and surfaced in the panel. The default workspace's files stay machine-local — only conversations sync, under the stable name `--default-workspace--`.
+
+**Q: New sessions land in the last-used workspace; how do I pin them back to the default?**
+`<DshHome>\storages\workspace.json` → `global.defaultWorkspaceId` decides where new sessions go. DSH writes it only on first init, so after a few syncs it can stay on "last used workspace". `post-exit.ps1` corrects it after the client has fully exited but before relaunch (writing earlier gets overwritten on exit): it looks for a workspace titled `default-workspace` or whose path ends in `\deepseek-harness\default-workspace`. To pick a different one, set `defaultWorkspace` in `~\.dsh\dsh-config-sync.json` to an ID or absolute path; `off` / `none` disables the feature. It backs up `workspace.json.bak-<timestamp>` before writing and re-reads to verify; if nothing matches, it does nothing. Side effect: a manually chosen "default workspace" gets overwritten back on the next sync.
+
+**Q: How do I fill in a token for a private repo?**
+In the Plugin update card enter a Gitee personal token; manifest and package then use the Gitee API raw endpoint (`?ref=main&access_token=…`, branch passed via `ref`, never written into the path). The token is stored locally, never synced; saving with it blank keeps the stored token. Anonymous raw reads fail for private GitHub/GitLab repos — a known limitation; prefer an SSH address.
+
+**Q: Why can't I find this plugin in dshmarket?**
+Expected. dshmarket's list comes only from its own curated catalog (`awesome-dsh-plugin.com/plugins.json`), and its source has no custom-index path. To appear there, open a PR against [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin). The `market-index.json` at this repo's root is for DSH's **official discover page** (`format: 1`, `source.type: git` + a 40-char commit) and requires the official `@deepseek-ai/dsh-experimental-plugin-market-bundle` enabled in the profile. Index URL:
+
+```
+https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-index.json
+```
+
+## Update notes
+
+### 0.4.45 bundle repack string-format crash fix (this update)
+
+Fix push failing with `tar.exe: Can't convert a path to a wchar_t string`: when a workspace contains Chinese filenames, the old bundle packer used `tar -T <listfile>`, and Windows tar.exe decoded the UTF-8 list with the system locale and failed. It now hardlinks the current slice into a stage dir and runs `tar -czf <pkg> .` on the whole dir, bypassing list encoding entirely; the unpack side skips the `./` first entry accordingly. Chinese-named workspaces such as DSH破甲 no longer abort a push. Bug fix only, sync semantics unchanged.
+### 0.4.36 Update-notes formatting (this update)
+
+Update notes in "Check for updates" now render as a dedicated block with `##` headings, `1)` list items and paragraphs on separate lines, instead of one squashed line. UI only, no sync changes.
+### 0.4.37 Dialog conversion (this update)
+
+Local paths now opens in a dialog via the header folder icon, no longer a page section or jump tab; card borders/backgrounds/shadows removed inside the Local paths and Plugin update dialogs. UI only, no sync changes.
+### 0.4.38 Cross-version update notes (this update)
+
+Update notes now list every version in between the current and target version with its release note (previously only the target showed). Display-only change, no sync changes.
+### 0.4.39 Header toolbar three-row layout (this update)
+
+The header toolbar is now three stacked blocks: icon buttons, auto-sync switches, then Pull/Push buttons; overall height compressed to 92px so it no longer exceeds the title row. UI-only layout change, no sync changes.
+### 0.4.40 Static big-directory bundles (this update)
+
+Large rarely-changing small-file trees now use a local cache index + content-addressed bundles: one fingerprint per push, zero deep hashes on cache hits; a 50k-file push drops from minutes to seconds. New bundle toggle category (force-include / exclude slots), dual-write default. Speed only, sync semantics unchanged.
+### 0.4.41 Cross-machine session hidden-state consistency (this update)
+
+Fix hidden-state divergence after pull: hiding and unhiding now both propagate. Hidden state is repo-authoritative, keeping only local-only sessions hidden; session content untouched.
+### 0.4.42 Faster panel status loading (this update)
+
+Opening the config-sync panel no longer waits seconds: candidate scanning now reads the cache index plus a 5-minute result cache; cold 2058ms->113ms (18x), warm 0ms. Performance only, sync semantics untouched.
 Detailed test data is in each version's Release Notes.
