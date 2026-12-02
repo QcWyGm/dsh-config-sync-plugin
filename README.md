@@ -6,33 +6,6 @@
 
 ![panel](docs/panel-1.png)
 
-### 0.4.45 bundle 重打包字符串格式化崩溃修复（本次更新）
-
-修复推送时 `tar.exe: Can't convert a path to a wchar_t string` 导致整轮 push 失败：工作区含中文文件名时，旧版 bundle 打包用 `tar -T <清单文件>`，Windows tar.exe 按系统 locale 解码 UTF-8 清单失败。改为在 stage 里硬链接好当前分片的文件后直接 `tar -czf <pkg> .` 打整个目录，彻底绕开清单编码问题；解包侧配套跳过 `./` 首条目。DSH破甲 这类中文名工作区不再中断推送。纯 bug 修复，同步语义零改动。
-### 0.4.35 面板顶部重设计（本次更新）
-
-页头右上角新增一体化工具栏（本机路径 / 重新检测 / 高级开关 / 插件更新图标 + 自动拉取/推送开关 + 拉取/推送按钮）；「自动化与插件更新」收进工具栏与弹窗；插件更新按钮按有无更新等五种状态区分；版本回退改为打开即展示的版本卡片网格（带各版说明、按窗口大小首次加载、加载更多每次 4 条）。纯界面改动，同步功能零改动。
-### 0.4.36 更新说明排版（本次更新）
-
-「检查更新」里的版本说明改为独立区块，按 `##` 小标题 / `1)` 列表 / 段落分行显示，不再挤成一行。纯界面改动，同步功能零改动。
-### 0.4.37 弹窗化改造（本次更新）
-
-本机路径改为弹窗展示（页头工具栏文件夹图标进入），不再占页面分区与跳转 tab；本机路径与插件更新两个弹窗内去掉卡片边框/底色/阴影等效果。纯界面改动，同步功能零改动。
-### 0.4.38 跨版本更新说明（本次更新）
-
-插件更新说明会列出从当前版本到目标版本之间跨越的每个版本及其发布说明（此前只显示目标版本一条）。纯展示改动，同步功能零改动。
-### 0.4.39 页头工具栏三行布局（本次更新）
-
-页头工具栏改成纵向三块：图标按钮一行、自动同步开关一行、拉取/推送按钮一行；整体高度压缩到 92px，不再超出左边标题行。纯 UI 布局改动，同步功能零改动。
-### 0.4.40 静态大目录分包（本次更新）
-
-长期不变的超多小文件目录改走本地缓存索引 + 内容寻址分包：日常推送只比一次目录指纹，命中缓存 0 次深哈希，5 万文件推送从分钟级降到秒级。高级开关新增 bundle 分类（含强制分包/排除目录），默认双写不删文件。纯提速，同步语义零改动。
-### 0.4.41 会话隐藏状态跨机一致（本次更新）
-
-修复拉取后两台机器会话隐藏状态不一致：隐藏/取消隐藏现在都能完整传播。隐藏状态改为以仓库为准，仅保留本机独有会话的隐藏；会话内容零改动。
-### 0.4.42 配置面板状态加载提速（本次更新）
-
-进入配置同步页面不再等待几秒：状态接口的候选扫描改为读缓存索引 + 5 分钟结果缓存，冷启动 2058ms→113ms（18×），热缓存 0ms。纯性能优化，同步语义零改动。
 ## 一句话简介
 
 把本机的**会话、技能、插件配置、工作区显示状态**，经过「本机 Git 仓库 → 云端 Git 仓库」在多台机器之间同步。你在面板里做的是**体检和排队**；真正写盘、推送、还原的动作，在客户端退出后由 `runtime\post-exit.ps1` 触发的脚本执行。
@@ -362,36 +335,6 @@ pwsh -File runtime\sync.ps1 pull `
 
 推送前有两道预检：`git add -A` 后逐个 stat，≥95MB 的撤出索引并写进 `.git\info\exclude`（一个大文件不拖住整次同步）；再 `git ls-tree -r -l HEAD` 扫历史，命中超限就提前报「远端会拒收整次推送」，给「初始化推送到新空仓库」或 `git filter-repo` 清史两条路，**只报告不自动改写历史**。`git push` 的原始输出按特征归因（文件超限 / 仓库总量 / 远端拒收 / 网络认证），不再一律说「网络失败」。
 
-## FAQ
-
-**Q：拉取后插件版本从 0.4.26 掉回 0.4.17，而且 profile 依赖被钉死，怎么办？**
-这是旧版缺陷，**0.4.27 已修**：`capture.ps1` 原来只把 `link:` 依赖归一成 npm 版本，`profile\package.json` 里是裸版本号（`"0.4.17"`）时就原样入库；插件自更新也只覆盖插件目录、不回写 profile 依赖，于是「自更新到新版 → 下次 capture 仍推旧版本 → 另一台 pull 装回旧版」形成闭环。现在 capture 一律按本机 `node_modules\dsh-config-sync-plugin\package.json` 的真实版本归一（`link:` 与裸版本号都改写），`post-exit.ps1` 的 update 模式装完立刻回写各 profile 的依赖版本。lockfile 不硬改，交给 apply 已有的 `--no-frozen-lockfile` 兜底重写。升级后重新点「立即拉取」即可。
-
-**Q：「未同步的文件 N 个」下面一条明细都没有，只看到「清单文件：…\sync-notices.json」？**
-也是旧版缺陷，**0.4.27 已修**：`post-exit.ps1` 的窗口小结原来只列六类 notice，漏了 `apply` 落地自检产生的 `landing` 类；只有 landing 一条时标题打出数字、明细为空。现在补了 landing 分组（排在 `context-state` 之后），面板标题括注也加上「N 项落地自检未通过」。
-
-**Q：面板常驻「落地检查：storages / session_projcache / sessions」清不掉？**
-**0.4.27 已修**：旧判据拿 `\{\{(APP_ROOT|WORKSPACE_HOME|DSH_HOME)\}\}` 匹配 projcache 的**整个文件正文**，可这类 json 存的是会话对话内容——用户贴的日志、`apply.ps1` 的注释、`selftest` 的输出里都带 `{{APP_ROOT}}` 字样，属误报。现在只认 `record.identity.cwd` 字段里的占位符，真残留才会报。
-
-**Q：两台机器 DSH 版本不一样，还能同步吗？**
-0.4.10 起可以，版本不同只提示不阻断拉取（实验性 bundle 仍会剔除）。但建议插件版本一致，避免状态口径不同。
-
-**Q：为什么工作区能列出来，点开历史会话却指向对方机器的目录？**
-跨机可用靠三处路径换成本机值：`workspace\workspace-registry.json` 的落点展开成 `{{APP_ROOT}}/xxx`；会话日志首帧的 `cwd` 按「本机这个工作区在哪」重写（靠 Node 解 zstd，找不到执行器时**宁可不铺**）；`conversations\session_projcache\<sessionId>.json` 的 `record.identity.cwd` 按登记表的 `sessionIds` 反查改写。推断不出来的就不改，留着让面板提示。默认工作区的资料各机独立，只同步会话（稳定名 `--default-workspace--`）。
-
-**Q：新会话落在上次用的工作区，想固定回默认工作区？**
-`<DshHome>\storages\workspace.json` 的 `global.defaultWorkspaceId` 决定落点。DSH 只在首次初始化写一次，之后同步几轮就可能停在「上次用的工作区」。`post-exit.ps1` 在客户端完全退出后、重新拉起前把它校正到默认工作区（早写会被退出时的回写盖掉）：默认找标题 `default-workspace` 或路径以 `\deepseek-harness\default-workspace` 结尾的工作区；要指定别的就在 `~\.dsh\dsh-config-sync.json` 的 `defaultWorkspace` 填 ID 或绝对路径；填 `off` / `none` 关掉。写前备份 `workspace.json.bak-<时间戳>`，写完回读校验，匹配不到不动。副作用：手动切换的「默认工作区」会被下次同步覆盖回来。
-
-**Q：私有库怎么填令牌？**
-插件更新卡里填 Gitee 个人令牌，清单与包改走 Gitee API raw 端点（`?ref=main&access_token=…`，分支用 `ref` 传、不能写进路径）。令牌只存本机、不进仓库；留空保存=不改动已存令牌。GitHub/GitLab 私有库 raw 匿名读会失败，是已知限制，优先用 SSH 地址。
-
-**Q：dshmarket 里搜不到这个插件？**
-正常。dshmarket 的列表只来自自己的精选目录（`awesome-dsh-plugin.com/plugins.json`），源码里没有自定义索引源这条路。要出现在那里只能向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提 PR 收录。本仓库根的 `market-index.json` 是给 DSH **官方发现页**用的索引（`format: 1`、`source.type: git` + 40 位 commit），需要在 profile 启用官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle`。索引地址：
-
-```
-https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-index.json
-```
-
 ## 高级设置与排障
 
 ### 自检命令
@@ -405,23 +348,6 @@ pwsh -File tools\pack-plugin.ps1       # 打包并把 sha256 回填 version.json
 ```
 
 `pack-plugin.ps1` 必须是 PowerShell 7：脚本是无 BOM UTF-8，5.1 按 GBK 读会把中文认错。自检里若出现环境性 X 项（例如没配远端地址、找不到配置仓库导致某段 SKIP），属正常，不是 README 改动引起的。
-
-### 排障脚本
-
-仓库根有两个专门针对上面三个已知问题的脚本：
-
-```powershell
-# 只读诊断：产出同目录 同步诊断-<时间戳>.txt，改配置 / 动仓库 / 联网都不会做
-powershell -ExecutionPolicy Bypass -File 诊断-同步问题.ps1
-
-# 一键修复：默认目标版本 0.4.27，改前自动备份 *.bak-fix-<时间戳>，跑完必须重启 DSH
-powershell -ExecutionPolicy Bypass -File 修复-同步问题.ps1
-powershell -ExecutionPolicy Bypass -File 修复-同步问题.ps1 -WhatIf   # 只看不改
-```
-
-修复脚本选项：`-Version 0.4.27`（目标版本）、`-NoNotices`（不清 projcache 误报）、`-RepoRoot` / `-AppRoot` / `-DshHome`（手动指定路径）、`-Force`（已装同版本也强制重装）。它修三件事：把 profile 依赖钉到目标版本并真正装进 `node_modules`、补 `landing` 分组让明细出现、清掉 projcache 误报。
-
-遇到其它问题，先看 `~\.dsh\logs\auto-sync-launch.log`、`auto-sync-wait.log`、`auto-sync-result.json`，再用面板「问题反馈」提交（正文会自动附环境块，离线也能排队）。
 
 ### HTTP 接口
 
@@ -474,5 +400,65 @@ powershell -ExecutionPolicy Bypass -File 修复-同步问题.ps1 -WhatIf   # 只
 入口注册位置：左侧栏 `sidebar.panellist`（`id: config-sync`）、面板 `main`（`key: config-sync`）、设置摘要 `settings.general.item`。两条 register 必须在**嵌套 inject** 里成对完成（只 inject `main` 时向 `sidebar.panellist` register 无效）。
 
 ---
+
+## FAQ
+
+**Q：拉取后插件版本从 0.4.26 掉回 0.4.17，而且 profile 依赖被钉死，怎么办？**
+这是旧版缺陷，**0.4.27 已修**：`capture.ps1` 原来只把 `link:` 依赖归一成 npm 版本，`profile\package.json` 里是裸版本号（`"0.4.17"`）时就原样入库；插件自更新也只覆盖插件目录、不回写 profile 依赖，于是「自更新到新版 → 下次 capture 仍推旧版本 → 另一台 pull 装回旧版」形成闭环。现在 capture 一律按本机 `node_modules\dsh-config-sync-plugin\package.json` 的真实版本归一（`link:` 与裸版本号都改写），`post-exit.ps1` 的 update 模式装完立刻回写各 profile 的依赖版本。lockfile 不硬改，交给 apply 已有的 `--no-frozen-lockfile` 兜底重写。升级后重新点「立即拉取」即可。
+
+**Q：「未同步的文件 N 个」下面一条明细都没有，只看到「清单文件：…\sync-notices.json」？**
+也是旧版缺陷，**0.4.27 已修**：`post-exit.ps1` 的窗口小结原来只列六类 notice，漏了 `apply` 落地自检产生的 `landing` 类；只有 landing 一条时标题打出数字、明细为空。现在补了 landing 分组（排在 `context-state` 之后），面板标题括注也加上「N 项落地自检未通过」。
+
+**Q：面板常驻「落地检查：storages / session_projcache / sessions」清不掉？**
+**0.4.27 已修**：旧判据拿 `\{\{(APP_ROOT|WORKSPACE_HOME|DSH_HOME)\}\}` 匹配 projcache 的**整个文件正文**，可这类 json 存的是会话对话内容——用户贴的日志、`apply.ps1` 的注释、`selftest` 的输出里都带 `{{APP_ROOT}}` 字样，属误报。现在只认 `record.identity.cwd` 字段里的占位符，真残留才会报。
+
+**Q：两台机器 DSH 版本不一样，还能同步吗？**
+0.4.10 起可以，版本不同只提示不阻断拉取（实验性 bundle 仍会剔除）。但建议插件版本一致，避免状态口径不同。
+
+**Q：为什么工作区能列出来，点开历史会话却指向对方机器的目录？**
+跨机可用靠三处路径换成本机值：`workspace\workspace-registry.json` 的落点展开成 `{{APP_ROOT}}/xxx`；会话日志首帧的 `cwd` 按「本机这个工作区在哪」重写（靠 Node 解 zstd，找不到执行器时**宁可不铺**）；`conversations\session_projcache\<sessionId>.json` 的 `record.identity.cwd` 按登记表的 `sessionIds` 反查改写。推断不出来的就不改，留着让面板提示。默认工作区的资料各机独立，只同步会话（稳定名 `--default-workspace--`）。
+
+**Q：新会话落在上次用的工作区，想固定回默认工作区？**
+`<DshHome>\storages\workspace.json` 的 `global.defaultWorkspaceId` 决定落点。DSH 只在首次初始化写一次，之后同步几轮就可能停在「上次用的工作区」。`post-exit.ps1` 在客户端完全退出后、重新拉起前把它校正到默认工作区（早写会被退出时的回写盖掉）：默认找标题 `default-workspace` 或路径以 `\deepseek-harness\default-workspace` 结尾的工作区；要指定别的就在 `~\.dsh\dsh-config-sync.json` 的 `defaultWorkspace` 填 ID 或绝对路径；填 `off` / `none` 关掉。写前备份 `workspace.json.bak-<时间戳>`，写完回读校验，匹配不到不动。副作用：手动切换的「默认工作区」会被下次同步覆盖回来。
+
+**Q：私有库怎么填令牌？**
+插件更新卡里填 Gitee 个人令牌，清单与包改走 Gitee API raw 端点（`?ref=main&access_token=…`，分支用 `ref` 传、不能写进路径）。令牌只存本机、不进仓库；留空保存=不改动已存令牌。GitHub/GitLab 私有库 raw 匿名读会失败，是已知限制，优先用 SSH 地址。
+
+**Q：dshmarket 里搜不到这个插件？**
+正常。dshmarket 的列表只来自自己的精选目录（`awesome-dsh-plugin.com/plugins.json`），源码里没有自定义索引源这条路。要出现在那里只能向 [awesome-dsh-plugin](https://github.com/awesome-dsh-plugin/awesome-dsh-plugin) 提 PR 收录。本仓库根的 `market-index.json` 是给 DSH **官方发现页**用的索引（`format: 1`、`source.type: git` + 40 位 commit），需要在 profile 启用官方 `@deepseek-ai/dsh-experimental-plugin-market-bundle`。索引地址：
+
+```
+https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-index.json
+```
+
+## 更新说明
+
+### 0.4.45 bundle 重打包字符串格式化崩溃修复（本次更新）
+
+修复推送时 `tar.exe: Can't convert a path to a wchar_t string` 导致整轮 push 失败：工作区含中文文件名时，旧版 bundle 打包用 `tar -T <清单文件>`，Windows tar.exe 按系统 locale 解码 UTF-8 清单失败。改为在 stage 里硬链接好当前分片的文件后直接 `tar -czf <pkg> .` 打整个目录，彻底绕开清单编码问题；解包侧配套跳过 `./` 首条目。DSH破甲 这类中文名工作区不再中断推送。纯 bug 修复，同步语义零改动。
+### 0.4.35 面板顶部重设计（本次更新）
+
+页头右上角新增一体化工具栏（本机路径 / 重新检测 / 高级开关 / 插件更新图标 + 自动拉取/推送开关 + 拉取/推送按钮）；「自动化与插件更新」收进工具栏与弹窗；插件更新按钮按有无更新等五种状态区分；版本回退改为打开即展示的版本卡片网格（带各版说明、按窗口大小首次加载、加载更多每次 4 条）。纯界面改动，同步功能零改动。
+### 0.4.36 更新说明排版（本次更新）
+
+「检查更新」里的版本说明改为独立区块，按 `##` 小标题 / `1)` 列表 / 段落分行显示，不再挤成一行。纯界面改动，同步功能零改动。
+### 0.4.37 弹窗化改造（本次更新）
+
+本机路径改为弹窗展示（页头工具栏文件夹图标进入），不再占页面分区与跳转 tab；本机路径与插件更新两个弹窗内去掉卡片边框/底色/阴影等效果。纯界面改动，同步功能零改动。
+### 0.4.38 跨版本更新说明（本次更新）
+
+插件更新说明会列出从当前版本到目标版本之间跨越的每个版本及其发布说明（此前只显示目标版本一条）。纯展示改动，同步功能零改动。
+### 0.4.39 页头工具栏三行布局（本次更新）
+
+页头工具栏改成纵向三块：图标按钮一行、自动同步开关一行、拉取/推送按钮一行；整体高度压缩到 92px，不再超出左边标题行。纯 UI 布局改动，同步功能零改动。
+### 0.4.40 静态大目录分包（本次更新）
+
+长期不变的超多小文件目录改走本地缓存索引 + 内容寻址分包：日常推送只比一次目录指纹，命中缓存 0 次深哈希，5 万文件推送从分钟级降到秒级。高级开关新增 bundle 分类（含强制分包/排除目录），默认双写不删文件。纯提速，同步语义零改动。
+### 0.4.41 会话隐藏状态跨机一致（本次更新）
+
+修复拉取后两台机器会话隐藏状态不一致：隐藏/取消隐藏现在都能完整传播。隐藏状态改为以仓库为准，仅保留本机独有会话的隐藏；会话内容零改动。
+### 0.4.42 配置面板状态加载提速（本次更新）
+
+进入配置同步页面不再等待几秒：状态接口的候选扫描改为读缓存索引 + 5 分钟结果缓存，冷启动 2058ms→113ms（18×），热缓存 0ms。纯性能优化，同步语义零改动。
 
 详细测试数据见对应版本的 Release Notes。
