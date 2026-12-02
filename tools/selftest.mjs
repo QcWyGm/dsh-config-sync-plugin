@@ -2274,11 +2274,11 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
     indexB.includes('function probeBundleCandidates(config)')
     && indexB.includes("partition: 'workspace'") && indexB.includes("partition: 'plugin-data'") && indexB.includes("partition: 'extra'")
     && indexB.includes('function countFilesEarly') && indexB.includes('function slotNameLikeCapture')
-    && indexB.includes('reason = \'included\''),
+    && indexB.includes("reason = 'many-static'"),
     'index.js: probeBundleCandidates 未扫三分区或判定口径不全')
   check('index.js 探测按 include/exclude 三口径匹配、排除优先（0.4.47）',
     indexB.includes('const hit = (list, key, plain) =>')
-    && indexB.includes('if (hit(excl, s.key, s.slot)) continue'),
+    && /if \(hit\(excl, s\.key, s\.slot\)\) \{/.test(indexB),
     'index.js: 探测未用白/黑名单三口径或排除不优先')
   // 运行时真调一次 bundle-probe：证明路由注册 + handler 不抛 + 返回结构完整
   {
@@ -2292,6 +2292,23 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
       && typeof body.excludeSlots !== 'undefined' && typeof body.at === 'string',
       `status=${res.statusCode} body=${String(res.body).slice(0, 200)}`)
   }
+
+  // 0.4.48：用户决策（走/不走分包）写入高级开关 + 探测过滤已决策槽
+  check('bundle-probe POST 写入 include/exclude 决策并校验 key（0.4.48）',
+    indexB.includes("['include', 'exclude', 'remove'].includes(decision)")
+    && indexB.includes("if (/[\\\\/\\r\\n]/.test(key) || key.length > 200)")
+    && indexB.includes("cur['bundle.includeSlots'] = incl")
+    && indexB.includes("cur['bundle.excludeSlots'] = excl")
+    && indexB.includes("if (decision === 'include') incl.push(key)")
+    && indexB.includes("else if (decision === 'exclude') excl.push(key)"),
+    'index.js: bundle-probe POST 决策写入缺失或 key 未校验')
+  check('probeBundleCandidates 把已决策槽分离到 decided、不再列为候选（0.4.48）',
+    indexB.includes('const decided = []')
+    && indexB.includes("decision: 'exclude'") && indexB.includes("decision: 'include'")
+    && indexB.includes("if (hit(excl, s.key, s.slot)) {")
+    && indexB.includes("if (hit(incl, s.key, s.slot)) {")
+    && indexB.includes('decided,'),
+    'index.js: 探测未把已决策槽分离到 decided')
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

@@ -309,7 +309,7 @@ check('面板不再消费 absolutePaths 报告',
 check('分包卡：有主动探测按钮与 BundleCard 组件',
   source.includes('function BundleCard(props)')
   && source.includes('const bundleBlock = data ? h(BundleCard, { data }) : null')
-  && source.includes('async function callBundleProbe()'),
+  && source.includes('async function callBundleProbe(payload)'),
   '缺 BundleCard / callBundleProbe / 组件挂载')
 check('分包卡：探测按钮调 /config-sync/bundle-probe 并展示三分区槽名',
   source.includes("fetch('/config-sync/bundle-probe'")
@@ -317,6 +317,21 @@ check('分包卡：探测按钮调 /config-sync/bundle-probe 并展示三分区�
   && source.includes("'plugin-data': M('插件数据', 'Plugin data')")
   && source.includes("extra: M('额外路径', 'Extra paths')"),
   '探测按钮路由/文案/分区标签不全')
+
+// ---- 0.4.48 决策按钮（走/不走分包）+ 已决策列表 ----
+check('分包卡：每个候选有走分包/不走分包决策按钮（0.4.48）',
+  source.includes('const decide = async (key, decision) =>')
+  && source.includes("callBundleProbe({ key, decision })")
+  && source.includes("decide(c.key, 'include')") && source.includes("decide(c.key, 'exclude')")
+  && source.includes("M('走分包', 'Bundle')") && source.includes("M('不走分包', 'Skip')"),
+  '决策按钮或 decide() 缺失')
+check('分包卡：callBundleProbe 带 payload 走 POST + 已决策列表与撤销（0.4.48）',
+  source.includes('async function callBundleProbe(payload)')
+  && source.includes('const isPost = Boolean(payload)')
+  && source.includes("method: 'POST'")
+  && source.includes("probe.decided") && source.includes("decide(c.key, 'remove')")
+  && source.includes("M('已决定（不再参与自动探测）：'"),
+  'POST 决策 / 已决策列表 / 撤销入口不全')
 
 console.log(failures === 0 ? '结论：全部通过（真实 UI 仍需重启后目视确认）' : `结论：${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

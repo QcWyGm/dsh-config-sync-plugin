@@ -1138,9 +1138,9 @@ function probeBundleCandidates(config) {
   }
 
   const candidates = []
+  const decided = []   // 0.4.48：用户已在高级开关里决定走/不走分包的槽，不再列入待决策候选
   const scanned = []
   for (const s of sources) {
-    if (hit(excl, s.key, s.slot)) continue
     let files = 0
     let reason = ''
     let exists = false
@@ -1150,7 +1150,16 @@ function probeBundleCandidates(config) {
       files = countFilesEarly(s.src, minFiles)
       if (structure) reason = 'structure'
       else if (files >= minFiles) reason = 'many-static'
-      if (hit(incl, s.key, s.slot)) reason = 'included'
+    }
+    // 已决策（命中 includeSlots/excludeSlots）的槽单独列出，自动探测不再把它当候选
+    // —— 用户已经决定过，就不该反复出现在"待决策"列表里。
+    if (hit(excl, s.key, s.slot)) {
+      decided.push({ slot: s.slot, partition: s.partition, key: s.key, src: s.src, files, decision: 'exclude' })
+      continue
+    }
+    if (hit(incl, s.key, s.slot)) {
+      decided.push({ slot: s.slot, partition: s.partition, key: s.key, src: s.src, files, decision: 'include' })
+      continue
     }
     scanned.push({ slot: s.slot, partition: s.partition, src: s.src, files, exists })
     if (!reason) continue
@@ -1165,6 +1174,7 @@ function probeBundleCandidates(config) {
     })
   }
   candidates.sort((a, b) => b.files - a.files)
+  decided.sort((a, b) => b.files - a.files)
   return {
     ok: true,
     enabled,
@@ -1172,6 +1182,7 @@ function probeBundleCandidates(config) {
     includeSlots: incl,
     excludeSlots: excl,
     candidates,
+    decided,
     scannedCount: scanned.length,
     scanned: scanned.slice(0, 30),
     at: new Date().toISOString(),
@@ -4232,13 +4243,71 @@ async function handleStatus(req, res, config) {
   }
 }
 
-/** 0.4.47：静态大目录分包主动探测（GET）。前端按钮触发，扫描本机源目录列出可分包槽名。 */
+/**
+ * 0.4.47：静态大目录分包主动探测（GET）。前端按钮触发，扫描本机源目录列出可分包槽名。
+ * 0.4.48：POST 记录用户决策（走/不走分包），写进 bundle.includeSlots / bundle.excludeSlots
+ *         —— 这两个是高级开关里的既有项，写进去后开关面板天然联动；下一次探测自动跳过已决策的槽。
+ * body: { key: 'plugin-data:xxx', decision: 'include' | 'exclude' | 'remove' }
+ */
 async function handleBundleProbe(req, res, config) {
-  if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: 'GET only' }); return }
+  const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+  if (req.method === 'GET') {
+    try { sendJson(res, 200, probeBundleCandidates(config)) }
+    catch (error) { sendJson(res, 500, { ok: false, error: String((error && error.message) || error) }) }
+    return
+  }
+  if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'GET/POST only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
   try {
-    sendJson(res, 200, probeBundleCandidates(config))
+    const raw = await readBody(req)
+    const body = raw.trim() ? JSON.parse(raw) : {}
+    const key = String(body.key || '').trim()
+    const decision = String(body.decision || '').trim()
+    if (!key || !['include', 'exclude', 'remove'].includes(decision)) {
+      sendJson(res, 400, { ok: false, error: 'key 与 decision(include/exclude/remove) 必填' }); return
+    }
+    // 安全：key 来自探测结果（如 plugin-data:xxx），拒绝路径分隔符 / 换行 / 超长，防注入到开关文件
+    if (/[\\/\r\n]/.test(key) || key.length > 200) {
+      sendJson(res, 400, { ok: false, error: 'key 含非法字符' }); return
+    }
+    const schema = readToggleSchema()
+    if (!schema) { sendJson(res, 500, { ok: false, error: 'toggles-schema.json 缺失或损坏' }); return }
+    const flat = flattenToggleSchema(schema)
+    const cur = readToggleValues(dshHome, flat)
+    let incl = Array.isArray(cur['bundle.includeSlots']) ? cur['bundle.includeSlots'].map(String) : []
+    let excl = Array.isArray(cur['bundle.excludeSlots']) ? cur['bundle.excludeSlots'].map(String) : []
+    // 先移除该槽的所有等价写法（完整 key / 末段槽名），再加到目标名单；remove 则两边都不留
+    const slotLeaf = key.split(':').pop()
+    const eq = (x) => x === key || x === slotLeaf
+    incl = incl.filter((x) => !eq(x))
+    excl = excl.filter((x) => !eq(x))
+    if (decision === 'include') incl.push(key)
+    else if (decision === 'exclude') excl.push(key)
+    cur['bundle.includeSlots'] = incl
+    cur['bundle.excludeSlots'] = excl
+    saveToggleValues(dshHome, flat, cur)
+    // 与 handleToggles 一致：sync=true 的项立刻写进仓库，另一台机器拉取后同策略生效
+    let exported = 0
+    const repo = resolveRepo(config?.repoPath, dshHome).repo || ''
+    if (repo && isDir(join(repo, '.git'))) {
+      try {
+        const out = {}
+        for (const id of flat.order) { const d = flat.defs.get(id); if (d.sync) out[id] = cur[id] }
+        const target = join(repo, 'settings', TOGGLES_NAME)
+        const canon = (obj) => (!obj || !obj.values || typeof obj.values !== 'object') ? '' : JSON.stringify(obj.values, Object.keys(obj.values).sort())
+        let oldCanon = ''
+        try { oldCanon = canon(JSON.parse(readFileSync(target, 'utf8'))) } catch { oldCanon = '' }
+        if (oldCanon !== canon({ values: out })) {
+          mkdirSync(dirname(target), { recursive: true })
+          writeFileSync(target, JSON.stringify({ version: 1, syncedAt: new Date().toISOString(), values: out }, null, 2) + '\n', 'utf8')
+          exported = Object.keys(out).length
+        }
+      } catch { exported = 0 }
+    }
+    const probe = probeBundleCandidates(config)  // 保存后重扫，decided 立即反映，前端可直接替换
+    sendJson(res, 200, { ok: true, key, decision, exported, ...probe })
   } catch (error) {
-    sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
+    sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }
 }
 

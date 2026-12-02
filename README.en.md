@@ -435,6 +435,9 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.48 Link bundling decisions to advanced toggles (this update)
+
+Each probed candidate now has "Bundle / Skip" buttons: clicking writes the slot into the advanced toggles `bundle.includeSlots` / `bundle.excludeSlots` (visible in the advanced-toggles panel and synced to the other machine). Decided slots no longer appear in auto-probe results; they move to a dedicated "Decided" section with one-click undo. UI-only enhancement, bundling/sync semantics unchanged.
 ### 0.4.47 Add a probe button to the bundling card (this update)
 
 The static big-dir bundling card now has a "Probe now" button: it scans local source dirs across all three partitions (workspace / plugin-data / extra) and lists every slot eligible for bundling but not yet bundled (with partition badge, file count, decision reason and local path). The decision matches the real bundling logic (structure marker / file-count threshold / force-include whitelist / exclude blacklist). Previously the card only showed repo-side already-bundled candidates (cached), so local eligible-but-unbundled dirs were invisible. Feature addition only, sync semantics unchanged.
