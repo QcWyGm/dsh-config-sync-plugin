@@ -435,6 +435,9 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.46 Static big-directory bundling generalized to all sync partitions (this update)
+
+Previously bundles only worked for directories already under repo `workspace\<slot>\`; large trees in `plugin-data` and `extra` were ignored even when force-included. Now every synced big directory can use bundling: manifest keys are partition-prefixed (workspace keeps the plain name for backward compatibility, plugin-data/extra use `partition:slot`, so same-named slots never collide); `includeSlots`/`excludeSlots` accept both bare slot names and `partition:slot`, with exclude taking priority; capture wires the bundle fast path into plugin-data/extra (fingerprint from the local source dir, packing from the repo-side normalized dir, so autoRelease no longer causes write-back/delete churn); apply restores plugin-data/extra from bundles first; the panel candidate scanner now covers all three partitions instead of workspace only. Sync semantics unchanged. Verified: selftest all green (incl. end-to-end capture->apply), clientcheck all green, three end-to-end runtime probes pass.
 ### 0.4.45 bundle repack string-format crash fix (this update)
 
 Fix push failing with `tar.exe: Can't convert a path to a wchar_t string`: when a workspace contains Chinese filenames, the old bundle packer used `tar -T <listfile>`, and Windows tar.exe decoded the UTF-8 list with the system locale and failed. It now hardlinks the current slice into a stage dir and runs `tar -czf <pkg> .` on the whole dir, bypassing list encoding entirely; the unpack side skips the `./` first entry accordingly. Chinese-named workspaces such as DSH破甲 no longer abort a push. Bug fix only, sync semantics unchanged.

@@ -2229,8 +2229,40 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
     indexB.includes('bundleCandidatesCache') && indexB.includes('BUNDLE_SCAN_TTL') && /bundleCandidatesCache\.at < BUNDLE_SCAN_TTL/.test(indexB),
     'index.js: 候选扫描无内存缓存')
   check('index.js 候选扫描优先读 bundle 缓存索引（0 扫描拿文件数/字节）',
-    indexB.includes('config-sync-bundle-cache.json') && /cacheIndex\[slot\]/.test(indexB) && indexB.includes('scanBundleCandidates(repo, minFiles, dshHome)'),
+    indexB.includes('config-sync-bundle-cache.json') && /cacheIndex\[key\]/.test(indexB) && indexB.includes('scanBundleCandidates(repo, minFiles, dshHome)'),
     'index.js: 候选扫描未用缓存索引或未传 dshHome')
+
+  // 0.4.46：静态大目录分包泛化到所有同步分区（workspace / plugin-data / extra），不再只对 workspace\ 有效
+  check('dsh-bundle.ps1 有分区 manifest key / 输出目录 / 通用解包 helper（0.4.46）',
+    bundleMod.includes('function Get-BundleManifestKey') && bundleMod.includes('function Get-BundleOutDir') && bundleMod.includes('function Expand-BundlePartition'),
+    'dsh-bundle.ps1: 缺分区泛化核心函数')
+  check('dsh-bundle.ps1 白/黑名单与指纹缓存支持带分区前缀 key（0.4.46）',
+    bundleMod.includes('function Get-BundleManifestKey([string]$Partition, [string]$Slot)')
+    && bundleMod.includes("[string]$Partition + ':' + [string]$Slot")
+    && bundleMod.includes("function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T, [string]$CacheKey = '')")
+    && bundleMod.includes('$incl -contains $slotNoPrefix'),
+    'dsh-bundle.ps1: 分区 key / 指纹缓存 / 白名单未泛化')
+  check('Sync-BundleSlot 支持 FingerprintPath（plugin-data/extra 指纹源与打包源分离）',
+    bundleMod.includes("[string]$FingerprintPath = ''") && bundleMod.includes('$fp = Get-DirFingerprint $fpPath'),
+    'dsh-bundle.ps1: Sync-BundleSlot 缺 FingerprintPath')
+  check('capture.ps1 plugin-data/extra 两段都接了 bundle 快路径（0.4.46）',
+    captureB.includes("'plugin-data:' + $slot.id") && captureB.includes("'extra:' + $p.id")
+    && /Test-BundleSlotCaptured \$RepoRoot \$slot\.id \$slot\.src \$DshHome \$T 'plugin-data'/.test(captureB)
+    && /Test-BundleSlotCaptured \$RepoRoot \$p\.id \$srcPath \$DshHome \$T 'extra'/.test(captureB),
+    'capture.ps1: plugin-data/extra bundle 快路径缺失')
+  check('apply.ps1 plugin-data/extra 两段都能从 bundle 还原（0.4.46）',
+    /Expand-BundlePartition \$RepoRoot 'plugin-data'/.test(applyB) && /Expand-BundlePartition \$RepoRoot 'extra'/.test(applyB),
+    'apply.ps1: plugin-data/extra bundle 还原缺失')
+  check('index.js 候选扫描泛化到 workspace/plugin-data/extra 三分区（0.4.46）',
+    indexB.includes("name: 'workspace', dir: join(repo, 'workspace')")
+    && indexB.includes("name: 'plugin-data', dir: join(repo, 'plugin-data')")
+    && indexB.includes("name: 'extra', dir: join(repo, 'extra')")
+    && indexB.includes("s.part === 'workspace' ? s.name : (s.part + ':' + s.name)"),
+    'index.js: 候选扫描仍只看 workspace')
+  check('toggles-schema includeSlots/excludeSlots 文案已覆盖 plugin-data/extra（0.4.46）',
+    Boolean(bundleCat && bundleCat.toggles.some((t) => t.id === 'bundle.includeSlots' && t.descZh.includes('plugin-data') && t.descEn.includes('extra'))
+      && bundleCat.toggles.some((t) => t.id === 'bundle.excludeSlots' && t.descZh.includes('plugin-data'))),
+    'schema: includeSlots/excludeSlots 文案仍说只对 workspace 有效')
 }
 
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')

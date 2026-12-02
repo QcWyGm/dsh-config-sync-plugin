@@ -965,9 +965,24 @@ function scanBundleCandidates(repo, minFiles = 2000, dshHome = '') {
   if (!repo) return []
   const now = Date.now()
   if (bundleCandidatesCache.data.length && now - bundleCandidatesCache.at < BUNDLE_SCAN_TTL) return bundleCandidatesCache.data
-  const wsDir = join(repo, 'workspace')
-  let slots = []
-  try { slots = readdirSync(wsDir, { withFileTypes: true }).filter(d => d.isDirectory() && d.name !== 'bundles').map(d => d.name) } catch { return [] }
+  // 0.4.46：泛化到所有同步分区（workspace / plugin-data / extra），不再只看 workspace\。
+  // slot 字段对 workspace 保持纯名（向后兼容），其它分区用 "<分区>:<名>" 与 bundle manifest key 对齐。
+  const partitions = [
+    { name: 'workspace', dir: join(repo, 'workspace') },
+    { name: 'plugin-data', dir: join(repo, 'plugin-data') },
+    { name: 'extra', dir: join(repo, 'extra') },
+  ]
+  const slots = []
+  for (const part of partitions) {
+    let ds = []
+    try { ds = readdirSync(part.dir, { withFileTypes: true }) } catch { continue }
+    for (const d of ds) {
+      if (!d.isDirectory()) continue
+      if (part.name === 'workspace' && d.name === 'bundles') continue
+      slots.push({ part: part.name, name: d.name, dir: join(part.dir, d.name) })
+    }
+  }
+  if (slots.length === 0) return []
   const structureMarkers = ['pyproject.toml', 'package.json', 'requirements.txt', 'site-packages', 'exploitdb', 'toolchain', 'vendor', 'node_modules']
 
   // 数据源1（最快 0 扫描）：bundle 缓存索引 <DshHome>\config-sync-bundle-cache.json 记录了每个 slot 的
@@ -987,13 +1002,14 @@ function scanBundleCandidates(repo, minFiles = 2000, dshHome = '') {
   }
 
   const out = []
-  for (const slot of slots) {
+  for (const s of slots) {
+    const key = s.part === 'workspace' ? s.name : (s.part + ':' + s.name)
     let files = 0, bytes = 0, hasMarker = false, fromCache = false
-    if (cacheIndex[slot]) {
-      // 缓存索引里有过这个 slot：用它的文件数/字节；目录结构标记从顶层目录名快速判断。
-      files = cacheIndex[slot].files
-      bytes = cacheIndex[slot].bytes
-      hasMarker = structureMarkers.some(m => slot === m || slot.includes(m))
+    if (cacheIndex[key]) {
+      // 缓存索引里有过这个 key：用它的文件数/字节；目录结构标记从顶层目录名快速判断。
+      files = cacheIndex[key].files
+      bytes = cacheIndex[key].bytes
+      hasMarker = structureMarkers.some(m => s.name === m || s.name.includes(m))
       fromCache = true
     }
     if (!fromCache) {
@@ -1014,10 +1030,10 @@ function scanBundleCandidates(repo, minFiles = 2000, dshHome = '') {
           if (files >= minFiles && !hasMarker) return
         }
       }
-      walk(join(wsDir, slot), 0)
+      walk(s.dir, 0)
     }
     const reason = hasMarker ? 'structure' : (files >= minFiles ? 'many-static' : '')
-    if (reason) out.push({ slot, files, bytes, reason, mb: Math.round(bytes / 1048576 * 10) / 10 })
+    if (reason) out.push({ slot: key, partition: s.part, files, bytes, reason, mb: Math.round(bytes / 1048576 * 10) / 10 })
   }
   const result = out.sort((a, b) => b.bytes - a.bytes)
   bundleCandidatesCache = { at: now, data: result }

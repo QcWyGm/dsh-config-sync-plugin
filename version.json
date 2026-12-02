@@ -1,12 +1,12 @@
 {
-  "version": "0.4.45",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.45/dsh-config-sync-plugin-0.4.45.tgz",
-  "releasedAt": "2026-12-01",
-  "notes": "0.4.45 修复 bundle 工作区重打包时的一行字符串格式化崩溃。capture.ps1:343 打印打包统计时，`$bm.ReusedFiles + $bm.ChangedFiles` 未加括号，PowerShell 把 `+` 与 `-f` 参数逗号列表解析冲突，抛「在设置字符串格式时出错: 索引必须小于参数列表的大小」，中断整轮 capture/push。工作区文件指纹变化触发重打包时才走到这行（本次是 dsh-windows-mcp 工具链文件更新触发），故 0.4.40–0.4.44 一直潜伏未被发现。修复：5 个 `-f` 参数全部加括号。与 tar 中文路径修复（0.4.43/0.4.44）无关，那个已验证有效。纯 bug 修复，同步语义零改动。实测：selftest 全绿、_verify-generic 19/19、三处 runtime 逐字节一致、语法 0 错误。",
-  "notesEn": "0.4.45 fix for a string-format crash during bundle workspace repackaging. In capture.ps1:343 the bundle stats line had `$bm.ReusedFiles + $bm.ChangedFiles` without parentheses; PowerShell parsed the `+` against the -f argument list and threw \"index must be less than the size of the argument list\", aborting the whole capture/push. It only runs when a workspace fingerprint changes and triggers a repack (this time dsh-windows-mcp toolchain files changed), so it stayed latent in 0.4.40-0.4.44. Fix: parenthesise all five -f arguments. Unrelated to the tar Chinese-path fix (0.4.43/0.4.44), which is verified working. Bug fix only, sync semantics unchanged. Verified: selftest all green, _verify-generic 19/19, three runtime copies byte-identical, syntax 0 errors.",
+  "version": "0.4.46",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.46/dsh-config-sync-plugin-0.4.46.tgz",
+  "releasedAt": "2026-12-02",
+  "notes": "0.4.46 静态大目录分包泛化到所有同步分区。此前 bundle 只对仓库 workspace\\<槽名>\\ 已存在的目录有效，plugin-data（插件数据）与 extra（额外路径）里的大目录即使被强制分包也不生效。本次：①manifest key 加分区前缀（workspace 沿用纯名向后兼容，plugin-data/extra 用 \"分区:槽名\"，三分区同名槽互不覆盖）；②includeSlots/excludeSlots 白/黑名单支持裸槽名与 \"分区:槽名\" 两种写法、排除优先于强制；③capture 的 plugin-data/extra 两段接入 bundle 快路径（指纹基于本机源目录，打包基于仓库侧归一化目录，autoRelease 后不写回再删空转）；④apply 的 plugin-data/extra 还原优先从 bundle 解包（通用 Expand-BundlePartition）；⑤面板候选扫描 index.js 从只看 workspace 泛化到 workspace/plugin-data/extra 三分区；⑥toggles-schema 文案同步更新。实测：selftest 全绿（含端到端 capture→apply）、clientcheck 全绿、三个端到端探针通过（plugin-data 识别/打包/快路径/解包字节一致、includeSlots 裸名+前缀+排除优先、三分区 key 隔离与 workspace 纯名向后兼容）、四处 node --check 通过、四个 ps1 BOM+syntax 0 错误。",
+  "notesEn": "0.4.46 static big-directory bundling generalized to all sync partitions. Previously bundles only worked for directories already under repo workspace\\<slot>\\; large trees in plugin-data and extra were ignored even when force-included. Changes: (1) manifest keys are partition-prefixed (workspace keeps the plain name for backward compatibility; plugin-data/extra use \"partition:slot\", so same-named slots never collide); (2) includeSlots/excludeSlots accept both bare slot names and \"partition:slot\", with exclude taking priority; (3) capture wires the bundle fast path into plugin-data/extra (fingerprint from the local source dir, packing from the repo-side normalized dir, so autoRelease no longer causes write-back/delete churn); (4) apply restores plugin-data/extra from bundles first via a shared Expand-BundlePartition helper; (5) the panel candidate scanner in index.js now covers workspace/plugin-data/extra instead of workspace only; (6) toggles-schema wording updated. Verified: selftest all green (incl. end-to-end capture->apply), clientcheck all green, three end-to-end probes pass (plugin-data detect/pack/fastpath/unpack byte-equal, includeSlots bare+prefixed+exclude-priority, three-partition key isolation with workspace plain-name backward compatibility), four node --check pass, four ps1 BOM+syntax 0 errors.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 559879,
-  "sha256": "44993dacff3cdaef2537fbb0420b839c3286ebfabc47f77b227bf1f706f62437",
+  "tgzBytes": 567246,
+  "sha256": "a2b2d215a58c0828b79ca10cef6edcbdd264ead1b3baf65fd004e9ac43e764eb",
   "npmSha256": "2722647f8f6a02f7b74d67daa7849efb3d3b0c6bffc9c60e3b8a1c23eb0f01b3",
   "npmBytes": 547590
 }

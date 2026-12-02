@@ -511,11 +511,11 @@
           "sync": true,
           "labelZh": "强制分包目录",
           "labelEn": "Force-include slots",
-          "descZh": "填入目录槽名（一行一个），这些目录无论是否满足自动识别条件都会被分包。",
-          "descEn": "Slot names, one per line. These directories are bundled regardless of auto-detection.",
-          "riskZh": "填错名字不会生效；只对仓库 workspace\\<槽名>\\ 已存在的目录有效。",
-          "riskEn": "A wrong name has no effect; only existing workspace\\<slot>\\ directories count.",
-          "wired": "runtime/dsh-bundle.ps1 Get-BundleCandidates / Test-BundleSlotAllowed"
+          "descZh": "填入目录槽名（一行一个），这些目录无论是否满足自动识别条件都会被分包。支持 workspace 槽（纯名）与 plugin-data、extra 分区（写 plugin-data:槽名 / extra:槽名，或不带前缀只写槽名）。",
+          "descEn": "Slot names, one per line. These directories are bundled regardless of auto-detection. Supports workspace slots (plain name) plus plugin-data/extra partitions (plugin-data:name / extra:name, or bare name).",
+          "riskZh": "填错名字不会生效；workspace 槽写纯名，plugin-data / extra 写 \"分区:槽名\" 或纯槽名。",
+          "riskEn": "A wrong name has no effect; workspace slots use the plain name, plugin-data/extra use \"partition:slot\" or a bare slot name.",
+          "wired": "runtime/dsh-bundle.ps1 Test-BundleCandidatePath / Get-BundleManifestKey"
         },
         {
           "id": "bundle.excludeSlots",
@@ -524,11 +524,11 @@
           "sync": true,
           "labelZh": "排除分包目录",
           "labelEn": "Exclude slots",
-          "descZh": "填入目录槽名（一行一个），这些目录永不分包，始终逐文件同步。",
-          "descEn": "Slot names, one per line. These are never bundled and always sync per-file.",
+          "descZh": "填入目录槽名（一行一个），这些目录永不分包，始终逐文件同步。支持 workspace 槽（纯名）与 plugin-data、extra 分区（写 plugin-data:槽名 / extra:槽名，或不带前缀只写槽名）。",
+          "descEn": "Slot names, one per line. These are never bundled and always sync per-file. Supports workspace slots (plain name) plus plugin-data/extra partitions (plugin-data:name / extra:name, or bare name).",
           "riskZh": "排除大目录后推送会回到逐文件深哈希，可能变慢。",
           "riskEn": "Excluding a big directory restores per-file deep hashing and may be slow.",
-          "wired": "runtime/dsh-bundle.ps1 Get-BundleCandidates / Test-BundleSlotAllowed"
+          "wired": "runtime/dsh-bundle.ps1 Test-BundleCandidatePath / Get-BundleManifestKey"
         }
       ]
     },

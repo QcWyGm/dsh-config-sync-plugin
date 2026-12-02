@@ -1316,6 +1316,19 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
       continue
     }
     $slotDst = Join-Path $pdDst $slot.id
+    # 0.4.46 快路径：指纹基于「本机源目录」计算（autoRelease 删掉仓库逐文件副本后源目录仍在）。
+    # 指纹未变 → 整槽跳过逐文件枚举/拷贝/占位符化，避免写回再删的空转。
+    $bundleState = Test-BundleSlotCaptured $RepoRoot $slot.id $slot.src $DshHome $T 'plugin-data'
+    if ($bundleState.IsBundle -and -not $bundleState.Changed) {
+      Say ('  插件数据「{0}」走 bundle 包（指纹未变，{1} 个文件跳过逐文件同步）' -f $slot.id, $bundleState.Packages.Count)
+      [void]$pdSlots.Add([ordered]@{
+        id    = $slot.id
+        src   = (ConvertTo-TokenText $slot.src $pdRoots)
+        files = $bundleState.Files
+        bytes = [int64]$bundleState.Bytes
+      })
+      continue
+    }
     $files = @(Get-PluginDataFiles $slot.src $ExtraCfg '' $T $slot.id)
     $bytes = 0
     foreach ($f in $files) { $bytes += $f.size }
@@ -1362,6 +1375,22 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
         [void](Remove-SyncTrackedWithBackup $rf.FullName (Join-Path $pdPruneRoot (Split-Path -Parent $rel)) ('plugin-data deleted from repo, backup: ' + $bakFile))
         $changed.Add('plugin-data\' + $slot.id + '\' + $rel + '（删除）') | Out-Null
         Warn ('仓库中移除本机已不存在的文件：' + $slot.id + '\' + $rel)
+      }
+    }
+    # 0.4.46: 静态大目录分包 —— 复用上面快路径算好的 $bundleState（指纹源=本机源目录），
+    # 打包源=仓库侧归一化目录（含过滤 + 占位符化结果，语义与逐文件同步一致）。
+    $bundleKey = 'plugin-data:' + $slot.id
+    $bundleFirst = (Test-BundleEnabled $T) -and (-not $bundleState.IsBundle) -and (Test-BundleCandidatePath $slotDst $T $bundleKey)
+    if ($bundleFirst -or ($bundleState.IsBundle -and $bundleState.Changed)) {
+      # 指纹源=本机源目录（与快路径同口径），打包源=仓库侧归一化目录
+      $bm = Sync-BundleSlot $RepoRoot $slot.id $slotDst $DshHome $T 'active' '' 'plugin-data' $slot.src
+      if ($bm) {
+        Say ('  已打包插件数据「{0}」：{1} 个包 / {2} 个文件（缓存命中 {3}）' -f $slot.id, (@($bm.Packages).Count), ($bm.ReusedFiles + $bm.ChangedFiles), $bm.ReusedFiles)
+        $changed.Add(('workspace/bundles/{0}（plugin-data bundle，{1} 个）' -f $bundleKey, @($bm.Packages).Count)) | Out-Null
+        if (Test-SyncToggle $T 'bundle.autoRelease') {
+          $gone = Set-BundleSlotActive $RepoRoot $slot.id '' 'plugin-data' $slotDst
+          if ($gone) { Warn ('已按 bundle.autoRelease 删除插件数据「{0}」的逐文件副本（可从上一 commit 回退）' -f $slot.id) }
+        }
       }
     }
     $slotEntry = [ordered]@{
@@ -1415,8 +1444,23 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra') -or $ExtraCfg.extra.enabled -eq 
     if (-not (Test-SyncItemEnabled $Scope 'extra' $p.id)) { Skip-SyncItem $Scope $RepoRoot 'extra' $p.id ('extra\' + $p.id); continue }
     $isDir = (Get-Item -LiteralPath $srcPath -Force).PSIsContainer
     $itemDst = Join-Path $exDst $p.id
+    $exKey = 'extra:' + $p.id
     $nFiles = 0; $nBytes = 0
     if ($isDir) {
+      # 0.4.46 快路径：指纹基于本机源目录，未变则整槽跳过逐文件同步（autoRelease 后不写回再删）
+      $exBundleState = Test-BundleSlotCaptured $RepoRoot $p.id $srcPath $DshHome $T 'extra'
+      if ($exBundleState.IsBundle -and -not $exBundleState.Changed) {
+        Say ('  额外路径「{0}」走 bundle 包（指纹未变，{1} 个文件跳过逐文件同步）' -f $p.id, $exBundleState.Packages.Count)
+        [void]$exItems.Add([ordered]@{
+          id    = $p.id
+          label = $p.label
+          src   = (ConvertTo-TokenText $srcPath $exRoots)
+          kind  = 'dir'
+          files = $exBundleState.Files
+          bytes = [int64]$exBundleState.Bytes
+        })
+        continue
+      }
       if ((Test-Path -LiteralPath $itemDst) -and -not (Get-Item -LiteralPath $itemDst -Force).PSIsContainer) { Remove-Item -LiteralPath $itemDst -Force }
       if (-not (Test-Path -LiteralPath $itemDst)) { New-Item -ItemType Directory -Path $itemDst -Force | Out-Null }
       $files = @(Get-PluginDataFiles $srcPath $ExtraCfg '' $T $p.id)
@@ -1448,6 +1492,19 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra') -or $ExtraCfg.extra.enabled -eq 
           $bakFile = Join-Path $exPruneRoot $rel
           [void](Remove-SyncTrackedWithBackup $rf.FullName (Join-Path $exPruneRoot (Split-Path -Parent $rel)) ('extra deleted from repo, backup: ' + $bakFile))
           $changed.Add('extra\' + $p.id + '\' + $rel + '（删除）') | Out-Null
+        }
+      }
+      # 0.4.46: 额外路径目录同样走分包 —— 指纹源=本机源目录，打包源=仓库侧归一化目录
+      $exBundleFirst = (Test-BundleEnabled $T) -and (-not $exBundleState.IsBundle) -and (Test-BundleCandidatePath $itemDst $T $exKey)
+      if ($exBundleFirst -or ($exBundleState.IsBundle -and $exBundleState.Changed)) {
+        $bm = Sync-BundleSlot $RepoRoot $p.id $itemDst $DshHome $T 'active' '' 'extra' $srcPath
+        if ($bm) {
+          Say ('  已打包额外路径「{0}」：{1} 个包 / {2} 个文件（缓存命中 {3}）' -f $p.id, (@($bm.Packages).Count), ($bm.ReusedFiles + $bm.ChangedFiles), $bm.ReusedFiles)
+          $changed.Add(('workspace/bundles/{0}（extra bundle，{1} 个）' -f $exKey, @($bm.Packages).Count)) | Out-Null
+          if (Test-SyncToggle $T 'bundle.autoRelease') {
+            $gone = Set-BundleSlotActive $RepoRoot $p.id '' 'extra' $itemDst
+            if ($gone) { Warn ('已按 bundle.autoRelease 删除额外路径「{0}」的逐文件副本（可从上一 commit 回退）' -f $p.id) }
+          }
         }
       }
       Ok ('额外路径 ' + $p.id + '：目录，' + $nFiles + ' 个文件' + $(if ($exTrunc) { '（已达枚举上限）' } else { '' }))

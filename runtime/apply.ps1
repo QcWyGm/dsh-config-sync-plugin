@@ -1530,8 +1530,6 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
     foreach ($slot in @($pdManifest.slots)) {
       if (-not $slot.id -or -not $slot.src) { continue }
       if (-not (Test-SyncItemEnabled $Scope 'plugin-data' $slot.id)) { Warn ('跳过（已排除）：插件数据 ' + $slot.id); continue }
-      $slotSrc = Join-Path $pdSrc $slot.id
-      if (-not (Test-Path -LiteralPath $slotSrc)) { continue }
       $expanded = Expand-TokenText ([string]$slot.src) $pdRoots
       $miss = @(Get-MissingTokens $expanded)
       if ($miss.Count -gt 0) { Warn ('插件数据 ' + $slot.id + ' 的目标路径展开后仍有未配置占位符：' + ($miss -join ',')); continue }
@@ -1539,6 +1537,16 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
       if (-not $dst) { continue }
       if (-not (Test-Path -LiteralPath $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
       $bk = Join-Path $BackupDir ('plugin-data-' + $slot.id)
+      # 0.4.46：优先从 bundle 还原（autoRelease 打开后仓库逐文件副本已删，必须走这里）
+      $bundleRes = Expand-BundlePartition $RepoRoot 'plugin-data' $slot.id $dst $T
+      if ($null -ne $bundleRes) {
+        Expand-TokenTree $dst $pdRoots
+        $pdDone++
+        Ok ('已还原插件数据 ' + $slot.id + '：' + $bundleRes.Files + ' 个文件（' + $bundleRes.Packages + ' 个 bundle 包，校验失败 ' + $bundleRes.Bad + '）→ ' + $dst)
+        continue
+      }
+      $slotSrc = Join-Path $pdSrc $slot.id
+      if (-not (Test-Path -LiteralPath $slotSrc)) { continue }
       $n = Copy-TreeInto $slotSrc $dst $bk
       Expand-TokenTree $dst $pdRoots
       $pdDone++
@@ -1566,6 +1574,13 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
       $dst = $expanded.Replace('/', $BS)
       if (-not $dst) { continue }
       if ($it.kind -eq 'dir') {
+        # 0.4.46：优先从 bundle 还原（autoRelease 打开后仓库逐文件副本已删）
+        $bundleRes = Expand-BundlePartition $RepoRoot 'extra' $it.id $dst $T
+        if ($null -ne $bundleRes) {
+          Expand-TokenTree $dst $pdRoots
+          Ok ('已还原额外路径 ' + $it.id + '：' + $bundleRes.Files + ' 个文件（' + $bundleRes.Packages + ' 个 bundle 包，校验失败 ' + $bundleRes.Bad + '）→ ' + $dst)
+          continue
+        }
         $itemSrc = Join-Path $exSrc $it.id
         if (-not (Test-Path -LiteralPath $itemSrc)) { continue }
         if (-not (Test-Path -LiteralPath $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }

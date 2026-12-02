@@ -433,6 +433,9 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.46 静态大目录分包泛化到所有同步分区（本次更新）
+
+此前 bundle 只对仓库 `workspace\<槽名>\` 已存在的目录有效，`plugin-data`（插件数据）与 `extra`（额外路径）里的大目录即使被强制分包也不生效。本次让所有同步大目录都能走分包：manifest key 加分区前缀（workspace 沿用纯名向后兼容，plugin-data/extra 用 `分区:槽名`，三分区同名槽互不覆盖）；`includeSlots`/`excludeSlots` 支持裸槽名与 `分区:槽名` 两种写法、排除优先于强制；capture 的 plugin-data/extra 两段接入 bundle 快路径（指纹基于本机源目录、打包基于仓库侧归一化目录，autoRelease 后不写回再删空转）；apply 的 plugin-data/extra 还原优先从 bundle 解包；面板候选扫描从只看 workspace 泛化到三分区。同步语义零改动。实测：selftest 全绿（含端到端 capture→apply）、clientcheck 全绿、三个端到端运行时探针通过。
 ### 0.4.45 bundle 重打包字符串格式化崩溃修复（本次更新）
 
 修复推送时 `tar.exe: Can't convert a path to a wchar_t string` 导致整轮 push 失败：工作区含中文文件名时，旧版 bundle 打包用 `tar -T <清单文件>`，Windows tar.exe 按系统 locale 解码 UTF-8 清单失败。改为在 stage 里硬链接好当前分片的文件后直接 `tar -czf <pkg> .` 打整个目录，彻底绕开清单编码问题；解包侧配套跳过 `./` 首条目。DSH破甲 这类中文名工作区不再中断推送。纯 bug 修复，同步语义零改动。

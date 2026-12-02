@@ -163,7 +163,8 @@ function Get-BundleCachePath([string]$DshHome) {
 }
 
 # 3) 目录指纹（核心提速）：size+mtime 命中缓存直接复用 sha，只对新/变文件深哈希
-function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T) {
+# 0.4.46：$CacheKey 可选，用于区分不同分区下同名槽的缓存条目（缺省仍用目录叶子名，向后兼容）
+function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T, [string]$CacheKey = '') {
   $sw = [Diagnostics.Stopwatch]::StartNew()
   $binaryExts = Get-BundleBinaryExts $T
   $cache = $null
@@ -172,7 +173,10 @@ function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T) {
   }
   if (-not $cache) { $cache = [pscustomobject]@{} }
 
-  $slotKey = Split-Path -Leaf ([string]$Root).TrimEnd('\', '/')
+  $slotKey = $CacheKey
+  if (-not $slotKey) {
+    $slotKey = Split-Path -Leaf ([string]$Root).TrimEnd('\', '/')
+  }
   if (-not $slotKey) { $slotKey = 'root' }
   $cachedEntry = $null
   $cachedFiles = $null
@@ -490,41 +494,62 @@ function Get-BundleRepoBytes([string]$RepoRoot) {
 #     返回 [pscustomobject]@{ IsBundle; Fingerprint; Changed; Packages; Status }。
 #     capture 主循环对 IsBundle 且 Status=active 且 Changed=false 的槽整槽跳过逐文件比对。
 # ---------------------------------------------------------------------------
-function Test-BundleSlotCaptured([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [string]$DshHome, [hashtable]$T) {
-  $result = [pscustomobject]@{ IsBundle = $false; Fingerprint = ''; Changed = $true; Packages = @(); Status = '' }
+# 0.4.46：解出 manifest key。workspace 槽沿用纯名（向后兼容老仓库），
+# 其它分区用 "<分区>:<槽名>"（如 plugin-data:xxx / extra:yyy），避免同名槽互相覆盖。
+function Get-BundleManifestKey([string]$Partition, [string]$Slot) {
+  if (-not $Partition -or $Partition -eq 'workspace') { return [string]$Slot }
+  return ([string]$Partition + ':' + [string]$Slot)
+}
+
+# 0.4.46：bundle 输出目录。默认仍是 workspace\bundles（所有分区共用），
+# 可通过 $BundleRoot 显式改到别的目录（保留扩展点）。
+function Get-BundleOutDir([string]$RepoRoot, [string]$BundleRoot = '') {
+  if ($BundleRoot) { return $BundleRoot }
+  return (Join-Path $RepoRoot 'workspace\bundles')
+}
+
+function Test-BundleSlotCaptured([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [string]$DshHome, [hashtable]$T, [string]$Partition = 'workspace') {
+  $result = [pscustomobject]@{ IsBundle = $false; Fingerprint = ''; Changed = $true; Packages = @(); Status = ''; Files = 0; Bytes = [long]0 }
   if (-not (Test-BundleEnabled $T)) { return $result }
-  # 手动黑名单：排除的槽永不走 bundle
+  $key = Get-BundleManifestKey $Partition $Slot
+  # 手动黑名单：排除的槽永不走 bundle（0.4.46：支持带分区前缀 key 与最后一段名匹配）
   $excl = @()
   if ($T -and $T.Contains('bundle.excludeSlots')) { $excl = @($T['bundle.excludeSlots'] | ForEach-Object { [string]$_ }) }
-  if ($excl -contains $Slot) { return $result }
+  $slotLeaf = ([string]$Slot -split '[\\/]')[-1]
+  if ($excl -contains $key -or $excl -contains $Slot -or ($slotLeaf -and $excl -contains $slotLeaf)) { return $result }
   if (-not $RepoRoot -or -not $LocalPath -or -not (Test-Path -LiteralPath $LocalPath)) { return $result }
-  $outDir = Join-Path $RepoRoot 'workspace\bundles'
+  $outDir = Get-BundleOutDir $RepoRoot ''
   $mf = Read-BundleManifest $outDir
   $entry = $null
-  if ($mf.bundles -and $mf.bundles.PSObject.Properties[$Slot]) { $entry = $mf.bundles.PSObject.Properties[$Slot].Value }
+  if ($mf.bundles -and $mf.bundles.PSObject.Properties[$key]) { $entry = $mf.bundles.PSObject.Properties[$key].Value }
   if (-not $entry) { return $result }
   $result.IsBundle = $true
   $result.Status = [string]$entry.status
   # 只要 manifest 里有该槽且源目录当前指纹与之一致，就说明目录没变 → 可整槽跳过逐文件比对。
   # 这跟 status 无关：migrating（双写）与 active（只留包）都享受提速；status 只决定是否删逐文件副本。
-  $fp = Get-DirFingerprint $LocalPath (Get-BundleCachePath $DshHome) $T
+  $fp = Get-DirFingerprint $LocalPath (Get-BundleCachePath $DshHome) $T $key
   $result.Fingerprint = $fp.Fingerprint
   $result.Changed = ([string]$entry.fingerprint -ne $fp.Fingerprint)
   $result.Packages = @($entry.packages)
+  $result.Files = $fp.Files
+  $result.Bytes = $fp.Bytes
   return $result
 }
 
 # 判定本机源目录是否值得打成 bundle（只枚举计数，不算哈希；达到 minFiles 即 True）
+# 0.4.46：$Slot 支持带分区前缀 key（如 plugin-data:xxx），白/黑名单按「完整 key / 纯槽名 / 最后一段」三种口径匹配
 function Test-BundleCandidatePath([string]$LocalPath, [hashtable]$T, [string]$Slot = '') {
   if (-not $LocalPath -or -not (Test-Path -LiteralPath $LocalPath)) { return $false }
-  # 手动黑名单优先：排除的槽永不分包（即使同时在白名单里）
   $excl = @()
   if ($T -and $T.Contains('bundle.excludeSlots')) { $excl = @($T['bundle.excludeSlots'] | ForEach-Object { [string]$_ }) }
-  if ($Slot -and $excl -contains $Slot) { return $false }
-  # 手动白名单：强制分包的槽直接 True（跳过文件数门槛）
   $incl = @()
   if ($T -and $T.Contains('bundle.includeSlots')) { $incl = @($T['bundle.includeSlots'] | ForEach-Object { [string]$_ }) }
-  if ($Slot -and $incl -contains $Slot) { return $true }
+  $slotLeaf = ([string]$Slot -split '[\\/:]')[-1]
+  $slotNoPrefix = ([string]$Slot -split ':', 2)[-1]
+  $hitExcl = ($Slot -and ($excl -contains $Slot -or $excl -contains $slotNoPrefix -or ($slotLeaf -and $excl -contains $slotLeaf)))
+  if ($hitExcl) { return $false }
+  # 手动白名单：强制分包的槽直接 True（跳过文件数门槛）
+  if ($Slot -and ($incl -contains $Slot -or $incl -contains $slotNoPrefix -or ($slotLeaf -and $incl -contains $slotLeaf))) { return $true }
   $min = Get-BundleNum $T 'bundle.minFiles' 2000
   $n = 0
   try {
@@ -537,15 +562,18 @@ function Test-BundleCandidatePath([string]$LocalPath, [hashtable]$T, [string]$Sl
 }
 
 # 把某槽切成 active（删除仓库里的逐文件副本，只留包）；rollbackRef 供人工回退。
-function Set-BundleSlotActive([string]$RepoRoot, [string]$Slot, [string]$RollbackRef = '') {
-  $outDir = Join-Path $RepoRoot 'workspace\bundles'
+# 0.4.46：$Partition 决定 manifest key；$RepoSlotDir 指定要删除的逐文件副本目录（缺省仍按 workspace 推导）。
+function Set-BundleSlotActive([string]$RepoRoot, [string]$Slot, [string]$RollbackRef = '', [string]$Partition = 'workspace', [string]$RepoSlotDir = '') {
+  $outDir = Get-BundleOutDir $RepoRoot ''
+  $key = Get-BundleManifestKey $Partition $Slot
   $mf = Read-BundleManifest $outDir
-  if (-not $mf.bundles -or -not $mf.bundles.PSObject.Properties[$Slot]) { return 0 }
-  $entry = $mf.bundles.PSObject.Properties[$Slot].Value
+  if (-not $mf.bundles -or -not $mf.bundles.PSObject.Properties[$key]) { return 0 }
+  $entry = $mf.bundles.PSObject.Properties[$key].Value
   $pkgs = @($entry.packages)
-  Write-BundleManifest $outDir $Slot ([string]$entry.fingerprint) $pkgs 'active' $RollbackRef | Out-Null
+  Write-BundleManifest $outDir $key ([string]$entry.fingerprint) $pkgs 'active' $RollbackRef | Out-Null
   # 删除逐文件副本（包在 workspace\bundles\，不受影响）
-  $dstSlot = Join-Path (Join-Path $RepoRoot 'workspace') $Slot
+  $dstSlot = $RepoSlotDir
+  if (-not $dstSlot) { $dstSlot = Join-Path (Join-Path $RepoRoot 'workspace') $Slot }
   $deleted = 0
   if (Test-Path -LiteralPath $dstSlot) {
     try { Remove-Item -LiteralPath $dstSlot -Recurse -Force; $deleted = 1 } catch { }
@@ -554,17 +582,53 @@ function Set-BundleSlotActive([string]$RepoRoot, [string]$Slot, [string]$Rollbac
 }
 
 # 12) capture 侧：把候选大目录打成包并更新 manifest（active）。首次迁移时可传 migrating。
-function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [string]$DshHome, [hashtable]$T, [string]$Status = 'active', [string]$RollbackRef = '') {
-  $outDir = Join-Path $RepoRoot 'workspace\bundles'
+# 0.4.46：$Partition 决定 manifest key，包名带分区前缀，缓存索引用完整 key 避免同名冲突。
+#        $FingerprintPath 可选：指纹源目录（缺省=打包源 $LocalPath）。plugin-data/extra 用「本机源目录算指纹、
+#        仓库侧归一化目录打包」分离，避免 autoRelease 后逐文件副本被反复写回又删除。
+function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [string]$DshHome, [hashtable]$T, [string]$Status = 'active', [string]$RollbackRef = '', [string]$Partition = 'workspace', [string]$FingerprintPath = '') {
+  $outDir = Get-BundleOutDir $RepoRoot ''
   if (-not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
   if (-not (Test-BundleEnabled $T)) { return $null }
   $targetMB = Get-BundleNum $T 'bundle.targetMB' 80
   $hardMB = Get-BundleNum $T 'bundle.hardMB' 90
-  $fp = Get-DirFingerprint $LocalPath (Get-BundleCachePath $DshHome) $T
-  $pkgs = @(New-BundlePackages $LocalPath $outDir $Slot $fp.Fingerprint $targetMB $hardMB)
+  $key = Get-BundleManifestKey $Partition $Slot
+  $fpPath = if ($FingerprintPath) { $FingerprintPath } else { $LocalPath }
+  $fp = Get-DirFingerprint $fpPath (Get-BundleCachePath $DshHome) $T $key
+  # 0.4.46: 指纹未变且 manifest 已有该 key → 复用已有包，不重复 tar。
+  # 这让 plugin-data/extra 每轮都能安全调用（源目录变化会先经逐文件同步落到仓库侧目录，反映到指纹）。
+  $mfNow = Read-BundleManifest $outDir
+  if ($mfNow.bundles -and $mfNow.bundles.PSObject.Properties[$key]) {
+    $prev = $mfNow.bundles.PSObject.Properties[$key].Value
+    if ($prev -and $prev.packages -and ([string]$prev.fingerprint -eq $fp.Fingerprint)) {
+      return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($prev.packages); ChangedFiles = 0; ReusedFiles = $fp.Files; ElapsedMs = $fp.ElapsedMs; Cached = $true }
+    }
+  }
+  $pkgs = @(New-BundlePackages $LocalPath $outDir $key $fp.Fingerprint $targetMB $hardMB)
   if ($pkgs.Count -eq 0) { return $null }
-  Write-BundleManifest $outDir $Slot $fp.Fingerprint $pkgs $Status $RollbackRef | Out-Null
-  return [pscustomobject]@{ Slot = $Slot; Fingerprint = $fp.Fingerprint; Packages = @($pkgs); ChangedFiles = $fp.ChangedFiles; ReusedFiles = $fp.ReusedFiles; ElapsedMs = $fp.ElapsedMs }
+  Write-BundleManifest $outDir $key $fp.Fingerprint $pkgs $Status $RollbackRef | Out-Null
+  return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($pkgs); ChangedFiles = $fp.ChangedFiles; ReusedFiles = $fp.ReusedFiles; ElapsedMs = $fp.ElapsedMs; Cached = $false }
+}
+
+# 13) apply 侧通用解包：按分区把某槽的所有 bundle 包还原到 $TargetDir。
+#     返回 $null 表示该槽没有 bundle 条目（调用方走逐文件还原）；
+#     否则返回 [pscustomobject]@{ Files; Bad; Packages }。
+# 0.4.46：新增，plugin-data/extra 与 workspace 共用，key 由分区 + 槽名推导。
+function Expand-BundlePartition([string]$RepoRoot, [string]$Partition, [string]$Slot, [string]$TargetDir, $T = $null) {
+  if (-not $T) { $T = Get-SyncToggles '' }
+  $outDir = Get-BundleOutDir $RepoRoot ''
+  $key = Get-BundleManifestKey $Partition $Slot
+  $mf = Read-BundleManifest $outDir
+  if (-not $mf.bundles -or -not $mf.bundles.PSObject.Properties[$key]) { return $null }
+  $entry = $mf.bundles.PSObject.Properties[$key].Value
+  if (-not $entry -or -not $entry.packages) { return $null }
+  $extracted = 0
+  $badPkg = 0
+  foreach ($pkg in @($entry.packages)) {
+    $pkgPath = Join-Path $outDir ([string]$pkg.name)
+    if (-not (Test-BundlePackage $pkgPath ([string]$pkg.sha256))) { $badPkg++; continue }
+    $extracted += Expand-BundlePackage $pkgPath $TargetDir $T
+  }
+  return [pscustomobject]@{ Files = $extracted; Bad = $badPkg; Packages = @($entry.packages).Count }
 }
 
 # 私有 helper：读 bundle 开关值。避免覆盖 dsh-sync-common.ps1 的 Test-SyncToggle/Get-SyncToggleNum。
