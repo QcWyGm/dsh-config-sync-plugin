@@ -1,12 +1,12 @@
 {
-  "version": "0.4.49",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.49/dsh-config-sync-plugin-0.4.49.tgz",
-  "releasedAt": "2026-12-02",
-  "notes": "0.4.49 分包卡片体验优化 + 主动探测加开关。①新增高级开关 bundle.probeEnabled（默认关闭，本机策略不随同步），控制「主动探测」按钮显示：关掉后按钮隐藏，避免误触遍历本机磁盘；需要时在高级开关里打开。②status 透出 bundleProbeEnabled 供前端控制。③「已分包候选」（仓库侧只读列表）过滤掉用户已决策（命中 includeSlots/excludeSlots）的槽——已决定的不再显示，同时该列表每行也加「走分包/不走分包」按钮，可直接决策，决策后自动刷新列表。④静态大目录分包卡片样式重做：分区眉标（已分包候选/本机探测结果/已决定）+ 彩色圆点 + 圆角行 + 徽标 + 按钮右对齐，信息层级更清晰。实测：selftest 全绿（含 probeEnabled 默认关/过滤断言 + 端到端 capture→apply）、clientcheck 全绿、四处 node --check 通过、隔离运行时探针 4/4（默认关→候选识别→exclude 过滤→开关打开恢复）。纯交互/样式增强，分包/同步语义零改动。",
-  "notesEn": "0.4.49 bundling card UX polish + probe toggle. (1) New advanced toggle bundle.probeEnabled (off by default, local-only) controls visibility of the \"Probe now\" button — off hides it to avoid accidental local disk scans; enable it in advanced toggles when needed. (2) status exposes bundleProbeEnabled for the front-end. (3) The \"bundled candidates\" list (repo-side, read-only) now filters out slots the user already decided (includeSlots/excludeSlots hit) — decided slots are hidden, and each row also gets Bundle/Skip buttons for direct decisions that refresh the list. (4) Reworked the bundling card styling: section eyebrows (Bundled candidates / Local probe / Decided) + colored dots + rounded rows + badges + right-aligned buttons, clearer information hierarchy. Verified: selftest all green (incl. probeEnabled default-off/filter assertions + end-to-end capture->apply), clientcheck all green, four node --check pass, isolated runtime probe 4/4 (default off -> candidate detected -> exclude filtered -> toggle on restores). UI/style-only enhancement, bundling/sync semantics unchanged.",
+  "version": "0.4.50",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.50/dsh-config-sync-plugin-0.4.50.tgz",
+  "releasedAt": "2026-12-03",
+  "notes": "0.4.50 分包卡片信息降噪：①「已分包候选」没有内容时整块不渲染（原先显示「仓库里暂无可分包候选」占位文字），有内容才显示分区标题与列表。②「已决定」没有内容时整块不渲染（已符合）。③「已决定」有内容时默认收起，只显示标题+计数+展开箭头，点标题行才展开明细、再点收起。实测：clientcheck 全绿（含 0.4.50 两条新断言）、selftest 全绿（含端到端 capture→apply）、node --check 全绿。纯前端展示优化，分包/同步语义零改动。",
+  "notesEn": "0.4.50 bundling card declutter: (1) \"Bundled candidates\" block is not rendered at all when empty (previously showed a \"no candidates\" placeholder) — section title and list appear only with content. (2) \"Decided\" block is not rendered when empty (already the case). (3) \"Decided\" is collapsed by default when non-empty — only title + count + expand arrow show; click the header to expand, click again to collapse. Verified: clientcheck all green (incl. two new 0.4.50 assertions), selftest all green (incl. end-to-end capture->apply), node --check all green. Front-end display-only; bundling/sync semantics unchanged.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 575953,
-  "sha256": "752a3ba61c01dd742d570a7e996385831107c0c3dd7fc6df471e9a3021205ce7",
+  "tgzBytes": 576666,
+  "sha256": "1524c29aa753184e7d4cbc9cfc2cab40a0f9a575b2c4cc85f671b44e19a6810a",
   "npmSha256": "1955f65647bb71fbd0f3355f77348c859122a324efadfcf3eecb8d4d5ac37f10",
   "npmBytes": 565378
 }

@@ -435,6 +435,10 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.50 Bundling card declutter (this update)
+
+The bundling card is decluttered: the "Bundled candidates" block is not rendered at all when empty (no more "no candidates" placeholder) — title and list appear only with content. The "Decided" block likewise hides when empty, and collapses by default when non-empty: only title + count + expand arrow show; click the header to expand, click again to collapse. Front-end display-only enhancement; bundling/sync semantics unchanged.
+
 ### 0.4.49 Bundling card polish + probe toggle (this update)
 
 Bundling card styling reworked: section eyebrows (Bundled candidates / Local probe / Decided) + dots + rounded rows + badges for a clearer hierarchy. The "bundled candidates" list also gets Bundle/Skip buttons for direct decisions with auto-refresh; decided slots (include/exclude hits) no longer appear there. A new advanced toggle bundle.probeEnabled (**off by default**, to avoid accidental local disk scans) controls the Probe button — enable it in advanced toggles when needed. UI/style-only enhancement, sync semantics unchanged.

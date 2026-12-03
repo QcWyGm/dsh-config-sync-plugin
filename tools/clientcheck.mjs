@@ -349,5 +349,17 @@ check('分包卡：样式分组标题/圆角行/徽标（0.4.49）',
   && source.includes('const dot = (bg) =>') && source.includes('const btnBundle ='),
   '样式常量缺失')
 
+// ---- 0.4.50 候选/已决定空内容不渲染 + 已决定默认收起 ----
+check('分包卡：已决定默认收起（0.4.50）',
+  source.includes('const [decidedOpen, setDecidedOpen] = react.useState(false)')
+  && source.includes('onClick: () => setDecidedOpen((v) => !v)')
+  && source.includes('decidedOpen\n                  ? decided.map'),
+  '已决定未按默认收起实现')
+check('分包卡：候选空内容整块不渲染、已决定空内容整块不渲染（0.4.50）',
+  source.includes('candidates.length\n          ? h(')
+  && source.includes('仓库里暂无可分包候选') === false
+  && source.includes('decided.length\n            ? h('),
+  '候选/已决定空时未整块隐藏（仍有占位或空标题）')
+
 console.log(failures === 0 ? '结论：全部通过（真实 UI 仍需重启后目视确认）' : `结论：${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

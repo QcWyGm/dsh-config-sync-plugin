@@ -2506,6 +2506,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = react.useState('')
       const [err, setErr] = react.useState('')
       const [msg, setMsg] = react.useState('')
+      // 0.4.50：已决定明细默认收起，点标题行才展开（候选/已决定为空时整块不渲染）
+      const [decidedOpen, setDecidedOpen] = react.useState(false)
 
       const probeEnabled = props.data && props.data.bundleProbeEnabled !== false
       const refresh = () => { if (typeof props.onTogglesChanged === 'function') props.onTogglesChanged() }
@@ -2565,12 +2567,13 @@ window.__ModuleLoader__.load({
         err ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`操作失败：${err}`, `Action failed: ${err}`)) : null,
         msg ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-success-primary)' } }, msg) : null,
 
-        // 已分包候选（仓库侧，已过滤已决策槽）——也能决策
-        h('div', { style: group },
-          h('div', { style: subHead }, h('span', { style: dot('hsl(var(--cs-brand))') }), M('已分包候选', 'Bundled candidates'),
-            h('span', { style: S.footnote, fontWeight: 400 }, `(${candidates.length})`)),
-          candidates.length
-            ? candidates.map((c, i) =>
+        // 已分包候选（仓库侧，已过滤已决策槽）——也能决策。
+        // 0.4.50：没有候选时整块不渲染（不再显示「暂无候选」占位文字）。
+        candidates.length
+          ? h('div', { style: group },
+              h('div', { style: subHead }, h('span', { style: dot('hsl(var(--cs-brand))') }), M('已分包候选', 'Bundled candidates'),
+                h('span', { style: S.footnote, fontWeight: 400 }, `(${candidates.length})`)),
+              candidates.map((c, i) =>
                 h('div', { key: 'b' + i, style: row },
                   h('span', { style: slotName }, c.slot),
                   h('span', { style: { ...S.chip, background: 'var(--dsw-alias-bg-base)', fontSize: '10px' } }, PARTITION_LABEL[c.partition] || c.partition),
@@ -2578,8 +2581,8 @@ window.__ModuleLoader__.load({
                   ...decideBtns(c.slot),
                 )
               )
-            : h('div', { style: S.footnote }, M('仓库里暂无可分包候选。', 'No bundlable candidates in the repo yet.')),
-        ),
+            )
+          : null,
 
         // 主动探测结果（本机侧）
         probe ? h('div', { style: group },
@@ -2599,18 +2602,30 @@ window.__ModuleLoader__.load({
               )
             : h('div', { style: S.footnote }, M('本机没有待决策的大目录。', 'No undecided big dirs on this machine.')),
 
-          // 已决定（含撤销）
+          // 0.4.50：已决定（含撤销）默认收起，点标题行才展开；无内容时整块不渲染。
           decided.length
             ? h('div', { style: { ...group, marginTop: '4px' } },
-                h('div', { style: subHead }, h('span', { style: dot('var(--dsw-alias-label-tertiary)') }), M('已决定', 'Decided'),
-                  h('span', { style: S.footnote, fontWeight: 400 }, M('（不再参与探测）', '(excluded from probe)'))),
-                decided.map((c, i) =>
-                  h('div', { key: 'd' + i, style: row },
-                    h('span', { style: slotName }, c.slot),
-                    h('span', { style: { ...S.chip, fontSize: '10px', background: c.decision === 'include' ? 'var(--dsw-alias-state-success-tertiary)' : 'var(--dsw-alias-bg-base)' } }, c.decision === 'include' ? M('走分包', 'Bundle') : M('不走分包', 'Skip')),
-                    h('button', { key: 'u', type: 'button', style: { ...miniBtn, marginLeft: 'auto' }, disabled: Boolean(busy), onClick: () => decide(c.key, 'remove') }, M('撤销', 'Undo')),
-                  )
-                )
+                h('div', {
+                  style: { ...subHead, cursor: 'pointer' },
+                  title: decidedOpen ? M('点击收起已决定明细', 'Click to collapse decided list') : M('点击展开已决定明细', 'Click to expand decided list'),
+                  onClick: () => setDecidedOpen((v) => !v),
+                },
+                  h('span', {
+                    style: { flexShrink: 0, width: '10px', fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' },
+                  }, decidedOpen ? '▾' : '▸'),
+                  h('span', { style: dot('var(--dsw-alias-label-tertiary)') }), M('已决定', 'Decided'),
+                  h('span', { style: S.footnote, fontWeight: 400 }, `(${decided.length})`),
+                  h('span', { style: { ...S.footnote, fontWeight: 400, marginLeft: 'auto' } }, M('（不再参与探测）', '(excluded from probe)')),
+                ),
+                decidedOpen
+                  ? decided.map((c, i) =>
+                      h('div', { key: 'd' + i, style: row },
+                        h('span', { style: slotName }, c.slot),
+                        h('span', { style: { ...S.chip, fontSize: '10px', background: c.decision === 'include' ? 'var(--dsw-alias-state-success-tertiary)' : 'var(--dsw-alias-bg-base)' } }, c.decision === 'include' ? M('走分包', 'Bundle') : M('不走分包', 'Skip')),
+                        h('button', { key: 'u', type: 'button', style: { ...miniBtn, marginLeft: 'auto' }, disabled: Boolean(busy), onClick: () => decide(c.key, 'remove') }, M('撤销', 'Undo')),
+                      )
+                    )
+                  : null,
               )
             : null,
         ) : null,
