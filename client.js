@@ -3854,7 +3854,7 @@ window.__ModuleLoader__.load({
             : null,
           Section(M('同步目标', 'Sync targets'), M('仓库与远端都是本机设置，改完即生效', 'Repo and remote are local settings, applied at once'), [repoCard, remoteCard].filter(Boolean), 'targets'),
           Section(M('还原备份', 'Restore backup'), M('点快照 → 确认差异 → 排队还原（退出客户端后执行）', 'Pick a snapshot → confirm the diff → queued restore (runs after the client quits)'), [restoreCard].filter(Boolean), 'restore'),
-          Section(M('同步内容', 'Sync content'), M('十二组内容，默认全勾；必需组锁定', 'Twelve groups, all checked; required groups are locked'), [scopeCard], 'scope'),
+          Section(M('同步内容', 'Sync content'), M('全部同步组默认全勾；必需组锁定', 'All sync groups are checked by default; required groups are locked'), [scopeCard], 'scope'),
           Section(M('插件数据与额外路径', 'Plugin data & extra paths'), M('插件自己的配置与数据：默认自动收，可改排除名单与体积上限', 'A plugin\'s own config and data: collected automatically, with editable exclusions and a size cap'), [extraCard], 'extra'),
           // 高级开关不再是页面分区：入口固定在页头右上角，点开是弹窗（见 togglesModal）
           // 需求4：工作区显示卡片移到「问题反馈」前

@@ -435,6 +435,10 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.51 Connector account credentials sync (this update)
+
+Adds a "Connector accounts" sync group: whitelists `~/.dsh/.trae-auth*.json` and `workbuddy-vault/<region>/<accountId>.json` so Trae / WorkBuddy accounts and models can be reused on the target machine alongside `profile/cordis.patch.yml`. Credential files contain plaintext tokens and are written only to the user's private config-sync repository; device salt, heartbeat, desktop app auth folders, Trae storage.json and caches are excluded. Restart/reload DSH after restore. Verified: all four node --check, selftest (incl. end-to-end capture->apply), clientcheck green.
+
 ### 0.4.50 Bundling card declutter (this update)
 
 The bundling card is decluttered: the "Bundled candidates" block is not rendered at all when empty (no more "no candidates" placeholder) — title and list appear only with content. The "Decided" block likewise hides when empty, and collapses by default when non-empty: only title + count + expand arrow show; click the header to expand, click again to collapse. Front-end display-only enhancement; bundling/sync semantics unchanged.

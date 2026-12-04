@@ -703,7 +703,7 @@ $Scope = Get-SyncScope $DshHome
 
 $ProfileDir = Join-Path $DshHome ("profiles\" + $ProfileName)
 if (-not $WorkspaceOnly -and -not (Test-Path -LiteralPath $ProfileDir)) { Die "找不到 profile：$ProfileDir" }
-foreach ($d in @('profile', 'prompt', 'skills', 'presets', 'local-plugins', 'storages-record', 'settings', 'mnemon', 'plugin-data', 'extra', 'workspace', 'conversations', 'mcp-connectors')) {
+foreach ($d in @('profile', 'prompt', 'skills', 'presets', 'local-plugins', 'storages-record', 'settings', 'mnemon', 'plugin-data', 'extra', 'workspace', 'conversations', 'mcp-connectors', 'connector-accounts')) {
   $p = Join-Path $RepoRoot $d
   if (-not (Test-Path -LiteralPath $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }
 }
@@ -1077,6 +1077,50 @@ if (Test-SyncGroupEnabled $Scope 'mcp-connectors') {
     Warn "本机没有 storages\mcp_connector.json，跳过 MCP 连接器同步"
   }
 } else { Skip-SyncGroup $Scope $RepoRoot 'mcp-connectors' }
+
+# 5.7) 连接器账号凭据（0.4.51）：Trae 鉴权文件 + WorkBuddy vault 白名单原样入库。
+# 这些文件含明文 token，只写进用户自己的配置同步仓库；日志只打印相对文件名，绝不打印内容。
+if (Test-SyncGroupEnabled $Scope 'connector-accounts') {
+  $caRoots = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
+  $caFiles = @(Get-ConnectorAccountFiles $DshHome)
+  $caCount = 0
+  foreach ($ca in $caFiles) {
+    if (-not (Test-SyncItemEnabled $Scope 'connector-accounts' $ca.Rel)) {
+      Skip-SyncItem $Scope $RepoRoot 'connector-accounts' $ca.Rel ('connector-accounts\' + $ca.Rel)
+      continue
+    }
+    if (-not (Test-Path -LiteralPath $ca.Full -PathType Leaf)) { continue }
+    try {
+      $caBytes = [IO.File]::ReadAllBytes($ca.Full)
+      $caHasBom = ($caBytes.Length -ge 3 -and $caBytes[0] -eq 0xEF -and $caBytes[1] -eq 0xBB -and $caBytes[2] -eq 0xBF)
+      $caText = [Text.Encoding]::UTF8.GetString($caBytes)
+      if ($caHasBom -and $caText.Length -gt 0 -and $caText[0] -eq [char]0xFEFF) { $caText = $caText.Substring(1) }
+      $caText = ConvertTo-TokenText $caText $caRoots
+      # 原样字节保真：凭据 JSON 不做 CRLF→LF 归一，也不改任何字段；只在必要时换本机根路径占位符。
+      $caNorm = $caText
+      $caDst = Join-Path $RepoRoot ('connector-accounts\' + $ca.Rel)
+      $caExisting = $null
+      if (Test-Path -LiteralPath $caDst) {
+        $caExBytes = [IO.File]::ReadAllBytes($caDst)
+        $caExisting = [Text.Encoding]::UTF8.GetString($caExBytes)
+        if ($caExisting.Length -gt 0 -and $caExisting[0] -eq [char]0xFEFF) { $caExisting = $caExisting.Substring(1) }
+      }
+      if ($null -ne $caExisting -and $caExisting -ceq $caNorm) {
+        Say ('  =  connector-accounts\' + $ca.Rel + '（无变化）')
+      } else {
+        $caDir = Split-Path -Parent $caDst
+        if (-not (Test-Path -LiteralPath $caDir)) { New-Item -ItemType Directory -Path $caDir -Force | Out-Null }
+        [IO.File]::WriteAllText($caDst, $caNorm, (New-Object Text.UTF8Encoding($caHasBom, $false)))
+        $changed.Add(('connector-accounts\' + $ca.Rel)) | Out-Null
+        $caCount++
+        Ok ('更新 connector-accounts\' + $ca.Rel + '（含明文令牌，敏感文件）')
+      }
+    } catch {
+      Warn ('跳过连接器账号凭据（读取或写入失败）：' + $ca.Rel)
+    }
+  }
+  if ($caCount -gt 0) { Ok ('已抓取连接器账号凭据 {0} 份（token 未输出）' -f $caCount) }
+} else { Skip-SyncGroup $Scope $RepoRoot 'connector-accounts' }
 
 # 6) 记忆插件数据目录 mnemon（与记忆插件配套，需要跨机一致）
 # 0.4.31：分区判定与备份统一走通用插件注册表；mnemon 结果必须与 0.4.29 完全一致。

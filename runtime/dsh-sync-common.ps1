@@ -812,7 +812,7 @@ function Resolve-DshAppRoot([string]$explicit) {
 # 面板「同步内容」卡片的落点：每组一行、组内还能排除单项。文件不存在 = 全勾（老行为不变）。
 # 纪律：勾选只决定「要不要处理」——跳过就是既不抓也不还原；
 #       只有 deleteCloud 打开时才顺手删掉仓库里那份副本（默认关闭，删了就不可逆）。
-$SyncScopeGroups = @('profile', 'prompt', 'skills', 'presets', 'storages-record', 'settings', 'mnemon', 'local-plugins', 'plugin-data', 'extra', 'workspace', 'conversations', 'mcp-connectors')
+$SyncScopeGroups = @('profile', 'prompt', 'skills', 'presets', 'storages-record', 'settings', 'mnemon', 'local-plugins', 'plugin-data', 'extra', 'workspace', 'conversations', 'mcp-connectors', 'connector-accounts')
 
 # ---------- 插件数据 / 额外路径（0.3.51 起）----------
 # 背景：以前的同步范围是白名单（十组固定清单），新装的插件如果自己往 <DshHome>\<插件名>\ 或
@@ -839,6 +839,27 @@ $SyncExtraDefaultExclude = @(
   '*cache*', '*token*', '*secret*', '*credential*', '*password*', '*vault*',
   'node_modules', '.git', '.cache', '__pycache__', '.venv'
 )
+
+# 0.4.51 连接器账号凭据组：只列白名单文件，原样字节保真同步（含明文 token，用户已明确要求跨机复用授权）。
+# Captured files stay under the config-sync repo's connector-accounts/ tree; never copy them into the plugin source repo or package.
+function Get-ConnectorAccountFiles([string]$DshHome) {
+  $files = New-Object System.Collections.ArrayList
+  if (-not $DshHome) { return @($files) }
+  foreach ($name in @('.trae-auth.json', '.trae-auth.cn.json', '.trae-auth.ai.json', '.trae-auth.global.json')) {
+    $f = Join-Path $DshHome $name
+    if (Test-Path -LiteralPath $f -PathType Leaf) {
+      [void]$files.Add([pscustomobject][ordered]@{ Rel = $name; Full = $f })
+    }
+  }
+  $vault = Join-Path $DshHome 'workbuddy-vault'
+  if (Test-Path -LiteralPath $vault -PathType Container) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $vault -Recurse -File -Force -Filter '*.json' -ErrorAction SilentlyContinue)) {
+      $rel = Get-RelPath $DshHome $f.FullName
+      if ($rel) { [void]$files.Add([pscustomobject][ordered]@{ Rel = $rel; Full = $f.FullName }) }
+    }
+  }
+  return @($files)
+}
 
 # 凭据内容嗅探：名字看不出、内容里却带登录态的文件（workbuddy-vault\cn\<hash>.json 就是这种，
 # 里面是 accessToken）不能进仓库。抓取时读前 8KB 判一次，命中就跳过并 Warn。

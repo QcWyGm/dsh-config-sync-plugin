@@ -433,6 +433,10 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.51 连接器账号凭据跨机同步（本次更新）
+
+新增「连接器账号」同步组：白名单同步 `~/.dsh/.trae-auth*.json` 与 `workbuddy-vault/<region>/<accountId>.json`，随 `profile/cordis.patch.yml` 一起到目标机后，Trae / WorkBuddy 账号与模型可直接复用。凭据文件含明文令牌，只写入用户自己的私有配置同步仓库；设备 salt、心跳、桌面 App 原始 auth 目录、Trae storage.json 与各缓存一律排除。还原后需重启/重载 DSH 生效。实测：node --check 四项、selftest（含端到端 capture→apply）、clientcheck 全绿。
+
 ### 0.4.50 分包卡片信息降噪（本次更新）
 
 分包卡片进一步降噪：「已分包候选」没有内容时整块不渲染（不再显示「仓库里暂无可分包候选」占位），有内容才显示分区标题与列表；「已决定」空内容时同样整块不渲染，有内容时默认收起，只显示标题 + 计数 + 展开箭头，点标题行展开明细、再点收起。纯前端展示优化，分包/同步语义零改动。

@@ -30,7 +30,7 @@ const EXPECTED_VERSION = '0.4.40';
 const SYNC_GROUPS = [
   'profile', 'prompt', 'skills', 'presets', 'storages-record', 'settings',
   'mnemon', 'plugin-data', 'extra', 'workspace', 'conversations',
-  'local-plugins', 'mcp-connectors',
+  'local-plugins', 'mcp-connectors', 'connector-accounts',
 ];
 // 必需存在的组（缺了基本等于没同步）
 const REQUIRED_GROUPS = ['profile', 'settings', 'mnemon', 'plugin-data'];

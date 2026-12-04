@@ -222,7 +222,7 @@ if ($repo) {
 
 # 3. 13 个同步分组完整性
 if ($repo) {
-  $groups = @('profile','prompt','skills','presets','storages-record','settings','mnemon','plugin-data','extra','workspace','conversations','local-plugins','mcp-connectors')
+  $groups = @('profile','prompt','skills','presets','storages-record','settings','mnemon','plugin-data','extra','workspace','conversations','local-plugins','mcp-connectors','connector-accounts')
   $required = @('profile','settings','mnemon','plugin-data')
   foreach ($g in $groups) {
     $n = Count-Files (Join-Path $repo $g)

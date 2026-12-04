@@ -3712,6 +3712,33 @@ function collectScopeGroups(dshHome, appRoot) {
       items: [{ id: 'mcp_connector.json', label: 'mcp_connector.json', excludable: false }] })
   }
 
+  // 0.4.51 连接器账号凭据：文件存在才显示；含明文 token，只同步到用户自己的私有配置仓库。
+  const traeFiles = ['.trae-auth.json', '.trae-auth.cn.json', '.trae-auth.ai.json', '.trae-auth.global.json']
+    .filter((n) => existsSync(join(dshHome, n)))
+  const workbuddyVault = join(dshHome, 'workbuddy-vault')
+  const workbuddyFiles = []
+  if (existsSync(workbuddyVault)) {
+    const stack = [workbuddyVault]
+    while (stack.length) {
+      const dir = stack.pop()
+      for (const ent of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, ent.name)
+        if (ent.isDirectory()) stack.push(p)
+        else if (ent.isFile() && ent.name.endsWith('.json')) workbuddyFiles.push(relative(workbuddyVault, p))
+      }
+    }
+  }
+  const connectorAccountItems = [
+    ...traeFiles.map((n) => ({ id: n, label: n, excludable: false })),
+    ...workbuddyFiles.map((n) => ({ id: join('workbuddy-vault', n), label: join('workbuddy-vault', n), excludable: false })),
+  ]
+  if (connectorAccountItems.length > 0) {
+    groups.push({ id: 'connector-accounts', titleZh: '连接器账号', titleEn: 'Connector accounts',
+      descZh: 'Trae / WorkBuddy 账号凭据（含明文令牌，同步后目标机可复用账号与模型；请勿提交到公开仓库）',
+      descEn: 'Trae / WorkBuddy account credentials (contains plaintext tokens; the target machine can reuse accounts and models after sync — do not commit to a public repo)',
+      items: connectorAccountItems })
+  }
+
   const mnemonDir = appRoot ? join(appRoot, 'mnemon') : ''
   const mnemonCount = mnemonDir && existsSync(mnemonDir) ? countEntries(mnemonDir) : 0
   groups.push({ id: 'mnemon', titleZh: '记忆数据', titleEn: 'Memory data',

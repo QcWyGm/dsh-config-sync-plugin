@@ -302,6 +302,13 @@ const scopeGet = await call('/config-sync/scope', { headers: { host: 'localhost:
 const scopeBody = JSON.parse(scopeGet.body || '{}')
 check('scope 返回 200', scopeGet.statusCode === 200, String(scopeGet.statusCode))
 check('scope 列出十二组以上同步内容（含 mcp-connectors）', Array.isArray(scopeBody.groups) && scopeBody.groups.length >= 12, `${(scopeBody.groups || []).length} 组`)
+check('scope 源定义含 connector-accounts 组（凭据文件存在才显示）', (() => {
+  const idxSrc = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'index.js'), 'utf8')
+  return idxSrc.includes("id: 'connector-accounts'")
+    && idxSrc.includes("titleZh: '连接器账号'")
+    && idxSrc.includes('.trae-auth.cn.json')
+    && idxSrc.includes('workbuddy-vault')
+})(), 'index.js')
 check('scope 每组都带标题 / 说明 / 明细项',
   (scopeBody.groups || []).every((g) => g && typeof g.title === 'string' && typeof g.desc === 'string' && Array.isArray(g.items)),
   (scopeBody.groups || []).map((g) => g.id).join(', '))
@@ -2006,6 +2013,14 @@ console.log('== 0.4.24：Windows-MCP 版本状态 + MCP 连接器真实同步 + 
     capS4.includes("mcp-connectors\\mcp_connector.json") && capS4.includes('Get-SyncRoots $DshHome $AppRoot $WorkspaceHome'), 'capture.ps1')
   check('apply.ps1 有 mcp-connectors 还原（写回 storages\\mcp_connector.json）',
     apS4.includes("mcp-connectors\\mcp_connector.json") && apS4.includes("storages\\mcp_connector.json"), 'apply.ps1')
+  // 0.4.51：连接器账号凭据白名单同步（capture 写 connector-accounts，apply 原样写回白名单路径）
+  const common451 = readFileSync(join(pluginRootSelf, 'runtime', 'dsh-sync-common.ps1'), 'utf8')
+  check('dsh-sync-common.ps1 SyncScopeGroups 含 connector-accounts',
+    common451.includes("'connector-accounts'") && common451.includes('function Get-ConnectorAccountFiles'), 'dsh-sync-common.ps1')
+  check('capture.ps1 有 connector-accounts 真实抓取（白名单枚举 + token 归一）',
+    capS4.includes('connector-accounts') && capS4.includes('Get-ConnectorAccountFiles $DshHome') && capS4.includes('ConvertTo-TokenText $caText $caRoots'), 'capture.ps1')
+  check('apply.ps1 有 connector-accounts 还原（保留 workbuddy-vault 结构 + 备份 + 提示重启）',
+    apS4.includes('connector-accounts') && apS4.includes('workbuddy-vault') && apS4.includes("label = '连接器账号凭据'") && apS4.includes('重启/重载 DSH 后生效'), 'apply.ps1')
   // 3) 桥行 DSH_HOME token 化（capture 替换 + apply 展开）
   check('capture.ps1 Set-AppRootToken 含 DSH_HOME token 化',
     capS4.includes('$DshHomeToken') && capS4.includes('Get-PathVariants $DshHome'), 'capture.ps1')

@@ -1343,6 +1343,64 @@ if (Test-SyncGroupEnabled $Scope 'mcp-connectors') {
   }
 } else { Warn '跳过（未勾选同步）：MCP 连接器配置' }
 
+# 5.7) 连接器账号凭据还原（0.4.51）：原样写回 DshHome 下的白名单路径，含明文 token。
+# 只打印文件名/数量，不打印任何凭据内容；workbuddy-vault 目录与 accountId 文件名必须原样保留。
+if (Test-SyncGroupEnabled $Scope 'connector-accounts') {
+  $caRepoDir = Join-Path $RepoRoot 'connector-accounts'
+  if (-not (Test-Path -LiteralPath $caRepoDir)) {
+    Warn '仓库里没有 connector-accounts 目录，跳过连接器账号凭据还原'
+  } else {
+    $caFiles = @(Get-ChildItem -LiteralPath $caRepoDir -Recurse -File -Force)
+    $caOk = 0
+    foreach ($f in $caFiles) {
+      $caRel = Get-RelPath $caRepoDir $f.FullName
+      if (-not $caRel) { continue }
+      if (-not (Test-SyncItemEnabled $Scope 'connector-accounts' $caRel)) {
+        Skip-SyncItem $Scope $RepoRoot 'connector-accounts' $caRel ('connector-accounts\' + $caRel)
+        continue
+      }
+      $caDst = Join-Path $DshHome $caRel
+      try {
+        if (Test-Path -LiteralPath $caDst -PathType Leaf) {
+          $caBakDir = Join-Path $BackupDir 'connector-accounts'
+          if (-not (Test-Path -LiteralPath $caBakDir)) { New-Item -ItemType Directory -Path $caBakDir -Force | Out-Null }
+          $caBakDst = Join-Path $caBakDir $caRel
+          $caBakParent = Split-Path -Parent $caBakDst
+          if (-not (Test-Path -LiteralPath $caBakParent)) { New-Item -ItemType Directory -Path $caBakParent -Force | Out-Null }
+          Copy-Item -LiteralPath $caDst -Destination $caBakDst -Force
+        }
+        $caRepoBytes = [IO.File]::ReadAllBytes($f.FullName)
+        $caHasBom = ($caRepoBytes.Length -ge 3 -and $caRepoBytes[0] -eq 0xEF -and $caRepoBytes[1] -eq 0xBB -and $caRepoBytes[2] -eq 0xBF)
+        $caText = [Text.Encoding]::UTF8.GetString($caRepoBytes)
+        if ($caHasBom -and $caText.Length -gt 0 -and $caText[0] -eq [char]0xFEFF) { $caText = $caText.Substring(1) }
+        $caExpanded = Expand-TokenText $caText $roots
+        $caMissing = @(Get-MissingTokens $caExpanded)
+        if ($caMissing.Count -gt 0) {
+          foreach ($k in $caMissing) {
+            $pendingItems.Add([pscustomobject][ordered]@{ token = $k; file = ('connector-accounts\' + $caRel); label = '连接器账号凭据'; hint = (Get-TokenHint $k) }) | Out-Null
+          }
+          Warn ('跳过连接器账号凭据（需先确认路径）：' + $caRel)
+          continue
+        }
+        $caParent = Split-Path -Parent $caDst
+        if (-not (Test-Path -LiteralPath $caParent)) {
+          New-Item -ItemType Directory -Path $caParent -Force | Out-Null
+          if ($caRel -like 'workbuddy-vault*') {
+            try { & icacls.exe $caParent /grant "*S-1-1-0:(OI)(CI)(M)" /T /Q | Out-Null } catch { }
+          }
+        }
+        [IO.File]::WriteAllText($caDst, $caExpanded, (New-Object Text.UTF8Encoding($caHasBom, $false)))
+        $caOk++
+      } catch {
+        Warn ('跳过连接器账号凭据（写入失败）：' + $caRel)
+      }
+    }
+    if ($caOk -gt 0) {
+      Ok ('已还原连接器账号凭据 {0} 份；重启/重载 DSH 后生效（token 未输出）' -f $caOk)
+    }
+  }
+} else { Warn '跳过（未勾选同步）：连接器账号凭据' }
+
 if ($pendingItems.Count -gt 0) {
   $pf = Write-PendingPaths $DshHome $pendingItems
   Warn ("有 {0} 项配置等待确认路径，本次未写入。已记到 {1}，到面板「本机路径」选好目录，之后再拉取一次即可。" -f $pendingItems.Count, $pf)
