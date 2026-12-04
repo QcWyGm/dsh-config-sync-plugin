@@ -6,5 +6,7 @@
   "notesEn": "0.4.55 pull landing-check speedup + third-party plugin API runtime probe: 1) new landing.contentVerifyMaxFiles (default 20000; a zone/slot over the cap degrades to existence-only, no per-file hash) and landing.contentVerifyWorkspace (default off; workspace slots skip per-file hashing by default to avoid cross-machine line-ending/runtime-rewrite false diffs and a ~10 min pull finalization stall); full-hash zones compare file length first, the loop prints progress every 500 files, and degraded zones/elapsed time are written to pull-landing-check.json verify.degraded; 2) the post-sync repair card gains a Probe session-manager API button that fetches /session-manager/api/annotations and /workspaces from the panel browser context, classifying OK/401/404 route-missing/200-empty-body/5xx/unreachable-or-not-proxied with restart, disable-re-enable and upgrade guidance (read-only, never modifies third-party plugins); 3) both machines verified identical on app 0.2.2-rc.5, dsh-session-manager 0.7.10, config-sync 0.4.54, 23 deps/28 bundles, ruling out version drift. Sync semantics unchanged (contentVerify/countCompare stay on; only the workspace-hash default and the large-tree cap change, both reversible in advanced toggles). Verified node --check, selftest (incl. end-to-end capture->apply), clientcheck all green.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 567791,
-  "sha256": "6cddaa085cb8beac40a52eae8dd36f353c81f045c5d3d3906b21765cabed113d"
+  "sha256": "6cddaa085cb8beac40a52eae8dd36f353c81f045c5d3d3906b21765cabed113d",
+  "npmSha256": "6cddaa085cb8beac40a52eae8dd36f353c81f045c5d3d3906b21765cabed113d",
+  "npmBytes": 567791
 }
