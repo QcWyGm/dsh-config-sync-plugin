@@ -801,6 +801,20 @@ window.__ModuleLoader__.load({
       return body
     }
 
+    /** 0.4.54：跨机同步后插件 API 空响应（Unexpected end of JSON input）诊断/修复。
+     *  GET 只读诊断；POST {fix:true} 跑 pnpm 修复（可能耗时较久）。 */
+    async function callRepairDeps(payload) {
+      const isPost = Boolean(payload)
+      const res = await fetch('/config-sync/repair-deps', isPost
+        ? { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: jsonHeaders(), body: JSON.stringify(payload) }
+        : { cache: 'no-store', credentials: 'same-origin', headers: langHeaders() })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      if (!res.ok || !body) throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
     async function callWorkspaceView(payload, opts) {
       // 两类默认折叠的会话各有一个开关：agents=1 放回智能体，blank=1 放回空会话。
       const q = []
@@ -2499,6 +2513,47 @@ window.__ModuleLoader__.load({
      * 打开后：启动延迟检查一次；云端更新 → 系统确认框 → 退出后拉取（按设置自动重启）；
      * 本机领先 → 排队等 DSH 退出后推送。插件不自己退进程后干活，原因见宿主注释。
      */
+    // 0.4.54：跨机同步后「会话标记/工作区加载失败：Unexpected end of JSON input」兜底卡。
+    // 一键诊断 profile 依赖层（link 目标 / node_modules / 版本 / bundle 解析），--fix 自动修 link + pnpm install。
+    function RepairDepsCard(props) {
+      const [out, setOut] = react.useState('')
+      const [busy, setBusy] = react.useState('')
+      const [err, setErr] = react.useState('')
+      const [healthy, setHealthy] = react.useState(null)
+      const run = async (fix) => {
+        setBusy(fix ? 'fix' : 'diag'); setErr(''); setOut(''); setHealthy(null)
+        try {
+          const body = await callRepairDeps(fix ? { fix: true } : null)
+          setOut(body.output || body.error || '')
+          setHealthy(Boolean(body.healthy))
+          if (body.code === -1) setErr(body.error || M('修复脚本无法启动', 'Repair script failed to start'))
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy('') }
+      }
+      const preStyle = {
+        ...S.footnote, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
+        fontFamily: 'var(--cs-font-mono)', fontSize: '11px', lineHeight: '16px',
+        maxHeight: '260px', overflow: 'auto', margin: 0,
+        background: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-layer-2))', borderRadius: '8px', padding: '8px 10px',
+      }
+      const miniBtn = { ...S.btn, fontSize: '11px', lineHeight: '16px', padding: '3px 10px', borderRadius: '7px' }
+      return h('div', { style: { ...S.card, gap: '10px', padding: '14px 16px', className: 'cs-card' } },
+        h('div', { style: S.cardHead },
+          h('div', { style: S.cardTitle }, M('同步后加载失败修复', 'Post-sync load-failure repair')),
+          healthy === true ? h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M('依赖正常', 'Deps OK')) : null,
+          healthy === false ? h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-error-tertiary)' } }, M('发现问题', 'Issues found')) : null,
+        ),
+        h('div', { style: S.footnote }, M(
+          '另一台机器同步后若出现「会话标记/工作区加载失败：Unexpected end of JSON input」，多为 profile 依赖未对齐（link 目标缺失、node_modules 缺失、版本脱节、插件 host 未加载）。先点「诊断依赖」，再按输出点「一键修复」；修复后请完全退出 DSH（含托盘）再启动。',
+          'After syncing to another machine, "session markers / workspace load failed: Unexpected end of JSON input" usually means profile deps are misaligned (missing link target, missing node_modules, version drift, plugin host not loaded). Run Diagnose, then Fix; fully quit DSH (incl. tray) and restart afterwards.')),
+        h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+          h('button', { type: 'button', style: miniBtn, disabled: Boolean(busy), onClick: () => run(false) }, busy === 'diag' ? M('诊断中…', 'Diagnosing…') : M('诊断依赖', 'Diagnose deps')),
+          h('button', { type: 'button', style: { ...miniBtn, borderColor: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-button-primary-fill)' }, disabled: Boolean(busy), onClick: () => run(true) }, busy === 'fix' ? M('修复中（可能较久）…', 'Fixing…') : M('一键修复（含 pnpm install）', 'Fix now (pnpm install)')),
+        ),
+        err ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`操作失败：${err}`, `Action failed: ${err}`)) : null,
+        out ? h('pre', { style: preStyle }, out) : null,
+      )
+    }
+
     // 0.4.47：静态大目录分包卡 —— 加「主动探测」按钮，扫本机源目录列出可分包槽名。
     // status 里的 bundleCandidates 是仓库侧已分包展示（带 5 分钟缓存）；探测是无缓存的本机实时扫描。
     function BundleCard(props) {
@@ -3637,10 +3692,13 @@ window.__ModuleLoader__.load({
 
       // 0.4.40：静态大目录分包提示卡；0.4.47 可交互；0.4.49 决策后 refresh 让已分包候选过滤生效。
       const bundleBlock = data ? h(BundleCard, { data, onTogglesChanged: refresh }) : null
+      // 0.4.54：跨机同步后 JSON 空响应兜底诊断/修复卡（不依赖 status，始终可点）
+      const repairBlock = data ? h(RepairDepsCard, {}) : null
 
       const overview = h('div', { style: { gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '8px' } },
         metrics,
         bundleBlock,
+        repairBlock,
         (localBlock || (data && Array.isArray(data.advice) && data.advice.length))
           ? h('div', { style: { ...S.card, gap: '6px', padding: '10px 13px', className: 'cs-card' } },
             h('div', { style: S.cardHead },

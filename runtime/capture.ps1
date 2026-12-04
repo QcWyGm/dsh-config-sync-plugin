@@ -880,6 +880,57 @@ if ($pkgRaw) {
     Ok "更新 profile\package.json（link 路径已归一为 $AppRootToken）"
   }
 }
+# 0.4.54：复制 pnpm-lock.yaml 前先保证它与 profile/package.json 的 specifier 一致。
+# 旧逻辑只归一 package.json（dsh-config-sync-plugin 按本机实装版本改写），不重算 lock；
+# 插件经市场/自更新升到新版后 profile/package.json 变了、pnpm-lock.yaml 仍钉旧版，
+# capture 把脱节的 lock 提交进仓库 → 另一台 --frozen-lockfile 必挂（ERR_PNPM_OUTDATED_LOCKFILE），
+# 只能 --no-frozen 软兜底；兜底失败则插件 host 不加载、前端 API 空 body（Unexpected end of JSON input）。
+$lockSrc0454 = Join-Path $ProfileDir 'pnpm-lock.yaml'
+$pkgSrc0454 = Join-Path $ProfileDir 'package.json'
+if ((Test-Path -LiteralPath $lockSrc0454) -and (Test-Path -LiteralPath $pkgSrc0454)) {
+  $lockText0454 = [IO.File]::ReadAllText($lockSrc0454)
+  $pkgJson0454 = $null
+  try { $pkgJson0454 = [IO.File]::ReadAllText($pkgSrc0454) | ConvertFrom-Json } catch { $pkgJson0454 = $null }
+  if ($pkgJson0454 -and $pkgJson0454.dependencies) {
+    $stale0454 = New-Object System.Collections.ArrayList
+    foreach ($prop in $pkgJson0454.dependencies.PSObject.Properties) {
+      $depName0454 = [string]$prop.Name
+      $depSpec0454 = [string]$prop.Value
+      # 只校验裸版本号依赖；link:/file:/workspace: 由 apply 侧改写，不进 lock 的 packages 版本段
+      if ($depSpec0454 -notmatch '^\d') { continue }
+      $rx0454 = [regex]::Escape($depName0454) + '@' + [regex]::Escape($depSpec0454) + '[:(]'
+      if (-not [regex]::IsMatch($lockText0454, $rx0454)) {
+        [void]$stale0454.Add([pscustomobject]@{ Name = $depName0454; Spec = $depSpec0454; Rx = $rx0454 })
+      }
+    }
+    if ($stale0454.Count -gt 0) {
+      Warn ("pnpm-lock.yaml 与 package.json 版本不一致（" + $stale0454.Count + " 项）：" + (($stale0454 | ForEach-Object { $_.Name + '@' + $_.Spec }) -join '、'))
+      $nodeExe0454 = Join-Path $AppRoot 'resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
+      $pnpmCjs0454 = Join-Path $AppRoot 'resources\runtime\primary-runtime\dependencies\pnpm\bin\pnpm.cjs'
+      if ((Test-Path -LiteralPath $nodeExe0454) -and (Test-Path -LiteralPath $pnpmCjs0454)) {
+        Say "  用内置 pnpm 刷新 lockfile（--lockfile-only，不改动 node_modules）..."
+        $lockCode0454 = 0
+        Push-Location $ProfileDir
+        try {
+          & $nodeExe0454 $pnpmCjs0454 install --lockfile-only 2>&1 | ForEach-Object { Say ("    " + $_) }
+          $lockCode0454 = $LASTEXITCODE
+        } finally { Pop-Location }
+        if ($lockCode0454 -eq 0) {
+          $lockText0454 = [IO.File]::ReadAllText($lockSrc0454)
+          $still0454 = @($stale0454 | Where-Object { -not [regex]::IsMatch($lockText0454, $_.Rx) })
+          if ($still0454.Count -eq 0) { Ok "lockfile 已刷新并与 package.json 对齐" }
+          else { Warn ("lockfile 刷新后仍不一致：" + (($still0454 | ForEach-Object { $_.Name + '@' + $_.Spec }) -join '、') + "；请在主力机 profile 目录手动 pnpm install 后再 capture") }
+        } else {
+          Warn "pnpm --lockfile-only 返回 $lockCode0454；本次仍复制旧 lock，另一台可能 frozen 失败（apply 会自动 no-frozen 兜底）"
+        }
+      } else {
+        Warn "找不到内置 pnpm（$nodeExe0454 / $pnpmCjs0454），无法自动刷新 lock；请在主力机 profile 目录手动 pnpm install 后再 capture"
+      }
+    } else {
+      Say "  =  pnpm-lock.yaml 与 package.json 版本一致（无需刷新）"
+    }
+  }
+}
 foreach ($f in @('pnpm-lock.yaml', 'pnpm-workspace.yaml', 'cordis.yml', 'cordis.patch.yml')) {
   $src = Join-Path $ProfileDir $f
   if (Test-Path -LiteralPath $src) { CopyTracked $src (Join-Path $RepoRoot "profile\$f") "profile\$f" }

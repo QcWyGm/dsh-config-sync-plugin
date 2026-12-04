@@ -52,6 +52,8 @@ const ROUTE_AUTO_EXIT = '/config-sync/auto-exit'
 // 0.4.47：静态大目录分包主动探测（GET，前端按钮触发）。扫描本机三分区源目录，
 // 按 bundle 判定口径列出「符合条件、可分包」的槽名，不吃 status 的 5 分钟缓存。
 const ROUTE_BUNDLE_PROBE = '/config-sync/bundle-probe'
+// 0.4.54：profile 依赖层诊断/修复（跨机同步后 API 空响应兜底），GET 只读 / POST {fix:true} 修复
+const ROUTE_REPAIR_DEPS = '/config-sync/repair-deps'
 const SETTINGS_NAME = 'dsh-config-sync.json'
 /** 本插件自己的安装目录（插件根，含 runtime\ 与 index.js）—— 插件备份还原时的目标。 */
 const PLUGIN_ROOT = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]+$/, '')
@@ -4287,6 +4289,78 @@ async function handleStatus(req, res, config) {
  *         —— 这两个是高级开关里的既有项，写进去后开关面板天然联动；下一次探测自动跳过已决策的槽。
  * body: { key: 'plugin-data:xxx', decision: 'include' | 'exclude' | 'remove' }
  */
+// 0.4.54：跨机同步后「会话标记/工作区加载失败：Unexpected end of JSON input」一键诊断/修复。
+// 根因是 profile 依赖层未对齐（link 目标缺失 / node_modules 缺失 / 版本脱节 / bundle 不可解析）
+// 导致插件 host 未加载、/config-sync/* 及其它插件 API 返回空 body。复用 tools/repair-profile-deps.mjs。
+function resolveBundledNode(appRoot) {
+  const candidates = []
+  if (appRoot) candidates.push(join(appRoot, 'resources', 'runtime', 'primary-runtime', 'dependencies', 'node', 'bin', 'node.exe'))
+  candidates.push(process.execPath)
+  for (const c of candidates) { if (c && existsSync(c)) return c }
+  return process.execPath
+}
+
+function runRepairProfileScript({ nodeExe, script, fix, dshHome, appRoot }) {
+  return new Promise((resolve) => {
+    const args = [script]
+    if (fix) args.push('--fix')
+    if (dshHome) args.push('--dsh-home=' + dshHome)
+    if (appRoot) args.push('--app-root=' + appRoot)
+    let child
+    try {
+      child = spawn(nodeExe, args, {
+        cwd: PLUGIN_ROOT,
+        windowsHide: true,
+        env: { ...process.env, DSH_HOME: dshHome || process.env.DSH_HOME || '', ELECTRON_RUN_AS_NODE: '1' },
+      })
+    } catch (error) {
+      resolve({ code: -1, output: '', error: String((error && error.message) || error) })
+      return
+    }
+    let out = '', err = ''
+    const cap = (s) => (s.length > 24000 ? s.slice(0, 24000) + '\n...[输出过长已截断]' : s)
+    child.stdout.on('data', (d) => { out += d.toString() })
+    child.stderr.on('data', (d) => { err += d.toString() })
+    child.on('error', (e) => resolve({ code: -1, output: cap(out), error: String((e && e.message) || e) }))
+    child.on('close', (code) => resolve({ code: Number(code) || 0, output: cap(out), error: cap(err) }))
+  })
+}
+
+async function handleRepairDeps(req, res, config) {
+  if (req.method !== 'GET' && req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'GET/POST only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  let fix = false
+  if (req.method === 'POST') {
+    try {
+      const raw = await readBody(req)
+      const body = raw.trim() ? JSON.parse(raw) : {}
+      fix = body.fix === true
+    } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return }
+  }
+  try {
+    const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+    const appRoot = config?.appRoot || process.env.DSH_APP_ROOT || ''
+    const script = join(PLUGIN_ROOT, 'tools', 'repair-profile-deps.mjs')
+    if (!existsSync(script)) { sendJson(res, 500, { ok: false, error: 'repair-profile-deps.mjs 缺失（插件包不完整，请重新安装 0.4.54+）' }); return }
+    const nodeExe = resolveBundledNode(appRoot)
+    const r = await runRepairProfileScript({ nodeExe, script, fix, dshHome, appRoot })
+    // 脚本退出码：0 全好；1 诊断到问题（GET 只读时属正常结果）；2 运行环境不对
+    sendJson(res, 200, {
+      ok: r.code !== 2 && r.code !== -1,
+      code: r.code,
+      healthy: r.code === 0,
+      fix,
+      output: r.output || '',
+      error: r.error || '',
+      dshHome,
+      appRoot,
+      nodeExe,
+    })
+  } catch (error) {
+    sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
 async function handleBundleProbe(req, res, config) {
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   if (req.method === 'GET') {
@@ -5611,6 +5685,12 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: ROUTE_BUNDLE_PROBE,
         handler: withLang(handleBundleProbe),
+      }))
+      // 0.4.54：跨机同步后插件 API 空响应（Unexpected end of JSON input）一键诊断/修复
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_REPAIR_DEPS,
+        handler: withLang(handleRepairDeps),
       }))
       scoped.effect(() => scoped.webServer.register({
         kind: 'exact',

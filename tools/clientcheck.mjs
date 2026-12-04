@@ -349,6 +349,19 @@ check('分包卡：样式分组标题/圆角行/徽标（0.4.49）',
   && source.includes('const dot = (bg) =>') && source.includes('const btnBundle ='),
   '样式常量缺失')
 
+// ---- 0.4.54 跨机同步后空响应（Unexpected end of JSON input）一键诊断/修复 ----
+check('修复卡：有 RepairDepsCard 组件、挂载与 callRepairDeps',
+  source.includes('function RepairDepsCard(props)')
+  && source.includes('h(RepairDepsCard, {})')
+  && source.includes('async function callRepairDeps(payload)'),
+  '缺 RepairDepsCard / callRepairDeps / 组件挂载')
+check('修复卡：GET 诊断 + POST fix 调 /config-sync/repair-deps',
+  source.includes("fetch('/config-sync/repair-deps'")
+  && source.includes("callRepairDeps(fix ? { fix: true } : null)")
+  && source.includes("M('诊断依赖', 'Diagnose deps')")
+  && source.includes("M('一键修复（含 pnpm install）', 'Fix now (pnpm install)')"),
+  '修复卡路由/按钮/POST 不全')
+
 // ---- 0.4.50 候选/已决定空内容不渲染 + 已决定默认收起 ----
 check('分包卡：已决定默认收起（0.4.50）',
   source.includes('const [decidedOpen, setDecidedOpen] = react.useState(false)')

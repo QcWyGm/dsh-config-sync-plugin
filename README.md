@@ -433,6 +433,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.54 跨机同步后「会话标记/工作区加载失败：Unexpected end of JSON input」修复（本次更新）
+
+故障机 PC-202506211140 同步后前端报「会话标记加载失败 / 工作区加载失败：Unexpected end of JSON input」。排查确认磁盘 JSON 全部合法、DSH 重启后本地服务正常，根因是同步/重装窗口期插件 host 与前端 API 空响应（`response.json()` 解析空 body）。插件侧三处加固：
+
+1. **capture 自动对齐 lockfile（源头）**：capture.ps1 复制 `pnpm-lock.yaml` 前先比对 `profile/package.json` 与 lock 中的裸版本依赖（重点 dsh-config-sync-plugin）；不一致时用内置 pnpm `install --lockfile-only` 刷新并复检，失败给出明确告警。此前插件经市场/自更新升到新版后 package.json 变了、lock 仍钉旧版（实测主力机 package.json=0.4.53、lock=0.4.50），另一台 `--frozen-lockfile` 必挂（ERR_PNPM_OUTDATED_LOCKFILE），只能 `--no-frozen-lockfile` 软兜底；兜底失败即插件 host 不加载、API 返回空 body。
+2. **面板一键诊断/修复依赖（兜底）**：新增 `/config-sync/repair-deps` 路由（GET 只读诊断 / POST `{fix:true}` 修复），复用 `tools/repair-profile-deps.mjs`（link 目标缺失、node_modules 缺失、版本脱节、bundle 不可解析；`--fix` 自动改可修 link 并跑 pnpm install）；同步面板新增「同步后加载失败修复」卡，诊断输出与修复结果直接展示，修复后提示完全退出 DSH（含托盘）再启动。
+3. **同步前 DSH 退出拦截复核**：sync.ps1 pull 与 restore.ps1 在 DSH 运行且未 `-Force` 时均 Die 拦截（0.4.53 已含），避免运行时覆盖 profile/node_modules 造成半更新；本次复核确认两条路径均在。
+
+同步语义零改动。实测：node --check（index.js/client.js）、capture.ps1 解析与 UTF-8 BOM、selftest、clientcheck 全绿。
+
 ### 0.4.53 restore 校验上限 + 骨架自检 + dsh-bundle 刷新（本次更新）
 
 0.4.53 三项防静默故障增强：

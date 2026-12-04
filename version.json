@@ -1,12 +1,12 @@
 {
-  "version": "0.4.53",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.53/dsh-config-sync-plugin-0.4.53.tgz",
-  "releasedAt": "2026-12-04",
-  "notes": "0.4.53 restore 校验上限 + 骨架自检 + dsh-bundle 刷新：1) 新增 restore.verifyMaxFiles（默认 5000，0=不限），skills/presets 全树哈希防卡住；2) apply/capture 点源前 Select-String 探 Expand-BundlePartition，缺失从插件 runtime 覆盖仓库骨架；3) sync.ps1 推送前按 SHA256 对齐 7 个执行体含 dsh-bundle.ps1。同步语义不变。实测：node --check 四件、selftest（含端到端 capture→apply）、clientcheck 全绿。",
-  "notesEn": "0.4.53 restore verify limit + skeleton self-check + dsh-bundle refresh: 1) restore.verifyMaxFiles (default 5000, 0=unlimited) bounds post-restore SHA256; 2) apply/capture Select-String Expand-BundlePartition before sourcing dsh-bundle.ps1, missing copies from plugin runtime to repo skeleton; 3) sync.ps1 pre-push aligns 7 executables (incl. dsh-bundle.ps1) by SHA256 to plugin version. Sync semantics unchanged. Verified: all four node --check, selftest (incl. end-to-end capture->apply), clientcheck green.",
+  "version": "0.4.54",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.54/dsh-config-sync-plugin-0.4.54.tgz",
+  "releasedAt": "2026-12-05",
+  "notes": "0.4.54 跨机同步后「会话标记/工作区加载失败：Unexpected end of JSON input」修复：1) capture 复制 pnpm-lock.yaml 前比对 package.json 裸版本依赖，不一致用内置 pnpm install --lockfile-only 刷新并复检，从源头消除 lock 脱节导致的 frozen 失败；2) 新增 /config-sync/repair-deps 路由与面板「同步后加载失败修复」卡，复用 repair-profile-deps.mjs 一键诊断/修复 link 缺失、node_modules 缺失、版本脱节、bundle 不可解析；3) 复核 sync.ps1 pull 与 restore.ps1 的 DSH 运行拦截。同步语义不变。实测 node --check、capture.ps1 解析/BOM、selftest、clientcheck 全绿。",
+  "notesEn": "0.4.54 fixes post-sync \"session markers / workspace load failed: Unexpected end of JSON input\": 1) capture compares pnpm-lock.yaml against package.json bare-version deps before copying and refreshes via bundled pnpm install --lockfile-only, eliminating lock drift that breaks --frozen-lockfile; 2) new /config-sync/repair-deps route plus a panel repair card wrapping repair-profile-deps.mjs for one-click diagnose/fix of missing links, node_modules, version drift and unresolvable bundles; 3) reviewed DSH-running guards in sync.ps1 pull and restore.ps1. Sync semantics unchanged. Verified node --check, capture.ps1 parse/BOM, selftest, clientcheck.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 551200,
-  "sha256": "f9e4533683dc4cb0ad62fd3c8c12c66ffa1f15a1f87e3d94aef2959661308d02",
-  "npmSha256": "b21f2ee267942b376196a6a05e3a4e0770ab8001749ee4f5b54bc47a94114e63",
-  "npmBytes": 539098
+  "tgzBytes": 559596,
+  "sha256": "018f26f0788c540c6f5d0462ffbe9f8737bd88db869a66517611ed383396d64e",
+  "npmSha256": "",
+  "npmBytes": 0
 }

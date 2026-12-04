@@ -435,6 +435,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.54 Post-sync "session markers / workspace load failed: Unexpected end of JSON input" fix (this update)
+
+On peer machine PC-202506211140 after sync, the UI showed "session markers load failed / workspace load failed: Unexpected end of JSON input". Investigation proved all on-disk JSON valid and the local service healthy after restart; the root cause was an empty-body API response from the plugin host during the sync/reinstall window (`response.json()` on an empty body). Three plugin-side hardening changes:
+
+1. **capture auto-aligns the lockfile (source fix)**: before copying `pnpm-lock.yaml`, capture.ps1 compares `profile/package.json` against the bare-version deps in the lock (focus: dsh-config-sync-plugin); on mismatch it runs the bundled pnpm `install --lockfile-only` to refresh and re-checks, with a clear warning on failure. Previously, after a market/self-update bumped the plugin, package.json changed while the lock stayed old (measured on the main machine: package.json=0.4.53, lock=0.4.50); a peer machine's `--frozen-lockfile` then failed with ERR_PNPM_OUTDATED_LOCKFILE and only `--no-frozen-lockfile` soft fallback saved it—if that also failed, the plugin host never loaded and APIs returned empty bodies.
+2. **One-click diagnose/repair in the panel (fallback)**: new `/config-sync/repair-deps` route (GET read-only diagnosis / POST `{fix:true}` repair) wrapping `tools/repair-profile-deps.mjs` (missing link targets, missing node_modules, version drift, unresolvable bundles; `--fix` rewrites fixable links and runs pnpm install). A new "Post-sync load-failure repair" card in the sync panel shows diagnosis and repair output, and reminds the user to fully quit DSH (incl. tray) and restart afterwards.
+3. **Pre-sync DSH-exit guard reviewed**: sync.ps1 pull and restore.ps1 both Die when DSH is running without `-Force` (present since 0.4.53), preventing half-updated profile/node_modules overwrites; both paths verified.
+
+Sync semantics unchanged. Verified: node --check (index.js/client.js), capture.ps1 parse + UTF-8 BOM, selftest, clientcheck all green.
+
 ### 0.4.53 Restore verify limit + skeleton self-check + dsh-bundle refresh (this update)
 
 0.4.53 three anti-silent-failure enhancements:
