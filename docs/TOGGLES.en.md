@@ -1,6 +1,6 @@
 # Advanced toggles
 
-Every behaviour switch of dsh-config-sync in one place: 8 groups, 46 toggles.
+Every behaviour switch of dsh-config-sync in one place: 10 groups, 64 toggles.
 
 **The definition source is [`toggles-schema.json`](../toggles-schema.json)** — this document is generated from it (`node tools/gen-toggles-doc.mjs`), and so is the panel section. Change the schema, regenerate, and both stay in step.
 
@@ -205,6 +205,91 @@ Depth, file counts, report sizes. Before 0.4.27 overflow was silent: files never
 - **⚠ Risk (what happens if you set it the other way)**：On carries A's token accounting to B, where compaction may never trigger and long sessions overflow the context.
 - **Wired in**：`capture.ps1 会话块 / apply.ps1 会话还原`
 
+## bundle · Static big-directory bundling
+
+Pack large, rarely-changing small-file trees (dependencies, libraries) into content-addressed bundles; daily pushes compare one directory fingerprint instead of hashing every file.
+
+
+| Toggle | Type | Default | Range | Travels |
+|---|---|---|---|---|
+| `bundle.enabled` | bool | on | — | **synced** |
+| `bundle.probeEnabled` | bool | off | — | local only |
+| `bundle.minFiles` | number | 2000 | undefined–undefined | **synced** |
+| `bundle.targetMB` | number | 80 | undefined–undefined | **synced** |
+| `bundle.hardMB` | number | 90 | undefined–undefined | **synced** |
+| `bundle.autoDetect` | bool | on | — | **synced** |
+| `bundle.releaseHistory` | bool | off | — | local only |
+| `bundle.repoCapMB` | number | 950 | undefined–undefined | local only |
+| `bundle.autoRelease` | bool | off | — | **synced** |
+| `bundle.includeSlots` | list | 0 entries | — | **synced** |
+| `bundle.excludeSlots` | list | 0 entries | — | **synced** |
+
+### `bundle.enabled` — Enable static big-directory bundling
+
+- **What it does**：Candidate directories use cache index + bundles; everything else stays per-file.
+- **⚠ Risk (what happens if you set it the other way)**：Off restores per-file deep hashing; big trees push slowly.
+- **Wired in**：`runtime/capture.ps1 Sync-WorkspaceCapture / runtime/apply.ps1 Sync-WorkspaceApply`
+
+### `bundle.probeEnabled` — Show probe button
+
+- **What it does**：Controls whether the "Probe now" button on the bundling card is available. Off by default — probing scans local disks, so enable it in advanced toggles only when needed. Panel-only; does not affect actual bundling.
+- **⚠ Risk (what happens if you set it the other way)**：On shows the probe button on the bundling card; probing scans local dirs and may take time on large disks the first time.
+- **Wired in**：`index.js inspect.bundleProbeEnabled / client.js BundleCard`
+
+### `bundle.minFiles` — Minimum files to consider
+
+- **What it does**：A directory is a bundle candidate once it has at least this many files.
+- **⚠ Risk (what happens if you set it the other way)**：Too low can misclassify normal config trees as static bundles.
+- **Wired in**：`runtime/dsh-bundle.ps1 Get-BundleCandidates`
+
+### `bundle.targetMB` — Bundle target size (MB)
+
+- **What it does**：Slice a bundle once it reaches this size, leaving headroom under Gitee 100MB.
+- **⚠ Risk (what happens if you set it the other way)**：Too large can hit Gitee single-file cap and get the push rejected.
+- **Wired in**：`runtime/dsh-bundle.ps1 New-BundlePackages`
+
+### `bundle.hardMB` — Bundle hard cap (MB)
+
+- **What it does**：Any bundle over this size is refused with a warning; must stay below the 95MB push line.
+- **⚠ Risk (what happens if you set it the other way)**：Exceeding the push line gets rejected by the remote.
+- **Wired in**：`runtime/dsh-bundle.ps1 New-BundlePackages`
+
+### `bundle.autoDetect` — Auto-detect static directories
+
+- **What it does**：Detect candidates by structure markers and observed stability.
+- **⚠ Risk (what happens if you set it the other way)**：Misclassifying a frequently-changing tree as static causes frequent full repacks.
+- **Wired in**：`runtime/dsh-bundle.ps1 Get-BundleCandidates`
+
+### `bundle.releaseHistory` — Rewrite Git history to reclaim quota
+
+- **What it does**：Use git filter-repo to purge old blobs and truly reclaim the 1GB quota. **Destructive**: rewrites all commit SHAs; every machine must re-clone.
+- **⚠ Risk (what happens if you set it the other way)**：On rewrites history; both machines must delete and re-clone or the next push conflicts.
+- **Wired in**：`runtime/dsh-bundle.ps1 Remove-StaleBundles / index.js`
+
+### `bundle.repoCapMB` — Repo size cap (MB)
+
+- **What it does**：Refuse push when repo total bytes exceed this, leaving headroom under Gitee 1GB.
+- **⚠ Risk (what happens if you set it the other way)**：Above 1GB Gitee rejects the push outright.
+- **Wired in**：`runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1`
+
+### `bundle.autoRelease` — Auto-remove per-file copies
+
+- **What it does**：After a bundle is built, remove the slot's per-file copies from the repo (recorded as a git deletion and recoverable from the previous commit) to actually shrink Git objects and repo size. Default off = keep both.
+- **⚠ Risk (what happens if you set it the other way)**：On, machines not upgraded to bundle support will not receive the directory; all machines must upgrade and verify bundles first.
+- **Wired in**：`runtime/capture.ps1 Sync-WorkspaceCapture / runtime/dsh-bundle.ps1 Sync-BundleSlot`
+
+### `bundle.includeSlots` — Force-include slots
+
+- **What it does**：Slot names, one per line. These directories are bundled regardless of auto-detection. Supports workspace slots (plain name) plus plugin-data/extra partitions (plugin-data:name / extra:name, or bare name).
+- **⚠ Risk (what happens if you set it the other way)**：A wrong name has no effect; workspace slots use the plain name, plugin-data/extra use "partition:slot" or a bare slot name.
+- **Wired in**：`runtime/dsh-bundle.ps1 Test-BundleCandidatePath / Get-BundleManifestKey`
+
+### `bundle.excludeSlots` — Exclude slots
+
+- **What it does**：Slot names, one per line. These are never bundled and always sync per-file. Supports workspace slots (plain name) plus plugin-data/extra partitions (plugin-data:name / extra:name, or bare name).
+- **⚠ Risk (what happens if you set it the other way)**：Excluding a big directory restores per-file deep hashing and may be slow.
+- **Wired in**：`runtime/dsh-bundle.ps1 Test-BundleCandidatePath / Get-BundleManifestKey`
+
 ## restore · Backup & restore
 
 Whether Restore really writes the pre-sync config back. Measured on 0.4.27: a 680-file snapshot restored 21 files (3.1%) with zero verification. Defaults here are "restore everything" plus per-file verification.
@@ -220,6 +305,7 @@ Whether Restore really writes the pre-sync config back. Measured on 0.4.27: a 68
 | `restore.mnemon` | bool | on | — | **synced** |
 | `restore.rollbackToPoint` | bool | off | — | local only |
 | `restore.verifyAfterWrite` | bool | on | — | **synced** |
+| `restore.verifyMaxFiles` | number | 5000 | 0–200000 | **synced** |
 | `restore.settingsSelfBackup` | bool | on | — | **synced** |
 | `restore.pruneBackup` | bool | on | — | **synced** |
 
@@ -271,6 +357,12 @@ Whether Restore really writes the pre-sync config back. Measured on 0.4.27: a 68
 - **⚠ Risk (what happens if you set it the other way)**：Off leaves restore with no verification at all — the old version had zero hash checks and still exited 0 on a broken write.
 - **Wired in**：`restore.ps1 校验段`
 
+### `restore.verifyMaxFiles` — Verify after write file limit
+
+- **What it does**：Max files to hash-verify after restore write-back (0=unlimited). Skills/presets trees can be large; exceeding the limit samples the first N files in manifest order and marks the rest skipped.
+- **⚠ Risk (what happens if you set it the other way)**：Too low (e.g. 100) makes verification sampling-only with higher miss risk; 0 or very large stalls on large snapshots. Suggested 1000-10000, 0=unlimited.
+- **Wired in**：`restore.ps1 校验段`
+
 ### `restore.settingsSelfBackup` — Back up settings before write
 
 - **What it does**：Copy the 15 plugin settings files under settings\ into manual-<stamp> before overwriting.
@@ -310,21 +402,57 @@ After a pull, check that what landed locally really matches the repo. 0.4.27 ver
 
 ### `landing.contentVerifyWorkspace` — Per-file hash for workspace slots
 
-- **What it does**: Also SHA256-hash user workspace files under `workspace\<slot>` during the pull landing check. Default **off**: workspaces often contain scripts, build artifacts and files rewritten by DSH at runtime, so cross-machine line endings/local edits create many noisy diffs (measured on one machine: a ~49k-file slot reported 49046 differences), and full hashing stalls pull finalization for ~10 minutes. When off, workspaces are checked for existence and total counts only; the pull restore itself is byte-preserving, so missing files are still reported.
-- **⚠ Risk (what happens if you set it the other way)**: On, workspace content mismatches flood the landing notices and slow finalization; off hides workspace content-level differences at landing time. Turn on only for strict byte parity.
-- **Wired in**: `apply.ps1 Invoke-PullContentVerify`
+- **What it does**：Hash user workspace files under workspace\<slot> during pull landing check. Off by default: workspaces often contain scripts, build artifacts and files rewritten by DSH at runtime, so cross-machine line endings/local edits produce noisy diffs, and a huge slot (~49k files measured) stalls pull finalization for ~10 minutes. Off keeps existence + count checks only.
+- **⚠ Risk (what happens if you set it the other way)**：Off means workspace content mismatches are not detected at landing (pull restore itself is byte-preserving; missing/count are still reported). Turn on for strict byte parity.
+- **Wired in**：`apply.ps1 Invoke-PullContentVerify`
 
 ### `landing.contentVerifyMaxFiles` — Landing verify per-zone file cap
 
-- **What it does**: When a verify zone/workspace slot has more repo files than this, the run degrades to existence-only (no per-file hash); `0` = no cap. Default 20000, synced.
-- **⚠ Risk (what happens if you set it the other way)**: Lower skips hashing sooner (faster pull, less content coverage); higher or 0 stalls on large trees. Suggested 10000–50000.
-- **Wired in**: `apply.ps1 Invoke-PullContentVerify`
+- **What it does**：When a verify zone/workspace slot has more repo files than this, the run degrades to existence-only (no per-file hash); 0 = no cap.
+- **⚠ Risk (what happens if you set it the other way)**：Lower skips hashing sooner (faster, less content coverage); higher or 0 stalls on big trees. Suggested 10000-50000.
+- **Wired in**：`apply.ps1 Invoke-PullContentVerify`
 
 ### `landing.blockOnFail` — Block on verification failure
 
 - **What it does**：Make apply.ps1 exit non-zero when landing verification fails, so sync.ps1 treats the pull as failed.
 - **⚠ Risk (what happens if you set it the other way)**：Default is notice-only; blocking lets one mismatch fail the whole pull and can leave DSH half-landed. Turn on when exact parity is required.
 - **Wired in**：`apply.ps1 Test-PullLanding`
+
+## sessions · Session duplicate protection
+
+The same session id across multiple workspace segments fails DSH's workspace service and leaves the panel empty with "Unexpected end of JSON input". These switches control pull landing detection, push capture dedup and restore write strategy; isolating existing duplicates defaults to a manual, reversible panel action (move to backups), never automatic deletion.
+
+
+| Toggle | Type | Default | Range | Travels |
+|---|---|---|---|---|
+| `sessions.duplicateDetect` | bool | on | — | **synced** |
+| `sessions.captureDedup` | bool | on | — | **synced** |
+| `sessions.applyCanonicalOnly` | bool | off | — | **synced** |
+| `sessions.autoRepairDuplicates` | bool | off | — | **synced** |
+
+### `sessions.duplicateDetect` — Detect session duplicates after pull
+
+- **What it does**：After pull/restore, read-only scan <home>\sessions for the same session id across multiple segments; record into pull-landing-check.json and sync notices. Warn only, never move automatically.
+- **⚠ Risk (what happens if you set it the other way)**：Off suppresses landing warnings; existing duplicates can still fail DSH startup — use the Session duplicates card in the panel to detect and fix manually.
+- **Wired in**：`apply.ps1 Sync-ConversationApply`
+
+### `sessions.captureDedup` — Dedup sessions on capture
+
+- **What it does**：During capture, store each session id from only its authoritative segment (registry ownership or first-frame cwd match), so multiple on-disk copies are not all pushed and later restored as duplicates on another machine.
+- **⚠ Risk (what happens if you set it the other way)**：Off captures every segment copy of a sid; cross-machine restore may reintroduce duplicates.
+- **Wired in**：`capture.ps1 Sync-ConversationCapture`
+
+### `sessions.applyCanonicalOnly` — Restore only to local canonical segments
+
+- **What it does**：During pull restore, skip passthrough/orphan segments that cannot map to a local registered workspace (off by default to preserve old behavior and avoid dropping intentional passthrough dirs such as im-forward). Turning on reduces orphan segments after cross-machine/path migration.
+- **⚠ Risk (what happens if you set it the other way)**：On, non-relocatable legacy session folders are not restored locally (still in the repo; pull again after turning off); special passthrough dirs such as im are unaffected.
+- **Wired in**：`apply.ps1 Sync-ConversationApply`
+
+### `sessions.autoRepairDuplicates` — Auto-isolate duplicate copies after pull
+
+- **What it does**：Off by default: duplicates only warn and the panel Session duplicates card isolates them manually (moved to backups, reversible). On, apply/post-exit auto-moves non-authoritative copies to backups while DSH is stopped.
+- **⚠ Risk (what happens if you set it the other way)**：Auto-move is backup-only (never delete), but it changes the local session layout and may hit file locks while DSH runs; keep off by default and repair manually after review.
+- **Wired in**：`apply.ps1 / post-exit.ps1`
 
 ## notices · Notices & summary
 
@@ -441,8 +569,6 @@ These are the settings that actually decide content loss. Everything else is erg
 | `limits.truncationNotice` | **on** | So an enumeration cap shows up as a skipped notice instead of silence. |
 | `landing.contentVerify` | **on** | Per-file hash compare after a pull. Without it, content loss at landing time is invisible. |
 | `landing.countCompare` | **on** | Per-category file counts. Without it, losing half a folder looks fine. |
-| `landing.contentVerifyWorkspace` | **off** | Workspace slots skip per-file hashing by default to avoid false diffs and pull stalls; enable for byte parity. |
-| `landing.contentVerifyMaxFiles` | **20000** | Zones/slots over the cap degrade to existence-only; 0 = unlimited. |
 | `landing.blockOnFail` | **on** *(optional)* | Fails the pull instead of only warning. Choose this when parity matters more than a half-landed DSH. |
 | `restore.verifyAfterWrite` | **on** | Hashes every restored file against the snapshot. |
 | `safety.fingerprintFull` | **on** | Whole-file fingerprints for big files; otherwise a middle-segment edit looks unchanged. |
@@ -465,8 +591,8 @@ panel Save
                                                                      → local-only items untouched
 ```
 
-- The repo file holds **all 37 synced values** (not a diff): a diff merged onto another machine's defaults computes the wrong result.
-- On import only the 37 synced ids are merged; the 9 local-only ids keep whatever this machine had.
+- The repo file holds **all 52 synced values** (not a diff): a diff merged onto another machine's defaults computes the wrong result.
+- On import only the 52 synced ids are merged; the 12 local-only ids keep whatever this machine had.
 - A repo file that is missing or corrupt is ignored — the machine keeps its own values.
 
 ## Regenerating

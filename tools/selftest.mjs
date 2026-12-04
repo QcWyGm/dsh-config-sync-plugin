@@ -11,6 +11,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { spawnSync } from 'node:child_process'
+import zlib from 'node:zlib'
 // 必须排在 ../index.js 之前：这个模块负责读 selftest.isolatedHome 并设好 DSH_HOME。
 // ESM 的 import 是按源码顺序求值的，写到 index.js 后面就白设了（index.js 顶层已经把
 // 真实 .dsh 读进去了，它里面 20 多处 `config?.dshHome || process.env.DSH_HOME || ...`）。
@@ -177,7 +179,7 @@ if (envInfo.isolated) {
   console.log(`  [SKIP] 自检：DSH_HOME 隔离 — selftest.isolatedHome 关着，本套自检直接操作 ${envInfo.realHome}`)
   console.log(`         会真写 settings / scope / conflict / backups，跑完靠 finally 还原，中途被杀会留下改动。`)
 }
-check('apply() 注册了路由', routes.size === 15 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+check('apply() 注册了路由', routes.size === 16 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
 
 const status = await call('/config-sync/status', { headers: { host: 'localhost:3080' } })
 const body = JSON.parse(status.body || '{}')
@@ -866,6 +868,99 @@ console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只
     console.log('         此时本套自检只剩字符串断言，运行时行为零覆盖。')
   } else {
     runEndToEnd({ pluginRoot: pluginRootForE2e, check, log: (s) => console.log(s) })
+  }
+}
+
+// == 0.4.56 会话重复检测/备份隔离：repair-session-duplicates.mjs 夹具（不碰真实 ~/.dsh）==
+console.log('== selftest.sessionDup：repair 脚本检测 / 权威判定 / 备份移动 / 幂等 ==')
+{
+  const repairScript = join(hereSelf2(), 'repair-session-duplicates.mjs')
+  if (!existsSync(repairScript)) {
+    check('0.4.56 repair 脚本存在', false, repairScript)
+  } else if (typeof zlib.zstdCompressSync !== 'function') {
+    console.log('  [SKIP] 会话重复夹具 — 当前 Node 不支持 zstd 压缩（需 Node 22.15+），跳过运行时夹具')
+  } else {
+    const fxRoot = mkdtempSync(join(tmpdir(), 'cfg-sync-sessdup-'))
+    const home = join(fxRoot, 'dshhome')
+    const sessRoot = join(home, 'sessions')
+    mkdirSync(sessRoot, { recursive: true })
+    const enc = (p) => {
+      let s = '--'
+      for (const ch of String(p)) {
+        const c = ch.codePointAt(0)
+        if (c === 58) continue
+        if (c === 92 || c === 47) { s += '-'; continue }
+        if (c < 128) s += ch
+        else s += '~' + c.toString(16).toUpperCase().padStart(4, '0')
+      }
+      return s + '--'
+    }
+    const writeSession = (segName, sidDirName, cwd) => {
+      const dir = join(sessRoot, segName, sidDirName)
+      mkdirSync(dir, { recursive: true })
+      const header = JSON.stringify({ cwd, sessionId: sidDirName.replace(/^session-/, ''), seq: 0 }) + '\n'
+      writeFileSync(join(dir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(Buffer.from(header, 'utf8')))
+    }
+    const wsPath = join(fxRoot, 'ws', 'default-workspace')
+    mkdirSync(wsPath, { recursive: true })
+    const oldPath = 'D:\\Backup\\Documents\\deepseek-harness\\default-workspace'
+    const p1 = join(fxRoot, 'orphan-a')
+    const p2 = join(fxRoot, 'orphan-b')
+    mkdirSync(p1, { recursive: true }); mkdirSync(p2, { recursive: true })
+    const sidA = 'session-11111111-1111-1111-1111-111111111111'
+    const sidB = 'session-22222222-2222-2222-2222-222222222222'
+    const sidC = 'session-33333333-3333-3333-3333-333333333333'
+    writeSession(enc(wsPath), sidA, wsPath)
+    writeSession(enc(oldPath), sidA, oldPath)
+    writeSession(enc(p1), sidB, p1)
+    writeSession(enc(p2), sidB, p2)
+    writeSession(enc(wsPath), sidC, wsPath)
+    mkdirSync(join(home, 'storages'), { recursive: true })
+    writeFileSync(join(home, 'storages', 'workspace.json'), JSON.stringify({
+      unit: 'workspace', version: 2,
+      global: { defaultWorkspaceId: 'ws1', workspaceIds: ['ws1'] },
+      tables: { workspaces: { ws1: { id: 'ws1', title: 'default-workspace', path: wsPath, sessionIds: [sidA.replace(/^session-/, ''), sidC.replace(/^session-/, '')] } } },
+    }, null, 2), 'utf8')
+    const run = (args) => {
+      const r = spawnSync(process.execPath, [repairScript, '--dsh-home=' + home, ...args], { encoding: 'utf8' })
+      let json = null
+      try { json = JSON.parse(r.stdout) } catch { /* 非 JSON 输出 */ }
+      return { code: r.status, json, stderr: r.stderr }
+    }
+    const keyA = sidA.replace(/^session-/, '')
+    const keyB = sidB.replace(/^session-/, '')
+    try {
+      const dry1 = run([])
+      check('0.4.56 dry-run 发现重复退出码=1', dry1.code === 1, 'code=' + dry1.code + ' ' + dry1.stderr)
+      check('0.4.56 dry-run 共 2 组重复', dry1.json && dry1.json.duplicateGroups === 2, JSON.stringify(dry1.json && dry1.json.summary))
+      const gA = dry1.json && dry1.json.groups.find((g) => g.sid === keyA)
+      const gB = dry1.json && dry1.json.groups.find((g) => g.sid === keyB)
+      check('0.4.56 A 组非 ambiguous', gA && gA.ambiguous === false)
+      check('0.4.56 A 权威=注册工作区 segment', gA && gA.authority && gA.authority.segment === enc(wsPath), gA && JSON.stringify(gA.authority))
+      check('0.4.56 A 冗余=旧备份 segment', gA && gA.redundant.length === 1 && gA.redundant[0].segment === enc(oldPath), gA && JSON.stringify(gA.redundant))
+      check('0.4.56 B 组 ambiguous（孤儿不自动判）', gB && gB.ambiguous === true)
+      const plan0 = run(['--plan'])
+      check('0.4.56 plan 退出码=1（重复仍在）', plan0.code === 1, 'code=' + plan0.code)
+      check('0.4.56 plan 权威 map 只含 A（B ambiguous 不进）', plan0.json && plan0.json.authorityBySid && plan0.json.authorityBySid[keyA] && !plan0.json.authorityBySid[keyB], JSON.stringify(plan0.json && plan0.json.authorityBySid))
+      const app1 = run(['--apply'])
+      check('0.4.56 apply 退出码=0', app1.code === 0, 'code=' + app1.code + ' ' + app1.stderr)
+      check('0.4.56 apply 移动 1 份', app1.json && app1.json.movedCount === 1, JSON.stringify(app1.json && app1.json.summary))
+      check('0.4.56 apply moved 状态 moved', app1.json && app1.json.moved[0] && app1.json.moved[0].status === 'moved')
+      const backupRoot = app1.json && app1.json.backupRoot
+      check('0.4.56 备份根在 home/backups 下', backupRoot && backupRoot.startsWith(join(home, 'backups')), backupRoot)
+      check('0.4.56 写 RESTORE-README', backupRoot && existsSync(join(backupRoot, 'RESTORE-README.txt')))
+      check('0.4.56 旧 segment 副本已移走', !existsSync(join(sessRoot, enc(oldPath), sidA)))
+      check('0.4.56 权威副本仍在', existsSync(join(sessRoot, enc(wsPath), sidA)))
+      check('0.4.56 ambiguous B 两份都未动', existsSync(join(sessRoot, enc(p1), sidB)) && existsSync(join(sessRoot, enc(p2), sidB)))
+      const dry2 = run([])
+      check('0.4.56 apply 后 dry-run 只剩 B 组', dry2.json && dry2.json.duplicateGroups === 1 && dry2.json.groups[0].sid === keyB && dry2.json.groups[0].ambiguous === true, JSON.stringify(dry2.json && dry2.json.summary))
+      const app2 = run(['--apply'])
+      check('0.4.56 幂等：再次 apply 移动 0 份', app2.code === 0 && app2.json && app2.json.movedCount === 0, JSON.stringify(app2.json && app2.json.summary))
+      const plan1 = run(['--plan'])
+      check('0.4.56 apply 后 plan 权威 map 为空', plan1.json && Object.keys(plan1.json.authorityBySid || {}).length === 0, JSON.stringify(plan1.json && plan1.json.authorityBySid))
+    } finally {
+      rmSync(fxRoot, { recursive: true, force: true })
+    }
   }
 }
 

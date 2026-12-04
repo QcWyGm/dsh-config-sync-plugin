@@ -1,6 +1,6 @@
 # 高级开关
 
-dsh-config-sync 的全部行为开关：8 类，46 项。
+dsh-config-sync 的全部行为开关：10 类，64 项。
 
 **唯一定义源是 [`toggles-schema.json`](../toggles-schema.json)** —— 本文档由它生成（`node tools/gen-toggles-doc.mjs`），面板那一节也由它生成。改 schema、重新生成，两边就不会漂。
 
@@ -205,6 +205,91 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 - **⚠ 风险（反着设会怎样）**：打开会把 A 机的 token 计量状态带到 B 机，B 机的 compaction 可能不触发，长会话直接 context overflow。所以默认不同步。
 - **生效位置**：`capture.ps1 会话块 / apply.ps1 会话还原`
 
+## bundle · 静态大目录分包
+
+把长期不变的超多小文件目录（如依赖/漏洞库）打成内容寻址包，日常推送只比对目录指纹，强烈提速。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `bundle.enabled` | bool | 开 | — | **随同步** |
+| `bundle.probeEnabled` | bool | 关 | — | 仅本机 |
+| `bundle.minFiles` | number | 2000 | undefined–undefined | **随同步** |
+| `bundle.targetMB` | number | 80 | undefined–undefined | **随同步** |
+| `bundle.hardMB` | number | 90 | undefined–undefined | **随同步** |
+| `bundle.autoDetect` | bool | 开 | — | **随同步** |
+| `bundle.releaseHistory` | bool | 关 | — | 仅本机 |
+| `bundle.repoCapMB` | number | 950 | undefined–undefined | 仅本机 |
+| `bundle.autoRelease` | bool | 关 | — | **随同步** |
+| `bundle.includeSlots` | list | 0 项 | — | **随同步** |
+| `bundle.excludeSlots` | list | 0 项 | — | **随同步** |
+
+### `bundle.enabled` — 启用静态大目录分包
+
+- **作用**：对候选目录走缓存索引 + 分包同步，其余目录仍逐文件。
+- **⚠ 风险（反着设会怎样）**：关掉后回到逐文件深哈希，超大目录推送会慢。
+- **生效位置**：`runtime/capture.ps1 Sync-WorkspaceCapture / runtime/apply.ps1 Sync-WorkspaceApply`
+
+### `bundle.probeEnabled` — 显示主动探测按钮
+
+- **作用**：控制「静态大目录分包」卡片上的「主动探测」按钮是否可用。默认关闭——主动扫描会遍历本机磁盘，按需在高级开关里打开。仅影响面板显示，不影响实际分包。
+- **⚠ 风险（反着设会怎样）**：打开后按钮会出现在分包卡片上；探测会遍历本机目录，大磁盘首次扫描可能耗时。
+- **生效位置**：`index.js inspect.bundleProbeEnabled / client.js BundleCard`
+
+### `bundle.minFiles` — 候选最小文件数
+
+- **作用**：目录文件数达到该值才被识别为分包候选。
+- **⚠ 风险（反着设会怎样）**：调太低会把正常配置目录误判为静态大目录。
+- **生效位置**：`runtime/dsh-bundle.ps1 Get-BundleCandidates`
+
+### `bundle.targetMB` — 单包目标大小(MB)
+
+- **作用**：分包时每片累加到该大小就封包，留余量给 Gitee 100MB 上限。
+- **⚠ 风险（反着设会怎样）**：设太大可能触及 Gitee 单文件上限导致 push 被拒。
+- **生效位置**：`runtime/dsh-bundle.ps1 New-BundlePackages`
+
+### `bundle.hardMB` — 单包硬上限(MB)
+
+- **作用**：任何包超过该大小即拒绝打包并告警；必须低于 95MB 推送硬线。
+- **⚠ 风险（反着设会怎样）**：超过推送硬线会被远端拒收。
+- **生效位置**：`runtime/dsh-bundle.ps1 New-BundlePackages`
+
+### `bundle.autoDetect` — 自动识别静态目录
+
+- **作用**：按结构特征（依赖/源码标记）+ 行为观测自动判定候选目录。
+- **⚠ 风险（反着设会怎样）**：误判常变目录为静态会导致频繁整包重传。
+- **生效位置**：`runtime/dsh-bundle.ps1 Get-BundleCandidates`
+
+### `bundle.releaseHistory` — 改写 Git 历史释放配额
+
+- **作用**：用 git filter-repo 清除旧文件 blob 真正释放 Gitee 1GB 配额。**破坏性**：会改所有 commit SHA，所有机器必须删库重克隆。
+- **⚠ 风险（反着设会怎样）**：打开会重写历史，A/B 两台机器必须删除本地仓库重新克隆，否则下次推送冲突。
+- **生效位置**：`runtime/dsh-bundle.ps1 Remove-StaleBundles / index.js`
+
+### `bundle.repoCapMB` — 仓库总量闸门(MB)
+
+- **作用**：仓库总字节超过该值即拒绝推送并提示清理旧包，低于 Gitee 1GB 上限留余量。
+- **⚠ 风险（反着设会怎样）**：设超过 1GB 会被 Gitee 直接拒收。
+- **生效位置**：`runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1`
+
+### `bundle.autoRelease` — 自动清理逐文件副本
+
+- **作用**：包打好后从工作区删除该槽的逐文件版本（Git 记录删除、可从上一 commit 回退）从而真正减少 Git 对象与仓库体积。默认关=双写并存。
+- **⚠ 风险（反着设会怎样）**：打开后，未升级到支持 bundle 的机器拉取会拿不到该目录内容；所有机器必须先升级并验证包。
+- **生效位置**：`runtime/capture.ps1 Sync-WorkspaceCapture / runtime/dsh-bundle.ps1 Sync-BundleSlot`
+
+### `bundle.includeSlots` — 强制分包目录
+
+- **作用**：填入目录槽名（一行一个），这些目录无论是否满足自动识别条件都会被分包。支持 workspace 槽（纯名）与 plugin-data、extra 分区（写 plugin-data:槽名 / extra:槽名，或不带前缀只写槽名）。
+- **⚠ 风险（反着设会怎样）**：填错名字不会生效；workspace 槽写纯名，plugin-data / extra 写 "分区:槽名" 或纯槽名。
+- **生效位置**：`runtime/dsh-bundle.ps1 Test-BundleCandidatePath / Get-BundleManifestKey`
+
+### `bundle.excludeSlots` — 排除分包目录
+
+- **作用**：填入目录槽名（一行一个），这些目录永不分包，始终逐文件同步。支持 workspace 槽（纯名）与 plugin-data、extra 分区（写 plugin-data:槽名 / extra:槽名，或不带前缀只写槽名）。
+- **⚠ 风险（反着设会怎样）**：排除大目录后推送会回到逐文件深哈希，可能变慢。
+- **生效位置**：`runtime/dsh-bundle.ps1 Test-BundleCandidatePath / Get-BundleManifestKey`
+
 ## restore · 备份还原
 
 「还原备份」能不能真把同步前的配置写回去。0.4.27 实测：一份 680 个文件的快照只还原了 21 个（3.1%），且零内容校验。这里的默认值全部是「尽量还原 + 写完逐个校验」。
@@ -220,6 +305,7 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 | `restore.mnemon` | bool | 开 | — | **随同步** |
 | `restore.rollbackToPoint` | bool | 关 | — | 仅本机 |
 | `restore.verifyAfterWrite` | bool | 开 | — | **随同步** |
+| `restore.verifyMaxFiles` | number | 5000 | 0–200000 | **随同步** |
 | `restore.settingsSelfBackup` | bool | 开 | — | **随同步** |
 | `restore.pruneBackup` | bool | 开 | — | **随同步** |
 
@@ -271,6 +357,12 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 - **⚠ 风险（反着设会怎样）**：关掉后 restore.ps1 全程零校验：旧版里 Get-FileHash / Get-NormalizedHash / SHA256 一个都没有，写坏了也 exit 0。
 - **生效位置**：`restore.ps1 校验段`
 
+### `restore.verifyMaxFiles` — 写后校验文件数上限
+
+- **作用**：还原写后逐文件 SHA256 的最大核验文件数（0=不限）。skills/presets 目录文件多时防止收尾卡住；超上限按清单顺序采样核验前 N 个，其余跳过并在统计标明 verified/skipped。
+- **⚠ 风险（反着设会怎样）**：设太小（如 100）会让校验变成采样，漏报风险上升；设 0 或极大值会在大快照上卡很久。建议 1000-10000，0=不限。
+- **生效位置**：`restore.ps1 校验段`
+
 ### `restore.settingsSelfBackup` — 设置文件写回前也备份
 
 - **作用**：settings\ 下 15 个插件设置文件在覆盖前先拷进 manual-<stamp>。
@@ -310,14 +402,14 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 
 ### `landing.contentVerifyWorkspace` — 工作区槽位逐文件哈希
 
-- **作用**：拉取落地核对时，对 `workspace\<槽>` 下的用户工作区文件也逐个算 SHA256。默认**关**：工作区常含脚本、构建产物与 DSH 运行时改写的文件，跨机换行符/本机改动会产生大量噪音 diff（故障机实测一个约 4.9 万文件的槽位报 49046 条差异），全量哈希还会让 pull 收尾卡约十分钟。关闭后工作区只核「文件是否落地」与总量计数；pull 还原本身是字节保真拷贝，缺失仍会报。
-- **⚠ 风险（反着设会怎样）**：打开后工作区文件「内容不同」会逐条进入 landing 提示（噪音大、收尾慢）；关闭则工作区内容级差异在落地自检中不可见，需要严格字节对账时再开。
+- **作用**：拉取落地核对时，对 workspace\<槽> 下的用户工作区文件也逐个算 SHA256。默认关：工作区常含脚本、构建产物与 DSH 运行时改写的文件，跨机换行符/本机改动会产生大量噪音 diff，大槽位（实测约 4.9 万文件）还会让 pull 收尾卡约十分钟；关闭后只核「文件是否落地」与总量计数。
+- **⚠ 风险（反着设会怎样）**：关闭后工作区文件「内容不同」无法在落地自检中发现（pull 还原本身是字节保真拷贝，缺失与计数仍会报）；需要严格字节对账时打开。
 - **生效位置**：`apply.ps1 Invoke-PullContentVerify`
 
 ### `landing.contentVerifyMaxFiles` — 落地核对单区文件数阈值
 
-- **作用**：单个核对区/工作区槽位的仓库文件数超过该值时，本轮降级为只核缺失、不逐文件哈希（`0` = 不限制）。默认 20000，随同步。
-- **⚠ 风险（反着设会怎样）**：调小会更早跳过哈希、pull 更快但内容覆盖下降；调大或设 0 会在大目录上耗时很久。建议 10000–50000。
+- **作用**：单个核对区/工作区槽位的仓库文件数超过该值时，本轮降级为只核缺失、不逐文件哈希（0=不限制）。
+- **⚠ 风险（反着设会怎样）**：调小会更早跳过哈希、更快但漏报内容差异；调大或设 0 会在大目录上耗时很久。建议 10000-50000。
 - **生效位置**：`apply.ps1 Invoke-PullContentVerify`
 
 ### `landing.blockOnFail` — 校验失败时阻断
@@ -325,6 +417,42 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 - **作用**：落地校验不过时让 apply.ps1 以非零码退出，让 sync.ps1 判为失败。
 - **⚠ 风险（反着设会怎样）**：默认只提示不阻断：阻断会让「一处不一致」挡住整次拉取，DSH 可能停在半落地状态。要求两机完全一致时可以打开。
 - **生效位置**：`apply.ps1 Test-PullLanding`
+
+## sessions · 会话重复防护
+
+同一 session id 跨多个工作区目录（segment）重复，会让 DSH 工作区服务启动失败、会话管理插件不加载，面板表现为 Unexpected end of JSON input、左下角工作区/会话为空。这一组控制拉取落地检测、推送采集去重与还原写入策略；存量重复的备份隔离默认在面板手动执行（移动到 backups、可回滚），不自动删除数据。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `sessions.duplicateDetect` | bool | 开 | — | **随同步** |
+| `sessions.captureDedup` | bool | 开 | — | **随同步** |
+| `sessions.applyCanonicalOnly` | bool | 关 | — | **随同步** |
+| `sessions.autoRepairDuplicates` | bool | 关 | — | **随同步** |
+
+### `sessions.duplicateDetect` — 拉取后检测会话重复
+
+- **作用**：pull/还原会话后只读扫描 <home>\sessions 下同一 session id 是否跨多个 segment 重复，结果写进 pull-landing-check.json 与同步提示；只告警、不自动移动。
+- **⚠ 风险（反着设会怎样）**：关闭后拉取落地不再提示重复；已存在的重复仍可能导致 DSH 启动失败，需在面板「会话重复与工作区健康」卡手动检测修复。
+- **生效位置**：`apply.ps1 Sync-ConversationApply`
+
+### `sessions.captureDedup` — 推送采集按会话去重
+
+- **作用**：capture 采集 conversations 时，同一 session id 只从权威 segment（注册表归属或首帧 cwd 匹配的工作区目录）入库，避免把跨目录的多份副本都同步到仓库、再在另一台机还原出重复。
+- **⚠ 风险（反着设会怎样）**：关闭后同一 sid 的多个目录副本都会被采集，跨机还原可能重新产生重复。
+- **生效位置**：`capture.ps1 Sync-ConversationCapture`
+
+### `sessions.applyCanonicalOnly` — 还原只写本机权威目录
+
+- **作用**：pull 还原会话时，对无法映射到本机注册工作区的透传/孤儿目录跳过铺入（默认关：保留旧行为，避免误伤 im 转发等有意透传目录）。开启可减少跨机/路径迁移产生的孤儿 segment。
+- **⚠ 风险（反着设会怎样）**：开启后无法重定位的历史会话目录不会还原到本机（内容仍在仓库，关闭后重新拉取即可）；im 等特殊透传目录不受影响。
+- **生效位置**：`apply.ps1 Sync-ConversationApply`
+
+### `sessions.autoRepairDuplicates` — 拉取后自动备份隔离重复副本
+
+- **作用**：默认关：检测到重复只告警，由面板「会话重复与工作区健康」卡手动一键备份隔离（移动到 backups、可回滚）。开启后 apply/post-exit 在 DSH 退出状态下自动把非权威副本移动到 backups。
+- **⚠ 风险（反着设会怎样）**：自动移动虽只备份不删除，但会改变本机会话目录布局；DSH 运行时移动可能遇到文件占用，建议保持默认关、人工确认后修复。
+- **生效位置**：`apply.ps1 / post-exit.ps1`
 
 ## notices · 提示与摘要
 
@@ -441,8 +569,6 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 | `limits.truncationNotice` | **开** | 枚举到上限时至少留一条 skipped 提示，而不是静默。 |
 | `landing.contentVerify` | **开** | 拉取后逐文件比哈希。没有它，落地阶段丢内容完全不可见。 |
 | `landing.countCompare` | **开** | 按区比文件数。没有它，一个目录少一半文件看不出来。 |
-| `landing.contentVerifyWorkspace` | **关** | 工作区槽位默认不逐文件哈希，避免大工作区假 diff 与 pull 卡顿；需要字节对账再开。 |
-| `landing.contentVerifyMaxFiles` | **20000** | 单区/槽位超阈值降级为只核缺失，0=不限。 |
 | `landing.blockOnFail` | **开**（可选） | 校验不过直接让拉取失败，而不只是警告。宁可拉取失败也不要半落地时选它。 |
 | `restore.verifyAfterWrite` | **开** | 每个还原的文件都与快照比 SHA256。 |
 | `safety.fingerprintFull` | **开** | 大文件整份算指纹；否则中间段改动被判「没变」。 |
@@ -465,8 +591,8 @@ A 机                                        仓库                             
                                                                      → 仅本机项原样保留
 ```
 
-- 仓库那份写的是 **37 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。
-- 导入时只合并这 37 个 id；9 个仅本机 id 保持本机原值。
+- 仓库那份写的是 **52 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。
+- 导入时只合并这 52 个 id；12 个仅本机 id 保持本机原值。
 - 仓库文件缺失或损坏时直接忽略，本机保持自己的值。
 
 ## 重新生成

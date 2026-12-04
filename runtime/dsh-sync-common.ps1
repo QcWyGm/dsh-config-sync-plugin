@@ -1196,6 +1196,12 @@ $SyncToggleDefaults = [ordered]@{
   # 避免大工作区在 pull 收尾跑十几分钟全量哈希（故障机实测 63115 文件 / 约 10 分钟 / 49046 条噪音 diff）。
   'landing.contentVerifyMaxFiles' = 20000
   'landing.blockOnFail'           = $false
+  # 0.4.56：会话 ID 跨 segment 重复防护。检测与采集去重默认开；孤儿目录还原、自动移动存量默认关，
+  # 存量重复的备份隔离走面板「会话重复与工作区健康」卡手动执行（可回滚）。
+  'sessions.duplicateDetect'      = $true
+  'sessions.captureDedup'         = $true
+  'sessions.applyCanonicalOnly'   = $false
+  'sessions.autoRepairDuplicates' = $false
   'notices.emitSkipped'           = $true
   'notices.summaryIncludeLanding' = $true
   'notices.maxPerGroup'           = 5
@@ -1369,6 +1375,7 @@ $SyncToggleSyncIds = @(
   'mirror.mnemonRuntime', 'mirror.mnemonDocuments', 'mirror.mnemonSkills', 'mirror.mnemonMarket',
   'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup',
   'landing.contentVerify', 'landing.countCompare', 'landing.contentVerifyWorkspace', 'landing.contentVerifyMaxFiles',
+  'sessions.duplicateDetect', 'sessions.captureDedup', 'sessions.applyCanonicalOnly', 'sessions.autoRepairDuplicates',
   'notices.emitSkipped', 'notices.summaryIncludeLanding', 'notices.maxPerGroup',
   'bundle.enabled', 'bundle.includeSlots', 'bundle.excludeSlots', 'bundle.autoRelease', 'bundle.minFiles', 'bundle.targetMB', 'bundle.hardMB', 'bundle.autoDetect'
   'safety.conflictBackupHash', 'safety.fingerprintFull'

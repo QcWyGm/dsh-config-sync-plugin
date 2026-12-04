@@ -433,6 +433,17 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.56 会话 ID 跨目录重复检测/备份隔离 + 采集去重（本次更新）
+
+故障机 PC-202506211140 左下角「工作区/会话为空」、插件市场一直「正在加载插件目录」、dsh-session-manager 启用失败，根因是**同一个 session id 同时存在于多个工作区目录（segment）**：工作区路径迁移（旧 `D:\Backup\Documents\...` 与新 `C:\Users\...`）遗留的旧副本与新副本并存，DSH 的 dsh-workspace 启动扫描到重复 session 后整表 failed、workspaceRegistry 缺失，依赖它的 dsh-session-manager 等插件全部 pending，`/session-manager/api/workspaces` 返回 404 空 body（前端即 Unexpected end of JSON input）。0.4.55 已覆盖「工作区路径重复」与会话 cwd/seq 护栏，但缺「同 sid 跨 segment 物理重复」的检测与预防。本版补齐：
+
+1. **只读检测 + 面板一键备份隔离（存量修复，默认不自动移动）**：新增 `tools/repair-session-duplicates.mjs`（dry-run / `--plan` / `--apply`），按「工作区注册表归属 + 首帧 cwd 匹配 + segment 编码」给每个重复 sid 评权威副本，无法判定的孤儿组标 ambiguous 跳过；`--apply` 只把非权威副本**移动**到 `~\.dsh\backups\session-dup-<时间戳>\`（同盘 rename，失败回退复制+删除，写 RESTORE-README，可回滚、不删除），幂等。面板概览新增「会话重复与工作区健康」卡（`/config-sync/session-health`，GET 只读 / POST `{fix:true}` 备份隔离），展示重复组、权威与将隔离副本，二次确认后执行并提示完全退出重启。
+2. **拉取落地只读告警（apply 侧）**：`sessions.duplicateDetect`（默认**开**，随同步）——pull/还原会话后自动跑 dry-run，发现重复写 `session-dup-check.json` 与同步 landing 提示（只告警、不移动）；`sessions.autoRepairDuplicates`（默认**关**，随同步）——显式开启后 apply/post-exit 才在 DSH 退出状态下自动备份隔离（默认保守，避免运行中文件占用与误移动）。
+3. **推送采集按 sid 去重（capture 侧，写入侧预防）**：`sessions.captureDedup`（默认**开**，随同步）——capture 前先取 `--plan` 权威表，镜像会话文件时同一 sid 只从权威 segment 采集，避免把跨目录多份副本推到仓库、再在另一台机还原出重复；取不到计划时降级为旧行为全量采集，不阻断推送。
+4. **还原保守钩子（可选）**：`sessions.applyCanonicalOnly`（默认**关**，随同步）——开启后 pull 还原跳过无法映射到本机注册工作区的孤儿 segment（仅拦 `--ws-<id>--` 失配与旧盘符路径式目录，`--im-forward-confirm--` 等特殊透传名放行）；默认关以保持旧行为、避免误伤有意透传目录。
+
+同步语义：conversations 仍跨机同步，仅在采集/落地两侧按权威去重与告警；存量重复默认人工确认后备份隔离，不自动删数据、不阻断重启。实测：node --check、selftest（新增 19 项 repair 夹具：检测/权威评分/ambiguous/plan/apply 备份/幂等，含端到端 capture→apply）、clientcheck（新增会话健康卡断言）全绿。
+
 ### 0.4.55 pull 落地核对提速 + 第三方插件 API 运行时探测（本次更新）
 
 故障机 PC-202506211140 拉取在「自检」后卡住约 10 分钟：定位为落地内容核对 `Invoke-PullContentVerify` 对 63115 个文件双端全量 SHA256（其中 workspace/DSH破甲 槽位约 4.9 万文件、49046 条噪音 diff），且循环无进度输出。本版两项提速 + 一项自助诊断：

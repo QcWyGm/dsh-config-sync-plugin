@@ -54,6 +54,8 @@ const ROUTE_AUTO_EXIT = '/config-sync/auto-exit'
 const ROUTE_BUNDLE_PROBE = '/config-sync/bundle-probe'
 // 0.4.54：profile 依赖层诊断/修复（跨机同步后 API 空响应兜底），GET 只读 / POST {fix:true} 修复
 const ROUTE_REPAIR_DEPS = '/config-sync/repair-deps'
+// 0.4.56：会话 ID 跨 project segment 重复检测/备份隔离（GET 只读 dry-run；POST {fix:true} 备份隔离非权威副本）
+const ROUTE_SESSION_HEALTH = '/config-sync/session-health'
 const SETTINGS_NAME = 'dsh-config-sync.json'
 /** 本插件自己的安装目录（插件根，含 runtime\ 与 index.js）—— 插件备份还原时的目标。 */
 const PLUGIN_ROOT = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]+$/, '')
@@ -4300,10 +4302,10 @@ function resolveBundledNode(appRoot) {
   return process.execPath
 }
 
-function runRepairProfileScript({ nodeExe, script, fix, dshHome, appRoot }) {
+function runRepairProfileScript({ nodeExe, script, fix, fixArg = '--fix', dshHome, appRoot }) {
   return new Promise((resolve) => {
     const args = [script]
-    if (fix) args.push('--fix')
+    if (fix) args.push(fixArg)
     if (dshHome) args.push('--dsh-home=' + dshHome)
     if (appRoot) args.push('--app-root=' + appRoot)
     let child
@@ -4350,6 +4352,47 @@ async function handleRepairDeps(req, res, config) {
       code: r.code,
       healthy: r.code === 0,
       fix,
+      output: r.output || '',
+      error: r.error || '',
+      dshHome,
+      appRoot,
+      nodeExe,
+    })
+  } catch (error) {
+    sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
+// 0.4.56：会话 ID 跨 segment 重复检测/修复。
+// 根因：同一 session id 出现在多个 project 目录时 dsh-workspace 启动失败（duplicate JSONL session id），
+// workspaceRegistry 缺失 → dsh-session-manager 等插件 pending → 路由 404 空 body → 前端 Unexpected end of JSON input。
+// GET 跑 dry-run（只读）；POST {fix:true} 跑 --apply，把非权威副本移动到 <home>\backups\session-dup-<ts>\（不删除、可回滚）。
+async function handleSessionHealth(req, res, config) {
+  if (req.method !== 'GET' && req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'GET/POST only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  let fix = false
+  if (req.method === 'POST') {
+    try {
+      const raw = await readBody(req)
+      const body = raw.trim() ? JSON.parse(raw) : {}
+      fix = body.fix === true
+    } catch { sendJson(res, 400, { ok: false, error: '请求体不是合法 JSON' }); return }
+  }
+  try {
+    const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+    const appRoot = config?.appRoot || process.env.DSH_APP_ROOT || ''
+    const script = join(PLUGIN_ROOT, 'tools', 'repair-session-duplicates.mjs')
+    if (!existsSync(script)) { sendJson(res, 500, { ok: false, error: 'repair-session-duplicates.mjs 缺失（插件包不完整，请重新安装 0.4.56+）' }); return }
+    const nodeExe = resolveBundledNode(appRoot)
+    const r = await runRepairProfileScript({ nodeExe, script, fix, fixArg: '--apply', dshHome, appRoot })
+    let report = null
+    try { report = r.output ? JSON.parse(r.output) : null } catch { report = null }
+    // 退出码：0 无重复/全部成功；1 dry-run 发现重复或 apply 部分失败（诊断结果，HTTP 仍 200）；2/-1 环境/启动错误
+    sendJson(res, 200, {
+      ok: r.code !== 2 && r.code !== -1,
+      code: r.code,
+      fix,
+      report,
       output: r.output || '',
       error: r.error || '',
       dshHome,
@@ -5691,6 +5734,12 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: ROUTE_REPAIR_DEPS,
         handler: withLang(handleRepairDeps),
+      }))
+      // 0.4.56：会话 ID 跨 segment 重复检测/备份隔离（GET 只读 / POST 修复）
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_SESSION_HEALTH,
+        handler: withLang(handleSessionHealth),
       }))
       scoped.effect(() => scoped.webServer.register({
         kind: 'exact',

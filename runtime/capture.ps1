@@ -465,6 +465,40 @@ function Sync-ConversationCapture {
   $dirRemap = @{}      # 本机编码目录名 → 仓库稳定目录名
   $cwdToken = @{}      # 仓库稳定目录名 → 归一后的 cwd 占位符（让仓库内容与机器无关）
   $skipSessDirs = @{}  # 被“同步内容”取消勾选的工作区目录名（其会话不抓、也不入库）
+  # 0.4.56 sessions.captureDedup（默认开）：采集前让 repair 脚本给出「同一 sid 的权威 segment/sidDir」，
+  # 镜像时跳过非权威副本，避免把跨目录的多份会话都推到仓库、再在另一台机还原出重复。
+  # 取不到计划（无 Node/脚本缺失/执行失败）时降级为旧行为全量采集，绝不阻断 capture。
+  $authBySid = @{}
+  $nDedupSkip = 0
+  $captureDedup = $true
+  try { $captureDedup = [bool](Test-SyncToggle $T 'sessions.captureDedup') } catch { $captureDedup = $true }
+  if ($captureDedup) {
+    $dupScript = Join-Path $PSScriptRoot '..\tools\repair-session-duplicates.mjs'
+    if (-not (Test-Path -LiteralPath $dupScript)) { $dupScript = Join-Path $RepoRoot 'tools\repair-session-duplicates.mjs' }
+    if (-not (Test-Path -LiteralPath $dupScript)) { $dupScript = Join-Path $PSScriptRoot 'tools\repair-session-duplicates.mjs' }
+    $dupRunner = Get-HostNodeRunner $AppRoot
+    if ($dupRunner -and (Test-Path -LiteralPath $dupScript)) {
+      $planOut = Join-Path $env:TEMP ('dsh-session-plan-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+      $planOldNode = $env:ELECTRON_RUN_AS_NODE
+      try {
+        if ($dupRunner.Electron) { $env:ELECTRON_RUN_AS_NODE = '1' } else { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+        # --plan 发现重复时退出码=1（诊断正常），结果仍写入 --out
+        & $dupRunner.Exe $dupScript --dsh-home=$DshHome --plan --out=$planOut | Out-Null
+        if (Test-Path -LiteralPath $planOut) {
+          $plan = ([IO.File]::ReadAllText($planOut) | ConvertFrom-Json)
+          if ($plan -and $plan.authorityBySid) {
+            foreach ($p in $plan.authorityBySid.PSObject.Properties) { $authBySid[[string]$p.Name] = $p.Value }
+          }
+        }
+      } catch {
+        Warn ('会话采集去重计划获取失败（本次按旧行为全量采集）：{0}' -f $_.Exception.Message)
+        $authBySid = @{}
+      } finally {
+        if ($null -eq $planOldNode) { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $planOldNode }
+        Remove-Item -LiteralPath $planOut -Force -ErrorAction SilentlyContinue
+      }
+    }
+  }
   if (Test-Path -LiteralPath $sessSrc) {
     foreach ($d in @(Get-ChildItem -LiteralPath $sessSrc -Directory -Force | Sort-Object Name)) {
       if (Test-DefaultWorkspaceDir $d.Name) {
@@ -566,6 +600,7 @@ function Sync-ConversationCapture {
       $rel = Get-RelPath $b.Src $f.FullName
       if (-not $rel) { continue }
       $parts = @($rel -split '\\')
+      $localSeg = [string]$parts[0]   # 改写前的本机 segment 名，供 captureDedup 与 plan.authority.segment 比较
       # 默认工作区的「会话」现在也要入库（资料仍不同步）：它在 dirRemap 里已映射成稳定名
       # --default-workspace--，下面会随 Remap 一起改写。只有非 Remap 块仍按原名跳过默认工作区
       # （那些块按 sessionId/hash 平铺，通常也不会出现这种目录名，纯属兜底）。
@@ -573,6 +608,17 @@ function Sync-ConversationCapture {
       # 该工作区的会话被取消勾选：整块不抓（目录名保持本机编码，绝不能原样入库）
       if ($b.Remap -and $skipSessDirs.ContainsKey($parts[0])) { $blockedDirs[$parts[0]] = $true; continue }
       if ($b.Remap -and $dirRemap.ContainsKey($parts[0])) { $parts[0] = $dirRemap[$parts[0]] }
+      # 0.4.56 sessions.captureDedup：同一 sid 跨 segment 时只采权威副本（plan 由 repair 脚本给出）
+      if ($b.Remap -and $b.Dst -eq 'sessions' -and $authBySid.Count -gt 0 -and $parts.Count -ge 2) {
+        $sidDir = [string]$parts[1]
+        if ($sidDir -like 'session-*') {
+          $sidKey = ($sidDir -replace '^session-', '').ToLowerInvariant()
+          if ($authBySid.ContainsKey($sidKey)) {
+            $auth = $authBySid[$sidKey]
+            if ([string]$auth.segment -ne $localSeg -or [string]$auth.sidDir -ne $sidDir) { $nDedupSkip++; continue }
+          }
+        }
+      }
       $rel = ($parts -join '\')
       $srcRels[$rel] = $f
     }
@@ -647,6 +693,10 @@ function Sync-ConversationCapture {
         $nDel++
       }
     }
+  }
+  if ($nDedupSkip -gt 0) {
+    Ok ('会话采集去重：跳过 {0} 个非权威副本文件（同一 session id 只从权威工作区目录采集）' -f $nDedupSkip)
+    Add-SyncNotice -Kind 'skipped' -Path 'sessions/capture-dedup' -Reason ('采集时按权威副本去重，跳过 ' + $nDedupSkip + ' 个跨目录重复会话文件；本机存量副本可在面板「会话重复与工作区健康」卡备份隔离。')
   }
   # 4) billion-context 压缩状态：DSH 原生 compaction 被 bili 接管后，真正的压缩记录在 bili 自己的
   #    SQLite 里（不在 .dsh 下）。只带会话日志、不带这份状态，另一台机器会把未压缩的全量 surface

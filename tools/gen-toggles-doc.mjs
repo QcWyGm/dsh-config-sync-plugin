@@ -3,7 +3,7 @@
  *
  *   node tools/gen-toggles-doc.mjs
  *
- * 为什么用生成而不是手写：46 项 × 说明 + 后果，手抄必然和 schema 漂移。
+ * 为什么用生成而不是手写：64 项 × 说明 + 后果，手抄必然和 schema 漂移。
  * schema 改了就跑一次，文档里每一项的标签、说明、后果、默认值、是否随同步全部跟着变。
  * 手写的部分只有每类前面的「这一组为什么重要」和文档头尾的导读，都在本文件里。
  */
@@ -35,6 +35,10 @@ const CAT_INTRO = {
     zh: '拉取写完之后，核对「仓库里的」和「本机落地的」是不是真的一样。0.4.27 只验 7 条结构，一个字节都不验 —— 文件少了一半也照样报成功。',
     en: 'After a pull, check that what landed locally really matches the repo. 0.4.27 verified 7 structural rules and not a single byte — losing half the files still reported success.',
   },
+  sessions: {
+    zh: '同一 session id 跨多个工作区目录（segment）重复，会让 DSH 工作区服务启动失败、会话管理插件不加载，面板表现为 Unexpected end of JSON input、左下角工作区/会话为空。这一组控制拉取落地检测、推送采集去重与还原写入策略；存量重复的备份隔离默认在面板手动执行（移动到 backups、可回滚），不自动删除数据。',
+    en: 'The same session id across multiple workspace segments fails DSH\'s workspace service and leaves the panel empty with "Unexpected end of JSON input". These switches control pull landing detection, push capture dedup and restore write strategy; isolating existing duplicates defaults to a manual, reversible panel action (move to backups), never automatic deletion.',
+  },
   notices: {
     zh: '哪些问题会被记下来、会不会显示出来。0.4.27 的 skipped 一类从来没有人发射，一行摘要还漏了 landing —— 所以「有东西没同步」这件事根本不会出现在窗口里。',
     en: 'Which problems get recorded and shown. Nothing ever emitted the skipped kind in 0.4.27 and the one-line summary dropped landing — so "something did not sync" never surfaced.',
@@ -61,7 +65,7 @@ function build(en) {
     ? {
       title: 'Advanced toggles',
       lead: [
-        'Every behaviour switch of dsh-config-sync in one place: 8 groups, 46 toggles.',
+        'Every behaviour switch of dsh-config-sync in one place: 10 groups, 64 toggles.',
         '',
         '**The definition source is [`toggles-schema.json`](../toggles-schema.json)** — this document is generated from it (`node tools/gen-toggles-doc.mjs`), and so is the panel section. Change the schema, regenerate, and both stay in step.',
         '',
@@ -130,8 +134,8 @@ function build(en) {
         '                                                                     → local-only items untouched',
         '```',
         '',
-        '- The repo file holds **all 37 synced values** (not a diff): a diff merged onto another machine\'s defaults computes the wrong result.',
-        '- On import only the 37 synced ids are merged; the 9 local-only ids keep whatever this machine had.',
+        '- The repo file holds **all 52 synced values** (not a diff): a diff merged onto another machine\'s defaults computes the wrong result.',
+        '- On import only the 52 synced ids are merged; the 12 local-only ids keep whatever this machine had.',
         '- A repo file that is missing or corrupt is ignored — the machine keeps its own values.',
       ],
       foot: [
@@ -147,7 +151,7 @@ function build(en) {
     : {
       title: '高级开关',
       lead: [
-        'dsh-config-sync 的全部行为开关：8 类，46 项。',
+        'dsh-config-sync 的全部行为开关：10 类，64 项。',
         '',
         '**唯一定义源是 [`toggles-schema.json`](../toggles-schema.json)** —— 本文档由它生成（`node tools/gen-toggles-doc.mjs`），面板那一节也由它生成。改 schema、重新生成，两边就不会漂。',
         '',
@@ -216,8 +220,8 @@ function build(en) {
         '                                                                     → 仅本机项原样保留',
         '```',
         '',
-        '- 仓库那份写的是 **37 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。',
-        '- 导入时只合并这 37 个 id；9 个仅本机 id 保持本机原值。',
+        '- 仓库那份写的是 **52 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。',
+        '- 导入时只合并这 52 个 id；12 个仅本机 id 保持本机原值。',
         '- 仓库文件缺失或损坏时直接忽略，本机保持自己的值。',
       ],
       foot: [

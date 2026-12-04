@@ -776,6 +776,67 @@
       ]
     },
     {
+      "id": "sessions",
+      "titleZh": "会话重复防护",
+      "titleEn": "Session duplicate protection",
+      "descZh": "同一 session id 跨多个工作区目录（segment）重复会让 DSH 工作区服务启动失败、会话管理插件不加载，表现为面板「Unexpected end of JSON input」、左下角工作区/会话为空。这一组控制拉取落地检测、推送采集去重与还原写入策略；存量重复的备份隔离默认走面板手动按钮（可回滚）。",
+      "descEn": "When the same session id exists in multiple project segments, DSH's workspace service fails to start and the session-manager plugin never loads, showing \"Unexpected end of JSON input\" with an empty workspace/session panel. These switches control pull landing detection, push capture dedup and restore write strategy; isolating existing duplicates defaults to a manual panel button (reversible).",
+      "toggles": [
+        {
+          "id": "sessions.duplicateDetect",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "拉取后检测会话重复",
+          "labelEn": "Detect session duplicates after pull",
+          "descZh": "pull/还原会话后只读扫描 <home>\\sessions 下同一 session id 是否跨多个 segment 重复，结果写进 pull-landing-check.json 与同步提示；只告警、不自动移动。",
+          "descEn": "After pull/restore, read-only scan <home>\\sessions for the same session id across multiple segments; record into pull-landing-check.json and sync notices. Warn only, never move automatically.",
+          "riskZh": "关闭后拉取落地不再提示重复；已存在的重复仍可能导致 DSH 启动失败，需在面板「会话重复与工作区健康」卡手动检测修复。",
+          "riskEn": "Off suppresses landing warnings; existing duplicates can still fail DSH startup — use the Session duplicates card in the panel to detect and fix manually.",
+          "wired": "apply.ps1 Sync-ConversationApply"
+        },
+        {
+          "id": "sessions.captureDedup",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "推送采集按会话去重",
+          "labelEn": "Dedup sessions on capture",
+          "descZh": "capture 采集 conversations 时，同一 session id 只从权威 segment（注册表归属或首帧 cwd 匹配的工作区目录）入库，避免把跨目录的多份副本都同步到仓库、再在另一台机还原出重复。",
+          "descEn": "During capture, store each session id from only its authoritative segment (registry ownership or first-frame cwd match), so multiple on-disk copies are not all pushed and later restored as duplicates on another machine.",
+          "riskZh": "关闭后同一 sid 的多个目录副本都会被采集，跨机还原可能重新产生重复。",
+          "riskEn": "Off captures every segment copy of a sid; cross-machine restore may reintroduce duplicates.",
+          "wired": "capture.ps1 Sync-ConversationCapture"
+        },
+        {
+          "id": "sessions.applyCanonicalOnly",
+          "type": "bool",
+          "default": false,
+          "sync": true,
+          "labelZh": "还原只写本机权威目录",
+          "labelEn": "Restore only to local canonical segments",
+          "descZh": "pull 还原会话时，对无法映射到本机注册工作区的透传/孤儿目录跳过铺入（默认关：保留旧行为，避免误伤 im 转发等有意透传目录）。开启可减少跨机/路径迁移产生的孤儿 segment。",
+          "descEn": "During pull restore, skip passthrough/orphan segments that cannot map to a local registered workspace (off by default to preserve old behavior and avoid dropping intentional passthrough dirs such as im-forward). Turning on reduces orphan segments after cross-machine/path migration.",
+          "riskZh": "开启后无法重定位的历史会话目录不会还原到本机（内容仍在仓库，关闭后重新拉取即可）；im 等特殊透传目录不受影响。",
+          "riskEn": "On, non-relocatable legacy session folders are not restored locally (still in the repo; pull again after turning off); special passthrough dirs such as im are unaffected.",
+          "wired": "apply.ps1 Sync-ConversationApply"
+        },
+        {
+          "id": "sessions.autoRepairDuplicates",
+          "type": "bool",
+          "default": false,
+          "sync": true,
+          "labelZh": "拉取后自动备份隔离重复副本",
+          "labelEn": "Auto-isolate duplicate copies after pull",
+          "descZh": "默认关：检测到重复只告警，由面板「会话重复与工作区健康」卡手动一键备份隔离（移动到 backups、可回滚）。开启后 apply/post-exit 在 DSH 退出状态下自动把非权威副本移动到 backups。",
+          "descEn": "Off by default: duplicates only warn and the panel Session duplicates card isolates them manually (moved to backups, reversible). On, apply/post-exit auto-moves non-authoritative copies to backups while DSH is stopped.",
+          "riskZh": "自动移动虽只备份不删除，但会改变本机会话目录布局；DSH 运行时移动可能遇到文件占用，建议保持默认关、人工确认后修复。",
+          "riskEn": "Auto-move is backup-only (never delete), but it changes the local session layout and may hit file locks while DSH runs; keep off by default and repair manually after review.",
+          "wired": "apply.ps1 / post-exit.ps1"
+        }
+      ]
+    },
+    {
       "id": "notices",
       "titleZh": "提示与摘要",
       "titleEn": "Notices & summary",

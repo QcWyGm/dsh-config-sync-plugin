@@ -362,6 +362,17 @@ check('修复卡：GET 诊断 + POST fix 调 /config-sync/repair-deps',
   && source.includes("M('一键修复（含 pnpm install）', 'Fix now (pnpm install)')"),
   '修复卡路由/按钮/POST 不全')
 
+// ---- 0.4.56 会话 ID 跨 segment 重复检测/备份隔离（dsh-workspace failed 根因）----
+check('会话健康卡：有 SessionHealthCard 组件、挂载与 callSessionHealth',
+  source.includes('function SessionHealthCard(props)')
+  && source.includes('h(SessionHealthCard, {})')
+  && source.includes('async function callSessionHealth(payload)'),
+  '缺 SessionHealthCard / callSessionHealth / 组件挂载')
+check('会话健康卡：GET 只读检测 + POST fix 调 /config-sync/session-health',
+  source.includes("fetch('/config-sync/session-health'")
+  && source.includes("callSessionHealth({ fix: true })"),
+  '缺 session-health 调用')
+
 // ---- 0.4.55 第三方插件 API 运行时只读探测（Unexpected end of JSON input 自助定位）----
 check('探测卡：有 probePluginApi 与 session-manager 端点',
   source.includes('async function probePluginApi()')

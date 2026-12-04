@@ -639,6 +639,9 @@ function Sync-ConversationApply {
   $cwdMap = @{}
   $skipConvDirs = @{}   # 被“同步内容”取消勾选的工作区会话目录（不铺回本机）
   $imLocal = Join-Path $DshHome 'im'
+  # 0.4.56 sessions.applyCanonicalOnly（默认关）：开启后跳过无法重定位到本机注册工作区的孤儿 segment
+  $applyCanonicalOnly = $false
+  try { $applyCanonicalOnly = [bool](Test-SyncToggle (Get-SyncToggles $DshHome) 'sessions.applyCanonicalOnly') } catch { $applyCanonicalOnly = $false }
   if (Test-Path -LiteralPath $indexPath) {
     $idx = Get-Content -LiteralPath $indexPath -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($e in @($idx.entries)) {
@@ -784,7 +787,7 @@ function Sync-ConversationApply {
     # 这里跳过同步，让 DSH 启动时从 session log 重建（基于 B 机实际模型配置）。
     @{ Repo = 'vision_router_session_policy'; Dst = (Join-Path $DshHome 'storages\vision_router_session_policy\policies');  Remap = $false }
   )
-  $nAdd = 0; $nBk = 0
+  $nAdd = 0; $nBk = 0; $nSkipOrphan = 0
   # 会话日志不能整文件覆盖：本机可能比仓库更新（本机后面又追加了事件），仓库也可能带着
   # 另一条 lineage。直接覆盖会让一方的事件整段消失或首尾拼接，DSH 启动时报 "seq gap"。
   # 这里先攒成批量任务，交给 seq 护栏对账后再写。
@@ -806,6 +809,18 @@ function Sync-ConversationApply {
         if ((Test-DefaultWorkspaceDir $parts[0]) -and -not $dirMap.ContainsKey($parts[0])) { continue }
         # 该工作区的会话被取消勾选：不铺回本机（否则等于把未勾选的内容写回来了）
         if (-not $dirMap.ContainsKey($parts[0]) -and $skipConvDirs.ContainsKey($parts[0])) { continue }
+        # 0.4.56 sessions.applyCanonicalOnly（默认关）：开启后，映射后仍为原名（无法重定位）的
+        # 孤儿 segment 不铺回；仅拦「--ws-<id>-- 对应不到本机工作区」与「旧盘符路径式目录」，
+        # im 等特殊透传名（如 --im-forward-confirm--）不匹配、保持放行，避免误伤有意透传。
+        if ($applyCanonicalOnly) {
+          $seg0 = [string]$parts[0]
+          $remapped = $dirMap.ContainsKey($seg0) -and ([string]$dirMap[$seg0] -ne $seg0)
+          if (-not $remapped) {
+            $looksOrphanWs = $seg0 -match '^--ws-[A-Za-z0-9_.-]+--$'
+            $looksLegacyPath = $seg0 -match '^--[A-Za-z]-[A-Za-z0-9]'
+            if ($looksOrphanWs -or $looksLegacyPath) { $nSkipOrphan++; continue }
+          }
+        }
         if ($dirMap.ContainsKey($parts[0])) { $parts[0] = $dirMap[$parts[0]] }
         $dstRel = ($parts -join '\')
       } else {
@@ -906,6 +921,55 @@ function Sync-ConversationApply {
       Warn ('没找到可用于修正会话头部的执行器（Node / 客户端 Electron 都没找到，AppRoot={0}），本次未修正' -f $AppRoot)
     }
   }
+  # 4b) 0.4.56 会话 ID 跨 segment 重复检测（默认只读）。同一 sid 跨多个工作区目录会让 DSH
+  #     工作区服务启动失败、会话管理插件不加载（面板 Unexpected end of JSON input、左下角为空）。
+  #     默认只告警 + 写本机 session-dup-check.json；存量副本的备份隔离走面板手动按钮（可回滚）。
+  $dupDetect = $true; $dupAutoRepair = $false
+  try {
+    $dupToggles = Get-SyncToggles $DshHome
+    $dupDetect = [bool](Test-SyncToggle $dupToggles 'sessions.duplicateDetect')
+    $dupAutoRepair = [bool](Test-SyncToggle $dupToggles 'sessions.autoRepairDuplicates')
+  } catch { }
+  if ($dupDetect) {
+    $dupScript = Join-Path $PSScriptRoot '..\tools\repair-session-duplicates.mjs'
+    if (-not (Test-Path -LiteralPath $dupScript)) { $dupScript = Join-Path $RepoRoot 'tools\repair-session-duplicates.mjs' }
+    if (-not (Test-Path -LiteralPath $dupScript)) { $dupScript = Join-Path $PSScriptRoot 'tools\repair-session-duplicates.mjs' }
+    if ($nodeRunner -and (Test-Path -LiteralPath $dupScript)) {
+      $dupOut = Join-Path $env:TEMP ('dsh-session-dup-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+      $dupOldNode = $env:ELECTRON_RUN_AS_NODE
+      try {
+        if ($nodeRunner.Electron) { $env:ELECTRON_RUN_AS_NODE = '1' } else { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+        # dry-run 发现重复时退出码=1（诊断正常），不当失败；结果以 --out JSON 为准
+        & $nodeRunner.Exe $dupScript --dsh-home=$DshHome --out=$dupOut | Out-Null
+        if (Test-Path -LiteralPath $dupOut) {
+          $dupReport = ([IO.File]::ReadAllText($dupOut) | ConvertFrom-Json)
+          if ($dupReport -and [int]$dupReport.duplicateGroups -gt 0) {
+            $dupMsg = '发现 {0} 组重复、{1} 份冗余副本、{2} 组无法自动判定' -f [int]$dupReport.duplicateGroups, [int]$dupReport.redundantCopies, [int]$dupReport.ambiguousGroups
+            Warn ('会话重复检测：{0}' -f $dupMsg)
+            Add-SyncNotice -Kind 'landing' -Path 'sessions/duplicate' -Reason ($dupMsg + '。可在面板「会话重复与工作区健康」卡一键备份隔离（移动到 backups、可回滚），或运行 tools\repair-session-duplicates.mjs --apply。')
+            try { [IO.File]::WriteAllText((Join-Path $DshHome 'session-dup-check.json'), ($dupReport | ConvertTo-Json -Depth 8), (New-Object Text.UTF8Encoding($false))) } catch { }
+            if ($dupAutoRepair) {
+              # 显式开启自动隔离（默认关）：只移动到 backups、不删除；DSH 运行中占用失败的文件记入 errors，不致命
+              $dupFixOut = Join-Path $env:TEMP ('dsh-session-dup-fix-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+              & $nodeRunner.Exe $dupScript --dsh-home=$DshHome --apply --out=$dupFixOut | Out-Null
+              if (Test-Path -LiteralPath $dupFixOut) {
+                $fixReport = ([IO.File]::ReadAllText($dupFixOut) | ConvertFrom-Json)
+                Warn ('会话重复自动隔离：移动 {0} 份、失败 {1} 份，备份根 {2}' -f [int]$fixReport.movedCount, [int]$fixReport.errorCount, [string]$fixReport.backupRoot)
+                Add-SyncNotice -Kind 'landing' -Path 'sessions/duplicate-auto-repair' -Reason ('自动备份隔离 ' + [int]$fixReport.movedCount + ' 份重复会话到 ' + [string]$fixReport.backupRoot + '；请完全退出并重启 DSH。')
+              }
+            }
+          } else {
+            Ok ('会话重复检测：未发现跨目录重复（扫描 {0} 个 segment、{1} 个会话副本）' -f [int]$dupReport.scannedSegments, [int]$dupReport.scannedSessions)
+          }
+        }
+      } catch {
+        Warn ('会话重复检测执行失败（不影响本次会话还原）：{0}' -f $_.Exception.Message)
+      } finally {
+        if ($null -eq $dupOldNode) { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $dupOldNode }
+        Remove-Item -LiteralPath $dupOut -Force -ErrorAction SilentlyContinue
+      }
+    }
+  }
   # 5) billion-context 压缩状态：DSH 原生 compaction 被 bili 接管后，真正的压缩记录在 bili 自己的
   #    SQLite（…\billion-context\sessions\index.db）里，不在 .dsh 下。不带这份状态，长会话在本机
   #    继续时会以未压缩的全量 surface 发给 provider，报 CONTEXT_WINDOW_EXCEEDED。
@@ -915,6 +979,9 @@ function Sync-ConversationApply {
     Write-BiliStateSyncReport $bs $DshHome
   } else {
     Say '  仓库里没有 billion-context 压缩状态（首次导出前为空，属正常）'
+  }
+  if ($applyCanonicalOnly -and $nSkipOrphan -gt 0) {
+    Warn ('sessions.applyCanonicalOnly 已开启：跳过 {0} 个无法映射到本机工作区的孤儿会话目录（内容仍在仓库，关闭该开关后重新拉取可恢复）' -f $nSkipOrphan)
   }
   Ok ('会话数据全量还原：{0} 个目录映射，写入/更新 {1} 个文件、备份 {2} 个（四块数据字节保真，会话只增不删）' -f $dirMap.Count, $nAdd, $nBk)
 }

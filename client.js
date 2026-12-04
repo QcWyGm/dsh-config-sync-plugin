@@ -815,6 +815,19 @@ window.__ModuleLoader__.load({
       return body
     }
 
+    /** 0.4.56：会话 ID 跨 segment 重复检测/备份隔离。GET 只读 dry-run；POST {fix:true} 备份隔离非权威副本。 */
+    async function callSessionHealth(payload) {
+      const isPost = Boolean(payload)
+      const res = await fetch('/config-sync/session-health', isPost
+        ? { method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: jsonHeaders(), body: JSON.stringify(payload) }
+        : { cache: 'no-store', credentials: 'same-origin', headers: langHeaders() })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      if (!res.ok || !body) throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
     /** 0.4.55：跨机同步后第三方插件「Unexpected end of JSON input」运行时只读探测。
      *  在 DSH 面板浏览器上下文里同源 fetch 插件 API（命令行无凭证打不通，面板内可以）。
      *  只读取状态码/响应体，不修改任何插件；用于区分 404(路由未注册)/401(认证)/空 body/断连。 */
@@ -2644,6 +2657,95 @@ window.__ModuleLoader__.load({
 
     // 0.4.47：静态大目录分包卡 —— 加「主动探测」按钮，扫本机源目录列出可分包槽名。
     // status 里的 bundleCandidates 是仓库侧已分包展示（带 5 分钟缓存）；探测是无缓存的本机实时扫描。
+    // 0.4.56：会话 ID 跨 segment 重复检测/备份隔离卡。
+    // 根因：同一会话 id 出现在多个 project 目录 → dsh-workspace 启动失败 → 工作区/会话面板空响应。
+    // 默认只读检测；修复=把非权威副本移动到 backups（可回滚，不删除），修完需完全退出并重启 DSH。
+    function SessionHealthCard(props) {
+      const [report, setReport] = react.useState(null)
+      const [fixResult, setFixResult] = react.useState(null)
+      const [busy, setBusy] = react.useState('')
+      const [err, setErr] = react.useState('')
+      const runDiag = async () => {
+        setBusy('diag'); setErr('')
+        try {
+          const body = await callSessionHealth(null)
+          setReport(body.report || null)
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy('') }
+      }
+      const runFix = async () => {
+        const n = report && report.summary ? report.summary.redundantCopies : 0
+        const ok = (typeof window.confirm === 'function')
+          ? window.confirm(M(
+            `将把 ${n} 份非权威会话副本移动到 backups 目录（只移动、不删除，可回滚）。\n\n建议先完全退出 DSH（含托盘）再执行；执行后也需要重启 DSH 让工作区服务重建索引。\n\n确定继续？`,
+            `Move ${n} non-authoritative session copy/copies to the backups folder (move only, never delete; reversible).\n\nFully quit DSH (incl. tray) first if possible; restart DSH afterwards so the workspace service rebuilds its index.\n\nContinue?`))
+          : true
+        if (!ok) return
+        setBusy('fix'); setErr('')
+        try {
+          const body = await callSessionHealth({ fix: true })
+          setFixResult(body.report || null)
+          try { const fresh = await callSessionHealth(null); setReport(fresh.report || null) } catch { /* 刷新失败不影响修复结果展示 */ }
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy('') }
+      }
+      const miniBtn = { ...S.btn, fontSize: '11px', lineHeight: '16px', padding: '3px 10px', borderRadius: '7px' }
+      const row = { display: 'flex', flexDirection: 'column', gap: '5px', padding: '8px 10px', borderRadius: '8px', background: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-layer-2))' }
+      const mono = { fontFamily: 'var(--cs-font-mono)', fontSize: '11px', wordBreak: 'break-all' }
+      const groups = report && Array.isArray(report.groups) ? report.groups : []
+      const dupGroups = groups.length
+      const redundant = report && report.summary ? report.summary.redundantCopies : 0
+      const ambiguous = report && report.summary ? report.summary.ambiguous : 0
+      const healthy = report && dupGroups === 0
+      const movedCount = fixResult && fixResult.movedCount != null ? fixResult.movedCount : 0
+      return h('div', { style: { ...S.card, gap: '10px', padding: '14px 16px', className: 'cs-card' } },
+        h('div', { style: S.cardHead },
+          h('div', { style: S.cardTitle }, M('会话重复与工作区健康', 'Session duplicates & workspace health')),
+          healthy === true ? h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M('会话健康', 'Healthy')) : null,
+          dupGroups > 0 ? h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-error-tertiary)' } }, M(`${dupGroups} 组重复`, `${dupGroups} duplicate group(s)`)) : null,
+          fixResult && movedCount > 0 ? h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M(`已隔离 ${movedCount} 份`, `Isolated ${movedCount}`)) : null,
+        ),
+        h('div', { style: S.footnote }, M(
+          '同一 session id 出现在多个工作区目录（常见于工作区路径迁移、跨机同步后旧目录残留）会让 DSH 的工作区服务启动失败，连带会话管理插件不加载，表现为「会话标记/工作区加载失败：Unexpected end of JSON input」、左下角工作区与会话为空。先点「检测会话重复」（只读）；确认权威副本后再「一键备份隔离」，副本会移动到 backups（不删除、可回滚），完成后完全退出并重启 DSH。',
+          'When the same session id exists in multiple workspace folders (common after a workspace path migration or cross-machine sync leaving old folders behind), DSH\'s workspace service fails to start and the session-manager plugin never loads, showing "session markers / workspace load failed: Unexpected end of JSON input" with an empty workspace/session panel. Run Detect (read-only), then Isolate to move non-authoritative copies to backups (never deleted, reversible); fully quit and restart DSH afterwards.')),
+        h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
+          h('button', { type: 'button', style: miniBtn, disabled: Boolean(busy), onClick: runDiag }, busy === 'diag' ? M('检测中…', 'Detecting…') : M('检测会话重复', 'Detect session duplicates')),
+          h('button', { type: 'button', style: { ...miniBtn, borderColor: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-button-primary-fill)' }, disabled: Boolean(busy) || redundant === 0, onClick: runFix }, busy === 'fix' ? M('隔离中…', 'Isolating…') : M('一键备份隔离非权威副本', 'Isolate non-authoritative copies')),
+        ),
+        err ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`操作失败：${err}`, `Action failed: ${err}`)) : null,
+        report ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+          h('div', { style: S.footnote },
+            M(`扫描 ${report.scannedSegments} 个会话目录、${report.scannedSessions} 个会话副本；`, `Scanned ${report.scannedSegments} segment(s), ${report.scannedSessions} session copy/copies; `) +
+            (dupGroups === 0 ? M('未发现跨目录重复。', 'no cross-folder duplicates found.')
+              : M(`发现 ${dupGroups} 组重复、${redundant} 份可隔离副本${ambiguous ? `、${ambiguous} 组无法自动判定（已跳过）` : ''}。`, `${dupGroups} duplicate group(s), ${redundant} isolatable copy/copies${ambiguous ? `, ${ambiguous} ambiguous group(s) skipped` : ''}.`))),
+          groups.map((g, i) => {
+            const color = g.ambiguous ? 'var(--dsw-alias-state-warn-primary)' : 'var(--dsw-alias-state-error-primary)'
+            return h('div', { key: 'g' + i, style: { ...row, borderLeft: '3px solid ' + color } },
+              h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+                h('span', { style: { ...S.chip, background: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-layer-2))', color, fontSize: '10px' } }, g.ambiguous ? M('需人工确认', 'Ambiguous') : M('重复组', 'Duplicate')),
+                h('span', { style: mono }, g.sid),
+                h('span', { style: { ...S.footnote, marginLeft: 'auto' } }, M(`${g.duplicateCount} 份副本`, `${g.duplicateCount} copies`)),
+              ),
+              g.authority ? h('div', { style: S.footnote },
+                M('权威：', 'Authority: '),
+                h('span', { style: mono }, g.authority.segment + ' / ' + g.authority.sidDir),
+                g.authority.cwd ? h('div', { style: mono }, g.authority.cwd) : null) : null,
+              g.ambiguous ? h('div', { style: { ...S.footnote, color } }, g.reason || M('无法自动判定权威副本，已跳过；请人工确认后在命令行处理。', 'Cannot determine authority automatically; skipped. Handle manually on the command line.')) : null,
+              !g.ambiguous && g.redundant && g.redundant.length ? h('div', { style: S.footnote },
+                M('将隔离：', 'Will isolate: '),
+                h('span', { style: mono }, g.redundant.map((r) => r.segment + ' / ' + r.sidDir).join('；'))) : null,
+            )
+          }),
+        ) : null,
+        fixResult && fixResult.backupRoot ? h('div', { style: { ...row, borderLeft: '3px solid var(--dsw-alias-state-success-primary)' } },
+          h('div', { style: { ...S.footnote, fontWeight: 600, color: 'var(--dsw-alias-state-success-primary)' } }, M('已备份隔离到：', 'Isolated to: ')),
+          h('div', { style: mono }, fixResult.backupRoot),
+          h('div', { style: S.footnote }, M(`移动 ${fixResult.movedCount || 0} 份；请完全退出 DSH（含托盘）后重新启动，让工作区服务重建索引。如需回滚，把 backups 下对应 segment 目录移回 sessions 即可。`, `Moved ${fixResult.movedCount || 0} copy/copies. Fully quit DSH (incl. tray) and restart so the workspace service rebuilds its index. To roll back, move the segment folders under backups back into sessions.`)),
+          fixResult.errors && fixResult.errors.length ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } },
+            M('部分移动失败：', 'Some moves failed: '),
+            h('span', { style: mono }, fixResult.errors.map((e) => e.sid + ': ' + e.error).join('；'))) : null,
+        ) : null,
+      )
+    }
+
     function BundleCard(props) {
       const [probe, setProbe] = react.useState(null)
       const [busy, setBusy] = react.useState('')
@@ -3782,11 +3884,14 @@ window.__ModuleLoader__.load({
       const bundleBlock = data ? h(BundleCard, { data, onTogglesChanged: refresh }) : null
       // 0.4.54：跨机同步后 JSON 空响应兜底诊断/修复卡（不依赖 status，始终可点）
       const repairBlock = data ? h(RepairDepsCard, {}) : null
+      // 0.4.56：会话 ID 跨 segment 重复检测/备份隔离卡（dsh-workspace failed → 面板空响应根因之一）
+      const sessionHealthBlock = data ? h(SessionHealthCard, {}) : null
 
       const overview = h('div', { style: { gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '8px' } },
         metrics,
         bundleBlock,
         repairBlock,
+        sessionHealthBlock,
         (localBlock || (data && Array.isArray(data.advice) && data.advice.length))
           ? h('div', { style: { ...S.card, gap: '6px', padding: '10px 13px', className: 'cs-card' } },
             h('div', { style: S.cardHead },
