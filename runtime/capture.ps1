@@ -592,7 +592,11 @@ function Sync-ConversationCapture {
       $dstRels[$rel] = [IO.FileInfo]::new($d)
     }
     if ($guardJobs.Count -gt 0) {
-      $g = Invoke-SessionLogGuard -Jobs $guardJobs.ToArray() -AppRoot $AppRoot -ScriptRoot $PSScriptRoot -RepoRoot $RepoRoot -BackupDir (Join-Path $convDir '_session-log-guard-backup')
+      # 0.4.51 配额修复：护栏备份必须落到本机 DshHome 外，不能写进仓库。
+      # 会话日志 zstd 备份只增不减，写进仓库会被 git add -A 全量跟踪，实测累积 573MB 撑爆 Gitee 1GB 配额。
+      # 与 apply.ps1:769 的 $guardBackupDir 落点对齐。
+      $guardBackupDir = Join-Path $DshHome 'backups\session-log-guard'
+      $g = Invoke-SessionLogGuard -Jobs $guardJobs.ToArray() -AppRoot $AppRoot -ScriptRoot $PSScriptRoot -RepoRoot $RepoRoot -BackupDir $guardBackupDir
       Write-SessionLogGuardReport $g $DshHome '抓取'
       if ($g.Skipped) {
         # 护栏用不了（没 Node/脚本缺失）：退回整文件覆盖，至少保持原来的行为

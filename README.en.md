@@ -435,6 +435,10 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.52 Quota overflow fix (this update)
+
+0.4.52 quota overflow fix: session-log guard backup location moved from inside the config-sync repo to the local DshHome (backups\session-log-guard), aligned with apply.ps1. Previously capture.ps1 wrote zstd session-log backups into conversations\_session-log-guard-backup inside the repo; they only grew and measured 573MB, exhausting the Gitee 1GB quota and rejecting all later pushes. Backups no longer enter the sync repo; .gitignore prevents recurrence. Bug fix only, sync semantics unchanged.
+
 ### 0.4.51 Connector account credentials sync (this update)
 
 Adds a "Connector accounts" sync group: whitelists `~/.dsh/.trae-auth*.json` and `workbuddy-vault/<region>/<accountId>.json` so Trae / WorkBuddy accounts and models can be reused on the target machine alongside `profile/cordis.patch.yml`. Credential files contain plaintext tokens and are written only to the user's private config-sync repository; device salt, heartbeat, desktop app auth folders, Trae storage.json and caches are excluded. Restart/reload DSH after restore. Verified: all four node --check, selftest (incl. end-to-end capture->apply), clientcheck green.

@@ -2340,6 +2340,21 @@ console.log('== 0.4.40：静态大目录分包（源码级接线）==')
     'dsh-sync-common.ps1: 缺 bundle.probeEnabled 默认值')
 }
 
+console.log('== 0.4.52：会话日志护栏备份落点不进同步仓库（Gitee 配额溢出修复）==')
+{
+  const cap452 = readFileSync(join(pluginRootSelf, 'runtime', 'capture.ps1'), 'utf8')
+  const app452 = readFileSync(join(pluginRootSelf, 'runtime', 'apply.ps1'), 'utf8')
+  check('capture.ps1 护栏备份落到本机 DshHome 外（0.4.52）',
+    cap452.includes("$guardBackupDir = Join-Path $DshHome 'backups\\session-log-guard'"),
+    'runtime/capture.ps1: 备份落点未改到 DshHome 外')
+  check('capture.ps1 不再把护栏备份写进仓库 conversations（0.4.52）',
+    !cap452.includes("Join-Path $convDir '_session-log-guard-backup'"),
+    'runtime/capture.ps1: 仍存在仓库内 _session-log-guard-backup 落点')
+  check('apply.ps1 仍用 $guardBackupDir 落点（0.4.52 对照）',
+    app452.includes('$guardBackupDir'),
+    'runtime/apply.ps1: 缺 $guardBackupDir')
+}
+
 console.log('== selftest.endToEnd：真跑 capture.ps1 → apply.ps1（不再只是 grep 源码）==')
 {
   const pluginRootForE2e = existsSync(join(hereSelf2(), '..', 'runtime', 'capture.ps1'))

@@ -433,6 +433,10 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.52 配额溢出修复（本次更新）
+
+0.4.52 配额溢出修复：会话日志护栏备份落点从配置同步仓库内改到本机 DshHome 外（backups\session-log-guard），与 apply.ps1 对齐。此前 capture.ps1 把 zstd 会话日志备份写进仓库 conversations\_session-log-guard-backup，只增不减，实测累积 573MB 撑爆 Gitee 1GB 配额、后续 push 全被拒。修复后备份不再进入同步仓库，配合 .gitignore 防复发。纯 bug 修复，同步语义不变。
+
 ### 0.4.51 连接器账号凭据跨机同步（本次更新）
 
 新增「连接器账号」同步组：白名单同步 `~/.dsh/.trae-auth*.json` 与 `workbuddy-vault/<region>/<accountId>.json`，随 `profile/cordis.patch.yml` 一起到目标机后，Trae / WorkBuddy 账号与模型可直接复用。凭据文件含明文令牌，只写入用户自己的私有配置同步仓库；设备 salt、心跳、桌面 App 原始 auth 目录、Trae storage.json 与各缓存一律排除。还原后需重启/重载 DSH 生效。实测：node --check 四项、selftest（含端到端 capture→apply）、clientcheck 全绿。
