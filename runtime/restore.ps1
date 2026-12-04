@@ -719,15 +719,19 @@ if ($wantMnemon) {
   Say ""
 }
 
-# ---------- 4.5 写后校验（0.4.28 新增） ----------
+# ---------- 4.5 写后校验（0.4.28 新增；0.4.53 加文件数上限） ----------
 <#
   0.4.27 的 restore.ps1 里 Get-FileHash / Get-NormalizedHash / sha256 全部 0 命中 —— 完全没有内容校验。
   写回动作本身只要有一个 Copy-Item 被占用/权限挡掉，脚本照样报「已写回」然后 exit 0。
   这里按开关 restore.verifyAfterWrite（默认开）对刚写回的每一类文件做哈希比对，
   不一致就逐条 Warn 并写进 manual 快照的 restore-verify.json，让人知道"哪些没真落地"。
+  0.4.53：restore.verifyMaxFiles（默认 5000，0=不限）。skills/presets 是全树哈希，大快照
+  （几千个技能文件）会让还原收尾卡在逐文件 SHA256 上很久；超上限就按清单顺序采样核验前
+  N 个，其余跳过并在统计里标明 verified/skipped——发现问题的能力保留，时间可控。
 #>
 if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode -eq 'backup') {
-  $vStat = [ordered]@{ at = (Get-Date).ToString('o'); snapshot = $BackupDir; checked = 0; mismatch = @(); missing = @() }
+  $vMax = Get-SyncToggleNum $T 'restore.verifyMaxFiles'
+  $vStat = [ordered]@{ at = (Get-Date).ToString('o'); snapshot = $BackupDir; checked = 0; limit = $vMax; skipped = 0; mismatch = @(); missing = @() }
   $pairs = New-Object System.Collections.ArrayList
   foreach ($f in $ProfileFiles) { [void]$pairs.Add(@((Join-Path $BackupDir $f), (Join-Path $ProfileDir $f))) }
   foreach ($f in $HomeFiles) { [void]$pairs.Add(@((Join-Path $BackupDir $f), (Join-Path $DshHome $f))) }
@@ -735,7 +739,7 @@ if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode
     $s = Join-Path $BackupDir 'skills'
     if (Test-Path -LiteralPath $s) {
       $sfx = (Get-Item -LiteralPath $s -Force).FullName
-      foreach ($sf in @(Get-TreeFiles -Root $sfx -Quiet)) {
+      foreach ($sf in @(Get-TreeFiles -Root $sfx -Quiet -SkipReparse)) {
         $rr = Get-RelPath $sfx $sf.FullName
         if ($rr) { [void]$pairs.Add(@($sf.FullName, (Join-Path (Join-Path $DshHome 'skills') $rr))) }
       }
@@ -745,7 +749,7 @@ if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode
     $s = Join-Path $BackupDir 'presets'
     if (Test-Path -LiteralPath $s) {
       $sfx = (Get-Item -LiteralPath $s -Force).FullName
-      foreach ($sf in @(Get-TreeFiles -Root $sfx -Quiet)) {
+      foreach ($sf in @(Get-TreeFiles -Root $sfx -Quiet -SkipReparse)) {
         $rr = Get-RelPath $sfx $sf.FullName
         if ($rr) { [void]$pairs.Add(@($sf.FullName, (Join-Path (Join-Path $DshHome '.agent-presets') $rr))) }
       }
@@ -755,6 +759,8 @@ if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode
     $src = [string]$pr[0]; $dst = [string]$pr[1]
     if (-not (Test-Path -LiteralPath $src)) { continue }
     if (-not (Test-Path -LiteralPath $dst)) { [void]$vStat.missing.Add($dst); continue }
+    # 0.4.53：上限采样——核到 verifyMaxFiles 个就停（missing 不占额度，问题文件必须全部报出）
+    if ($vMax -gt 0 -and $vStat.checked -ge $vMax) { $vStat.skipped++; continue }
     $vStat.checked++
     try {
       $h1 = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
@@ -764,7 +770,11 @@ if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode
   }
   $bad = @($vStat.mismatch).Count + @($vStat.missing).Count
   if ($bad -eq 0) {
-    Ok ("写后校验通过：已核 {0} 个文件，与快照逐字节一致" -f $vStat.checked)
+    if ($vStat.skipped -gt 0) {
+      Ok ("写后校验通过：已核 {0} 个文件（上限 {1}，其余 {2} 个跳过），与快照逐字节一致" -f $vStat.checked, $vMax, $vStat.skipped)
+    } else {
+      Ok ("写后校验通过：已核 {0} 个文件，与快照逐字节一致" -f $vStat.checked)
+    }
   } else {
     Warn ("写后校验发现 {0} 处不一致（哈希不符 {1}、文件缺失 {2}），详见 restore-verify.json" -f $bad, @($vStat.mismatch).Count, @($vStat.missing).Count)
     $shown = 0
