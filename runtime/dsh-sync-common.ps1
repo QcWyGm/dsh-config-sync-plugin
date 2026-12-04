@@ -1184,6 +1184,7 @@ $SyncToggleDefaults = [ordered]@{
   'mirror.mnemonMarket'           = $true
   'restore.rollbackToPoint'       = $false
   'restore.verifyAfterWrite'      = $true
+  'restore.verifyMaxFiles'        = 5000
   'restore.settingsSelfBackup'    = $true
   'restore.pruneBackup'           = $true
   'landing.contentVerify'         = $true
@@ -1211,6 +1212,7 @@ $SyncToggleRanges = @{
   'bundle.targetMB'           = @(10, 90)
   'bundle.hardMB'             = @(20, 94)
   'bundle.repoCapMB'          = @(100, 1024)
+  'restore.verifyMaxFiles'    = @(0, 200000)
 }
 
 $script:SyncToggleCache = $null

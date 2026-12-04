@@ -433,6 +433,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.53 restore 校验上限 + 骨架自检 + dsh-bundle 刷新（本次更新）
+
+0.4.53 三项防静默故障增强：
+1. **restore 校验上限**：还原写后逐文件 SHA256 新增 `restore.verifyMaxFiles`（默认 5000，0=不限）。skills/presets 目录文件多时防止收尾卡住；超上限按清单顺序采样核验前 N 个，其余跳过并在统计标明 verified/skipped——发现问题的能力保留，时间可控。
+2. **骨架自检**：apply.ps1 / capture.ps1 点源 dsh-bundle.ps1 前先 `Select-String` 探 `Expand-BundlePartition`，缺失从插件 runtime 副本 `Copy-Item` 覆盖仓库骨架；runtime 也没有才报错并给明确修复路径（根因：0.4.40 加 dsh-bundle.ps1 但骨架清单没跟上，另一台机 reset 后 apply 调 Expand-BundlePartition 直接炸，真实故障 2026-12-04 PC-202506211140）。
+3. **推送前骨架刷新**：sync.ps1 在 capture 后、git add 前把 7 个执行体（含 dsh-bundle.ps1）按 SHA256 对齐到插件版本，Ok `已把仓库骨架对齐到插件版本：{N} 个执行体`。
+
+同步语义零改动。实测：node --check 四件、selftest（含端到端 capture→apply）、clientcheck 全绿。
+
 ### 0.4.52 配额溢出修复（本次更新）
 
 0.4.52 配额溢出修复：会话日志护栏备份落点从配置同步仓库内改到本机 DshHome 外（backups\session-log-guard），与 apply.ps1 对齐。此前 capture.ps1 把 zstd 会话日志备份写进仓库 conversations\_session-log-guard-backup，只增不减，实测累积 573MB 撑爆 Gitee 1GB 配额、后续 push 全被拒。修复后备份不再进入同步仓库，配合 .gitignore 防复发。纯 bug 修复，同步语义不变。

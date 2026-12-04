@@ -60,7 +60,30 @@ $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
 # 0.4.40：静态大目录分包核心（bundle 解包 + mtime 还原 + tar-slip 防护）。
-. (Join-Path $PSScriptRoot 'dsh-bundle.ps1')
+# 0.4.53：仓库骨架副本可能停在旧版（历史仓库的 dsh-bundle.ps1 不含新函数）——点源前先探测，
+# 缺关键函数就从插件 runtime 的副本刷新；runtime 也没有才报错并给出明确修复路径。
+# 真实故障：另一台机器 reset 到 origin/main 后 apply 调 Expand-BundlePartition 直接炸
+# （仓库里的 dsh-bundle.ps1 停在 0.4.40 之前的版本，2026-12-04 PC-202506211140）。
+$bundlePs1 = Join-Path $PSScriptRoot 'dsh-bundle.ps1'
+$bundleOk = $false
+if (Test-Path -LiteralPath $bundlePs1) {
+  try { $bundleOk = [bool](Select-String -LiteralPath $bundlePs1 -Pattern 'function Expand-BundlePartition' -Quiet) } catch { $bundleOk = $false }
+}
+if (-not $bundleOk) {
+  $pluginRuntimeDir = Join-Path $DshHome ('profiles\' + $ProfileName + '\node_modules\dsh-config-sync-plugin\runtime')
+  $pluginBundle = Join-Path $pluginRuntimeDir 'dsh-bundle.ps1'
+  $pluginHas = $false
+  if (Test-Path -LiteralPath $pluginBundle) {
+    try { $pluginHas = [bool](Select-String -LiteralPath $pluginBundle -Pattern 'function Expand-BundlePartition' -Quiet) } catch { $pluginHas = $false }
+  }
+  if ($pluginHas) {
+    Copy-Item -LiteralPath $pluginBundle -Destination $bundlePs1 -Force
+    Warn ('仓库里的 dsh-bundle.ps1 缺 Expand-BundlePartition（旧版骨架），已用插件 runtime 副本覆盖：' + $pluginBundle)
+  } else {
+    Die ("仓库的 dsh-bundle.ps1 过旧（缺 Expand-BundlePartition），插件 runtime 里也没有可用副本（$pluginRuntimeDir）。升级 dsh-config-sync 插件后重跑。")
+  }
+}
+. $bundlePs1
 
 # ---------- 高级开关（0.4.28） ----------
 $T = Get-SyncToggles $DshHome

@@ -435,6 +435,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.53 Restore verify limit + skeleton self-check + dsh-bundle refresh (this update)
+
+0.4.53 three anti-silent-failure enhancements:
+1. **Restore verify limit**: post-restore per-file SHA256 gains `restore.verifyMaxFiles` (default 5000, 0=unlimited). Skills/presets trees can be large; exceeding the limit samples the first N files in manifest order and marks the rest skipped—problem-detection ability preserved, runtime bounded.
+2. **Skeleton self-check**: apply.ps1 / capture.ps1 now `Select-String` for `Expand-BundlePartition` before sourcing dsh-bundle.ps1; missing triggers a `Copy-Item` from the plugin runtime copy into the repo skeleton; if the runtime also lacks it, a clear error with a fix path is shown (root cause: 0.4.40 added dsh-bundle.ps1 but the skeleton manifest didn't catch up; a peer machine reset to origin/main then apply called Expand-BundlePartition and crashed—real incident 2026-12-04 PC-202506211140).
+3. **Pre-push skeleton refresh**: sync.ps1 after capture, before git add, aligns the 7 executables (incl. dsh-bundle.ps1) by SHA256 to the plugin version, prints `Ok 已把仓库骨架对齐到插件版本：{N} 个执行体`.
+
+Sync semantics unchanged. Verified: all four node --check, selftest (incl. end-to-end capture->apply), clientcheck green.
+
 ### 0.4.52 Quota overflow fix (this update)
 
 0.4.52 quota overflow fix: session-log guard backup location moved from inside the config-sync repo to the local DshHome (backups\session-log-guard), aligned with apply.ps1. Previously capture.ps1 wrote zstd session-log backups into conversations\_session-log-guard-backup inside the repo; they only grew and measured 573MB, exhausting the Gitee 1GB quota and rejecting all later pushes. Backups no longer enter the sync repo; .gitignore prevents recurrence. Bug fix only, sync semantics unchanged.
