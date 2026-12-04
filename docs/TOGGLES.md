@@ -292,6 +292,8 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 |---|---|---|---|---|
 | `landing.contentVerify` | bool | 开 | — | **随同步** |
 | `landing.countCompare` | bool | 开 | — | **随同步** |
+| `landing.contentVerifyWorkspace` | bool | 关 | — | **随同步** |
+| `landing.contentVerifyMaxFiles` | number | 20000 | 0–200000 | **随同步** |
 | `landing.blockOnFail` | bool | 关 | — | 仅本机 |
 
 ### `landing.contentVerify` — 逐文件哈希比对
@@ -305,6 +307,18 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 - **作用**：比对「仓库该类文件数」与「本机该类文件数」，差额写进 pull-landing-check.json。
 - **⚠ 风险（反着设会怎样）**：关掉后只剩目录数比对，一个目录里少一半文件也看不出来。
 - **生效位置**：`apply.ps1 Test-PullLanding`
+
+### `landing.contentVerifyWorkspace` — 工作区槽位逐文件哈希
+
+- **作用**：拉取落地核对时，对 `workspace\<槽>` 下的用户工作区文件也逐个算 SHA256。默认**关**：工作区常含脚本、构建产物与 DSH 运行时改写的文件，跨机换行符/本机改动会产生大量噪音 diff（故障机实测一个约 4.9 万文件的槽位报 49046 条差异），全量哈希还会让 pull 收尾卡约十分钟。关闭后工作区只核「文件是否落地」与总量计数；pull 还原本身是字节保真拷贝，缺失仍会报。
+- **⚠ 风险（反着设会怎样）**：打开后工作区文件「内容不同」会逐条进入 landing 提示（噪音大、收尾慢）；关闭则工作区内容级差异在落地自检中不可见，需要严格字节对账时再开。
+- **生效位置**：`apply.ps1 Invoke-PullContentVerify`
+
+### `landing.contentVerifyMaxFiles` — 落地核对单区文件数阈值
+
+- **作用**：单个核对区/工作区槽位的仓库文件数超过该值时，本轮降级为只核缺失、不逐文件哈希（`0` = 不限制）。默认 20000，随同步。
+- **⚠ 风险（反着设会怎样）**：调小会更早跳过哈希、pull 更快但内容覆盖下降；调大或设 0 会在大目录上耗时很久。建议 10000–50000。
+- **生效位置**：`apply.ps1 Invoke-PullContentVerify`
 
 ### `landing.blockOnFail` — 校验失败时阻断
 
@@ -427,6 +441,8 @@ dsh-config-sync 的全部行为开关：8 类，46 项。
 | `limits.truncationNotice` | **开** | 枚举到上限时至少留一条 skipped 提示，而不是静默。 |
 | `landing.contentVerify` | **开** | 拉取后逐文件比哈希。没有它，落地阶段丢内容完全不可见。 |
 | `landing.countCompare` | **开** | 按区比文件数。没有它，一个目录少一半文件看不出来。 |
+| `landing.contentVerifyWorkspace` | **关** | 工作区槽位默认不逐文件哈希，避免大工作区假 diff 与 pull 卡顿；需要字节对账再开。 |
+| `landing.contentVerifyMaxFiles` | **20000** | 单区/槽位超阈值降级为只核缺失，0=不限。 |
 | `landing.blockOnFail` | **开**（可选） | 校验不过直接让拉取失败，而不只是警告。宁可拉取失败也不要半落地时选它。 |
 | `restore.verifyAfterWrite` | **开** | 每个还原的文件都与快照比 SHA256。 |
 | `safety.fingerprintFull` | **开** | 大文件整份算指纹；否则中间段改动被判「没变」。 |

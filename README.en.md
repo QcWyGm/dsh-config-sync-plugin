@@ -435,6 +435,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.55 Pull landing-check speedup + third-party plugin API runtime probe (this update)
+
+On peer machine PC-202506211140 a pull stalled for ~10 minutes after the self-check. Root cause: `Invoke-PullContentVerify` hashed all 63115 files on both sides with full SHA256 (the workspace/DSH破甲 slot alone had ~49k files and 49046 noisy diffs), with no progress output. This release adds two performance changes and one self-service diagnostic:
+
+1. **Large-tree degradation + progress + size pre-check (pull speedup)**: new `landing.contentVerifyMaxFiles` (default 20000, 0=unlimited, synced) — when a verify zone/workspace slot has more repo files than the cap, the run only checks existence and skips per-file hashing; new `landing.contentVerifyWorkspace` (default **off**, synced) — workspace slots (scripts, build artifacts and files rewritten by DSH at runtime; cross-machine line endings/local edits create many false diffs) default to existence + count checks only, and per-file hashing can be re-enabled in advanced toggles for strict byte parity. In full-hash zones, file lengths are compared first so size-different files skip both hashes; the loop prints progress every 500 files with elapsed time so it no longer looks frozen. Degraded zones and elapsed time are written to `pull-landing-check.json` under `verify.degraded`.
+2. **In-panel read-only plugin API probe (self-service for empty responses)**: the "Post-sync load-failure repair" card gains a "Probe session-manager API" button that fetches `/session-manager/api/annotations` and `/workspaces` from inside the DSH panel browser context (the CLI has no credentials and cannot reach them, but the panel can). It classifies the result as **OK / unauthorized(401/403) / route missing(404, host not loaded) / empty body(200 empty — same root as Unexpected end of JSON input) / server error(5xx) / unreachable-or-not-proxied**, with concrete next steps (fully quit DSH incl. tray and restart; disable then re-enable dsh-session-manager in Plugins; upgrade the third-party plugin if needed). Read-only; it never modifies a plugin.
+3. **Cross-machine consistency review**: both machines run app 0.2.2-rc.5, dsh-session-manager 0.7.10, config-sync 0.4.54, with identical 23 deps / 28 bundles — version drift is ruled out. This release makes post-pull plugin runtime health visible in the panel, completing the "deps → route → runtime" diagnosis together with the 0.4.54 dependency repair card.
+
+Sync semantics unchanged (contentVerify/countCompare stay on by default; only the workspace-hash default strategy and the large-tree cap change, both reversible in advanced toggles). Verified: node --check, selftest (incl. end-to-end capture→apply), clientcheck all green.
+
 ### 0.4.54 Post-sync "session markers / workspace load failed: Unexpected end of JSON input" fix (this update)
 
 On peer machine PC-202506211140 after sync, the UI showed "session markers load failed / workspace load failed: Unexpected end of JSON input". Investigation proved all on-disk JSON valid and the local service healthy after restart; the root cause was an empty-body API response from the plugin host during the sync/reinstall window (`response.json()` on an empty body). Three plugin-side hardening changes:

@@ -815,6 +815,59 @@ window.__ModuleLoader__.load({
       return body
     }
 
+    /** 0.4.55：跨机同步后第三方插件「Unexpected end of JSON input」运行时只读探测。
+     *  在 DSH 面板浏览器上下文里同源 fetch 插件 API（命令行无凭证打不通，面板内可以）。
+     *  只读取状态码/响应体，不修改任何插件；用于区分 404(路由未注册)/401(认证)/空 body/断连。 */
+    async function probePluginApi() {
+      const targets = [
+        { name: 'config-sync（通道对照）', url: '/config-sync/repair-deps' },
+        { name: 'dsh-session-manager · 会话标记', url: '/session-manager/api/annotations' },
+        { name: 'dsh-session-manager · 工作区', url: '/session-manager/api/workspaces' },
+      ]
+      const out = []
+      for (const t of targets) {
+        const row = { name: t.name, url: t.url, status: 0, kind: 'unknown', detail: '', summary: '' }
+        try {
+          const res = await fetch(t.url, { cache: 'no-store', credentials: 'same-origin', headers: langHeaders() })
+          row.status = res.status
+          const text = await res.text()
+          if (res.status === 200) {
+            let parsed = null
+            try { parsed = text ? JSON.parse(text) : null } catch { parsed = null }
+            if (!text || parsed === null) {
+              row.kind = 'empty'
+              row.detail = M('HTTP 200 但响应体为空或非 JSON（与 Unexpected end of JSON input 同源）：插件 host 可能返回空 body，建议完全退出 DSH（含托盘）后重启。', 'HTTP 200 but empty/non-JSON body (same symptom as Unexpected end of JSON input): the plugin host may return an empty body; fully quit DSH (incl. tray) and restart.')
+            } else {
+              row.kind = 'ok'
+              const r = parsed.result || parsed.data || parsed
+              const n = (r && Array.isArray(r.annotations)) ? r.annotations.length
+                : (r && Array.isArray(r.workspaces)) ? r.workspaces.length : null
+              row.summary = n === null ? M('响应正常（JSON 可解析）', 'OK (valid JSON)') : M(`响应正常（${n} 条）`, `OK (${n} items)`)
+              row.detail = M('插件 host 路由已注册并返回 JSON；若界面仍报错，刷新面板或重开 DSH。', 'Host route registered and returned JSON; if the UI still errors, refresh the panel or reopen DSH.')
+            }
+          } else if (res.status === 401 || res.status === 403) {
+            row.kind = 'auth'
+            row.detail = M('host 在线但当前面板会话未通过该前缀认证（401/403）。请刷新 DSH 窗口或重开配置同步面板；仍如此则完全退出 DSH（含托盘）后重启。', 'Host is up but the panel session is not authorized for this prefix (401/403). Refresh the DSH window / reopen the sync panel; if it persists, fully quit and restart DSH.')
+          } else if (res.status === 404) {
+            row.kind = 'missing'
+            row.detail = M('该插件 API 路由未注册（404）：插件 host 未加载、被禁用或加载失败。请：①完全退出 DSH（含托盘）再启动；②在「插件」页禁用再启用 dsh-session-manager；③仍异常可升级到最新版（第三方插件，升级前先备份 profile）。', 'Plugin API route not registered (404): host not loaded, disabled or failed. 1) Fully quit DSH (incl. tray) and restart; 2) disable then re-enable dsh-session-manager in Plugins; 3) if it persists, upgrade to the latest version (third-party; back up profile first).')
+          } else if (res.status >= 500) {
+            row.kind = 'server'
+            row.detail = M(`插件 host 内部错误（${res.status}）：完全退出 DSH（含托盘）后重启；仍复现请查看 DSH 日志中 dsh-session-manager 段。`, `Plugin host error (${res.status}): fully quit DSH (incl. tray) and restart; if it repeats, inspect dsh-session-manager lines in DSH logs.`)
+          } else {
+            row.kind = 'other'
+            row.detail = M(`未预期状态码 ${res.status}，请重启 DSH 后重试。`, `Unexpected status ${res.status}; restart DSH and retry.`)
+          }
+        } catch (e) {
+          row.kind = 'network'
+          row.summary = String((e && e.message) || e)
+          row.detail = M('请求未到达 host（连接中断，或面板协议层未代理该前缀）：完全退出 DSH（含托盘）后重启；若仅该第三方前缀不可达而配置同步正常，属插件/协议层限制，可在 DSH 主界面直接重试该功能。', 'Request did not reach the host (connection dropped or the panel protocol does not proxy this prefix): fully quit DSH (incl. tray) and restart; if only this third-party prefix is unreachable while config-sync works, it is a plugin/protocol limitation — retry the feature in the main DSH UI.')
+        }
+        out.push(row)
+      }
+      return out
+    }
+
     async function callWorkspaceView(payload, opts) {
       // 两类默认折叠的会话各有一个开关：agents=1 放回智能体，blank=1 放回空会话。
       const q = []
@@ -2520,6 +2573,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = react.useState('')
       const [err, setErr] = react.useState('')
       const [healthy, setHealthy] = react.useState(null)
+      const [probe, setProbe] = react.useState(null)
+      const [probing, setProbing] = react.useState(false)
       const run = async (fix) => {
         setBusy(fix ? 'fix' : 'diag'); setErr(''); setOut(''); setHealthy(null)
         try {
@@ -2529,6 +2584,12 @@ window.__ModuleLoader__.load({
           if (body.code === -1) setErr(body.error || M('修复脚本无法启动', 'Repair script failed to start'))
         } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy('') }
       }
+      const runProbe = async () => {
+        setProbing(true); setProbe(null)
+        try { setProbe(await probePluginApi()) }
+        catch (e) { setProbe([{ name: 'probe', status: 0, kind: 'network', summary: '', detail: String((e && e.message) || e) }]) }
+        finally { setProbing(false) }
+      }
       const preStyle = {
         ...S.footnote, whiteSpace: 'pre-wrap', wordBreak: 'break-word',
         fontFamily: 'var(--cs-font-mono)', fontSize: '11px', lineHeight: '16px',
@@ -2536,6 +2597,7 @@ window.__ModuleLoader__.load({
         background: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-layer-2))', borderRadius: '8px', padding: '8px 10px',
       }
       const miniBtn = { ...S.btn, fontSize: '11px', lineHeight: '16px', padding: '3px 10px', borderRadius: '7px' }
+      const rowProbe = { display: 'flex', flexDirection: 'column', gap: '4px', padding: '7px 10px', borderRadius: '8px', background: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-layer-2))' }
       return h('div', { style: { ...S.card, gap: '10px', padding: '14px 16px', className: 'cs-card' } },
         h('div', { style: S.cardHead },
           h('div', { style: S.cardTitle }, M('同步后加载失败修复', 'Post-sync load-failure repair')),
@@ -2548,9 +2610,35 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
           h('button', { type: 'button', style: miniBtn, disabled: Boolean(busy), onClick: () => run(false) }, busy === 'diag' ? M('诊断中…', 'Diagnosing…') : M('诊断依赖', 'Diagnose deps')),
           h('button', { type: 'button', style: { ...miniBtn, borderColor: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-button-primary-fill)' }, disabled: Boolean(busy), onClick: () => run(true) }, busy === 'fix' ? M('修复中（可能较久）…', 'Fixing…') : M('一键修复（含 pnpm install）', 'Fix now (pnpm install)')),
+          h('button', { type: 'button', style: miniBtn, disabled: Boolean(busy) || Boolean(probing), onClick: runProbe }, probing ? M('探测中…', 'Probing…') : M('探测会话管理接口', 'Probe session-manager API')),
         ),
         err ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`操作失败：${err}`, `Action failed: ${err}`)) : null,
         out ? h('pre', { style: preStyle }, out) : null,
+        probe ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+          h('div', { style: { ...S.footnote, fontWeight: 600 } }, M('插件接口运行时探测（只读，不修改插件）', 'Plugin API runtime probe (read-only)')),
+          probe.map((r, i) => {
+            const color = r.kind === 'ok' ? 'var(--dsw-alias-state-success-primary)'
+              : r.kind === 'auth' ? 'var(--dsw-alias-state-warn-primary)'
+              : (r.kind === 'missing' || r.kind === 'empty' || r.kind === 'server' || r.kind === 'network') ? 'var(--dsw-alias-state-error-primary)'
+              : 'var(--dsw-alias-label-secondary)'
+            const badge = r.kind === 'ok' ? M('正常', 'OK')
+              : r.kind === 'auth' ? M('未授权', 'Auth')
+              : r.kind === 'missing' ? M('路由缺失', 'No route')
+              : r.kind === 'empty' ? M('空响应', 'Empty')
+              : r.kind === 'server' ? M('服务错误', 'Server')
+              : r.kind === 'network' ? M('断连/未代理', 'Network')
+              : M('其他', 'Other')
+            return h('div', { key: 'p' + i, style: { ...rowProbe, borderLeft: '3px solid ' + color } },
+              h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
+                h('span', { style: { ...S.chip, background: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-layer-2))', color, fontSize: '10px' } }, badge),
+                h('span', { style: { fontFamily: 'var(--cs-font-mono)', fontSize: '11px', color: 'var(--dsw-alias-label-primary)' } }, r.name),
+                h('span', { style: { ...S.footnote, marginLeft: 'auto' } }, r.status ? ('HTTP ' + r.status) : '—'),
+              ),
+              r.summary ? h('div', { style: { ...S.footnote, color } }, r.summary) : null,
+              h('div', { style: S.footnote }, r.detail),
+            )
+          }),
+        ) : null,
       )
     }
 

@@ -1992,6 +1992,13 @@ function Invoke-PullContentVerify {
   # 枚举仓库侧文件，逐个确认本机存在且哈希相同；并做总量比对。
   # 只读：不修、不删、不覆盖，结果进 pull-landing-check.json。
   $stat = [ordered]@{ checked = 0; missing = 0; diff = 0; skipped = 0; issues = [System.Collections.Generic.List[string]]::new() }
+  # 0.4.55：pull 落地核对性能。阈值/工作区哈希开关来自 config-sync-toggles（随仓库跨机同步）。
+  $cvMaxFiles = Get-SyncToggleNum $T 'landing.contentVerifyMaxFiles'
+  $cvWsHash   = Test-SyncToggle $T 'landing.contentVerifyWorkspace'
+  $cvProcessed = 0
+  $cvSw = [System.Diagnostics.Stopwatch]::StartNew()
+  $cvProgressEvery = 500
+  $cvDegradedZones = [System.Collections.Generic.List[string]]::new()
   $pairs = @(
     @{ Repo = 'skills';        Dst = (Join-Path $DshHome 'skills');         Label = 'skills' },
     @{ Repo = 'presets';       Dst = (Join-Path $DshHome '.agent-presets'); Label = 'presets' },
@@ -2042,7 +2049,17 @@ function Invoke-PullContentVerify {
       }
       continue
     }
-    foreach ($f in @(Get-TreeFiles -Root $srcRoot -Quiet)) {
+    $zoneFiles = @(Get-TreeFiles -Root $srcRoot -Quiet)
+    $zoneDegraded = ($cvMaxFiles -gt 0 -and $zoneFiles.Count -gt $cvMaxFiles)
+    if ($zoneDegraded) {
+      $cvDegradedZones.Add(($p.Label + '(' + $zoneFiles.Count + ')')) | Out-Null
+      Say ("  落地核对：{0} 区 {1} 个文件超过阈值 {2}，本轮只核缺失、不逐文件哈希（可调高 landing.contentVerifyMaxFiles）" -f $p.Label, $zoneFiles.Count, $cvMaxFiles)
+    }
+    foreach ($f in $zoneFiles) {
+      $cvProcessed++
+      if (($cvProcessed % $cvProgressEvery) -eq 0) {
+        Say ("  落地核对进度：已处理 {0} 个（核 {1} / 缺 {2} / 异 {3}），用时 {4:N0}s" -f $cvProcessed, $stat.checked, $stat.missing, $stat.diff, $cvSw.Elapsed.TotalSeconds)
+      }
       $rel = Get-RelPath $srcRoot $f.FullName
       if (-not $rel) { continue }
       # mnemon 的开关分区：关闭的分区不核对落地（本机不该有、也不该被要求有）
@@ -2056,6 +2073,15 @@ function Invoke-PullContentVerify {
       $stat.checked++
       # mnemon 只查落地、不比哈希：apply 会把仓库里的 token 展开成本机路径，内容本就不同。
       if ($missingOnly) { continue }
+      # 0.4.55：大目录降级时只确认存在，不做 SHA256（避免收尾长时间满载）。
+      if ($zoneDegraded) { continue }
+      # 0.4.55：size 不同必为内容不同，先比长度，省掉双端全量哈希。
+      $dstItem = Get-Item -LiteralPath $dst -Force
+      if ($f.Length -ne [long]$dstItem.Length) {
+        $stat.diff++
+        if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
+        continue
+      }
       if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
         $stat.diff++
         if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
@@ -2081,7 +2107,25 @@ function Invoke-PullContentVerify {
       $lp = ([string]$w.path).Replace($BS, '/').Replace($AppRootToken, $appRootFwd).Replace($WorkspaceHomeToken, $wsHomeFwd)
       $localPath = $lp.TrimEnd('/').Replace('/', $BS)
       if (-not $localPath) { continue }
-      foreach ($f in @(Get-TreeFiles -Root $slotRoot -Quiet)) {
+      $wsAll = @(Get-TreeFiles -Root $slotRoot -Quiet)
+      $wsEligible = 0
+      foreach ($f0 in $wsAll) {
+        $rel0 = Get-RelPath $slotRoot $f0.FullName
+        if ($rel0 -and -not (Test-WorkspaceIgnored $rel0) -and [long]$f0.Length -le $wsMaxFileBytes) { $wsEligible++ }
+      }
+      # 0.4.55：工作区槽位默认不逐文件哈希（跨机运行时改写/换行/构建产物会造成大量噪音 diff），
+      # 或候选文件数超过 landing.contentVerifyMaxFiles 时降级为只核缺失/计数。
+      $wsDegraded = (-not $cvWsHash) -or ($cvMaxFiles -gt 0 -and $wsEligible -gt $cvMaxFiles)
+      if ($wsDegraded) {
+        $wsReason = if (-not $cvWsHash) { '工作区逐文件哈希默认关闭（landing.contentVerifyWorkspace=false）' } else { ("候选 {0} 个超过阈值 {1}" -f $wsEligible, $cvMaxFiles) }
+        $cvDegradedZones.Add(('workspace/' + $slot + '(' + $wsEligible + ')')) | Out-Null
+        Say ("  落地核对：工作区槽位 {0} 候选 {1} 个，{2}，本轮只核缺失/计数、不逐文件哈希" -f $slot, $wsEligible, $wsReason)
+      }
+      foreach ($f in $wsAll) {
+        $cvProcessed++
+        if (($cvProcessed % $cvProgressEvery) -eq 0) {
+          Say ("  落地核对进度：已处理 {0} 个（核 {1} / 缺 {2} / 异 {3}），用时 {4:N0}s" -f $cvProcessed, $stat.checked, $stat.missing, $stat.diff, $cvSw.Elapsed.TotalSeconds)
+        }
         $rel = Get-RelPath $slotRoot $f.FullName
         if (-not $rel) { continue }
         if (Test-WorkspaceIgnored $rel) { $stat.skipped++; continue }
@@ -2093,6 +2137,13 @@ function Invoke-PullContentVerify {
           continue
         }
         $stat.checked++
+        if ($wsDegraded) { continue }
+        $dstItem = Get-Item -LiteralPath $dst -Force
+        if ($f.Length -ne [long]$dstItem.Length) {
+          $stat.diff++
+          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null }
+          continue
+        }
         if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
           $stat.diff++
           if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null }
@@ -2182,6 +2233,17 @@ function Invoke-PullContentVerify {
     }
   }
   $stat['counts'] = $counts
+  $cvSw.Stop()
+  $stat['degraded'] = [ordered]@{
+    workspaceHash = [bool]$cvWsHash
+    maxFiles      = [int]$cvMaxFiles
+    zones         = @($cvDegradedZones)
+    elapsedSec    = [math]::Round($cvSw.Elapsed.TotalSeconds, 1)
+  }
+  if ($cvDegradedZones.Count -gt 0) {
+    Say ("  落地核对：{0} 个大区/槽位按阈值降级为缺失/计数核对：{1}" -f $cvDegradedZones.Count, ($cvDegradedZones -join '、'))
+  }
+  Say ("  落地核对完成：核 {0} / 缺 {1} / 异 {2} / 跳过 {3}，用时 {4:N1}s" -f $stat.checked, $stat.missing, $stat.diff, $stat.skipped, $cvSw.Elapsed.TotalSeconds)
   if ($stat.missing -gt 0 -or $stat.diff -gt 0) {
     Add-SyncNotice -Kind 'landing' -Path 'content-verify' -Reason ('内容核对：仓库里 {0} 个文件本机没有、{1} 个内容不同（已核 {2} 个，跳过 {3} 个）' -f $stat.missing, $stat.diff, $stat.checked, $stat.skipped)
   } else {
@@ -2322,6 +2384,7 @@ function Test-PullLanding {
       ok       = ($verifyStat.issues.Count -eq 0)
     }
     if ($verifyStat.Contains('counts')) { $out['verify']['counts'] = $verifyStat.counts }
+    if ($verifyStat.Contains('degraded')) { $out['verify']['degraded'] = $verifyStat.degraded }
   }
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'pull-landing-check.json'), ($out | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))

@@ -1189,6 +1189,12 @@ $SyncToggleDefaults = [ordered]@{
   'restore.pruneBackup'           = $true
   'landing.contentVerify'         = $true
   'landing.countCompare'          = $true
+  # 0.4.55：工作区槽位（如 DSH破甲 这类含大量脚本/构建产物/运行时改写文件的目录）默认不做逐文件 SHA256，
+  # 只核「仓库有、本机有没有」+ 总量计数；需要字节级对账时在高级开关里打开。
+  'landing.contentVerifyWorkspace' = $false
+  # 0.4.55：单个核对区/槽位仓库文件数超过该阈值（0=不限）时，本轮降级为只核缺失、不逐文件哈希，
+  # 避免大工作区在 pull 收尾跑十几分钟全量哈希（故障机实测 63115 文件 / 约 10 分钟 / 49046 条噪音 diff）。
+  'landing.contentVerifyMaxFiles' = 20000
   'landing.blockOnFail'           = $false
   'notices.emitSkipped'           = $true
   'notices.summaryIncludeLanding' = $true
@@ -1213,6 +1219,7 @@ $SyncToggleRanges = @{
   'bundle.hardMB'             = @(20, 94)
   'bundle.repoCapMB'          = @(100, 1024)
   'restore.verifyMaxFiles'    = @(0, 200000)
+  'landing.contentVerifyMaxFiles' = @(0, 200000)
 }
 
 $script:SyncToggleCache = $null
@@ -1361,7 +1368,7 @@ $SyncToggleSyncIds = @(
   'restore.skills', 'restore.presets', 'restore.pluginData', 'restore.extra', 'restore.mnemon',
   'mirror.mnemonRuntime', 'mirror.mnemonDocuments', 'mirror.mnemonSkills', 'mirror.mnemonMarket',
   'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup',
-  'landing.contentVerify', 'landing.countCompare',
+  'landing.contentVerify', 'landing.countCompare', 'landing.contentVerifyWorkspace', 'landing.contentVerifyMaxFiles',
   'notices.emitSkipped', 'notices.summaryIncludeLanding', 'notices.maxPerGroup',
   'bundle.enabled', 'bundle.includeSlots', 'bundle.excludeSlots', 'bundle.autoRelease', 'bundle.minFiles', 'bundle.targetMB', 'bundle.hardMB', 'bundle.autoDetect'
   'safety.conflictBackupHash', 'safety.fingerprintFull'

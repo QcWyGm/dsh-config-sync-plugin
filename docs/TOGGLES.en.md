@@ -292,6 +292,8 @@ After a pull, check that what landed locally really matches the repo. 0.4.27 ver
 |---|---|---|---|---|
 | `landing.contentVerify` | bool | on | — | **synced** |
 | `landing.countCompare` | bool | on | — | **synced** |
+| `landing.contentVerifyWorkspace` | bool | off | — | **synced** |
+| `landing.contentVerifyMaxFiles` | number | 20000 | 0–200000 | **synced** |
 | `landing.blockOnFail` | bool | off | — | local only |
 
 ### `landing.contentVerify` — Per-file hash compare
@@ -305,6 +307,18 @@ After a pull, check that what landed locally really matches the repo. 0.4.27 ver
 - **What it does**：Compare repo file counts with local file counts per category and record the delta in pull-landing-check.json.
 - **⚠ Risk (what happens if you set it the other way)**：Off leaves only directory-count comparison; losing half the files in one folder stays invisible.
 - **Wired in**：`apply.ps1 Test-PullLanding`
+
+### `landing.contentVerifyWorkspace` — Per-file hash for workspace slots
+
+- **What it does**: Also SHA256-hash user workspace files under `workspace\<slot>` during the pull landing check. Default **off**: workspaces often contain scripts, build artifacts and files rewritten by DSH at runtime, so cross-machine line endings/local edits create many noisy diffs (measured on one machine: a ~49k-file slot reported 49046 differences), and full hashing stalls pull finalization for ~10 minutes. When off, workspaces are checked for existence and total counts only; the pull restore itself is byte-preserving, so missing files are still reported.
+- **⚠ Risk (what happens if you set it the other way)**: On, workspace content mismatches flood the landing notices and slow finalization; off hides workspace content-level differences at landing time. Turn on only for strict byte parity.
+- **Wired in**: `apply.ps1 Invoke-PullContentVerify`
+
+### `landing.contentVerifyMaxFiles` — Landing verify per-zone file cap
+
+- **What it does**: When a verify zone/workspace slot has more repo files than this, the run degrades to existence-only (no per-file hash); `0` = no cap. Default 20000, synced.
+- **⚠ Risk (what happens if you set it the other way)**: Lower skips hashing sooner (faster pull, less content coverage); higher or 0 stalls on large trees. Suggested 10000–50000.
+- **Wired in**: `apply.ps1 Invoke-PullContentVerify`
 
 ### `landing.blockOnFail` — Block on verification failure
 
@@ -427,6 +441,8 @@ These are the settings that actually decide content loss. Everything else is erg
 | `limits.truncationNotice` | **on** | So an enumeration cap shows up as a skipped notice instead of silence. |
 | `landing.contentVerify` | **on** | Per-file hash compare after a pull. Without it, content loss at landing time is invisible. |
 | `landing.countCompare` | **on** | Per-category file counts. Without it, losing half a folder looks fine. |
+| `landing.contentVerifyWorkspace` | **off** | Workspace slots skip per-file hashing by default to avoid false diffs and pull stalls; enable for byte parity. |
+| `landing.contentVerifyMaxFiles` | **20000** | Zones/slots over the cap degrade to existence-only; 0 = unlimited. |
 | `landing.blockOnFail` | **on** *(optional)* | Fails the pull instead of only warning. Choose this when parity matters more than a half-landed DSH. |
 | `restore.verifyAfterWrite` | **on** | Hashes every restored file against the snapshot. |
 | `safety.fingerprintFull` | **on** | Whole-file fingerprints for big files; otherwise a middle-segment edit looks unchanged. |

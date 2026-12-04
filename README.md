@@ -433,6 +433,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.55 pull 落地核对提速 + 第三方插件 API 运行时探测（本次更新）
+
+故障机 PC-202506211140 拉取在「自检」后卡住约 10 分钟：定位为落地内容核对 `Invoke-PullContentVerify` 对 63115 个文件双端全量 SHA256（其中 workspace/DSH破甲 槽位约 4.9 万文件、49046 条噪音 diff），且循环无进度输出。本版两项提速 + 一项自助诊断：
+
+1. **大目录降级 + 进度 + size 预检（pull 提速）**：新增 `landing.contentVerifyMaxFiles`（默认 20000，0=不限，随同步）——单个核对区/工作区槽位文件数超阈值时本轮只核「文件是否落地」、不逐文件哈希；新增 `landing.contentVerifyWorkspace`（默认**关**，随同步）——工作区槽位（常含脚本、构建产物与 DSH 运行时改写文件，跨机换行符/本机改动会造成大量假 diff）默认只做缺失 + 总量计数，需要字节级对账时在高级开关打开；全量哈希区先比文件长度，长度不同直接判异、省掉双端哈希；核对循环每 500 个文件打印一行进度与耗时，不再像卡死。降级区与耗时写入 `pull-landing-check.json` 的 `verify.degraded`。
+2. **面板内第三方插件 API 只读探测（空响应自助定位）**：「同步后加载失败修复」卡新增「探测会话管理接口」按钮，在 DSH 面板浏览器上下文同源请求 `/session-manager/api/annotations`、`/workspaces`（命令行无凭证打不通，面板内可以），按 HTTP 状态与响应体区分 **正常 / 未授权(401/403) / 路由缺失(404，插件 host 未加载) / 空响应(200 空 body，即 Unexpected end of JSON input 同源) / 服务错误(5xx) / 断连或协议未代理**，并给出对应处置（完全退出 DSH 含托盘重启、插件页禁用再启用 dsh-session-manager、必要时升级第三方插件）。只读，不修改任何插件。
+3. **跨机一致性复核**：两机 app 均为 0.2.2-rc.5、dsh-session-manager 均 0.7.10、config-sync 均 0.4.54、23 依赖/28 bundle 完全一致，排除「版本漂移」；本版把 pull 后插件运行时健康的可见性补到面板，配合 0.4.54 的依赖层修复卡形成「依赖 → 路由 → 运行时」三层诊断。
+
+同步语义零改动（contentVerify/countCompare 默认仍开，仅工作区哈希默认策略与大目录阈值变化，均可在高级开关调回）。实测：node --check、selftest（含端到端 capture→apply）、clientcheck 全绿。
+
 ### 0.4.54 跨机同步后「会话标记/工作区加载失败：Unexpected end of JSON input」修复（本次更新）
 
 故障机 PC-202506211140 同步后前端报「会话标记加载失败 / 工作区加载失败：Unexpected end of JSON input」。排查确认磁盘 JSON 全部合法、DSH 重启后本地服务正常，根因是同步/重装窗口期插件 host 与前端 API 空响应（`response.json()` 解析空 body）。插件侧三处加固：

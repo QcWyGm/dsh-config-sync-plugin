@@ -362,6 +362,23 @@ check('修复卡：GET 诊断 + POST fix 调 /config-sync/repair-deps',
   && source.includes("M('一键修复（含 pnpm install）', 'Fix now (pnpm install)')"),
   '修复卡路由/按钮/POST 不全')
 
+// ---- 0.4.55 第三方插件 API 运行时只读探测（Unexpected end of JSON input 自助定位）----
+check('探测卡：有 probePluginApi 与 session-manager 端点',
+  source.includes('async function probePluginApi()')
+  && source.includes("'/session-manager/api/annotations'")
+  && source.includes("'/session-manager/api/workspaces'"),
+  '缺 probePluginApi / session-manager 端点')
+check('探测卡：区分 404/401/空响应/断连并给引导',
+  source.includes('res.status === 404') && source.includes('res.status === 401 || res.status === 403')
+  && source.includes("row.kind = 'empty'") && source.includes("row.kind = 'network'")
+  && source.includes("row.kind = 'missing'"),
+  '缺状态分类（404/401/empty/network）')
+check('探测卡：修复卡挂载探测按钮与结果渲染',
+  source.includes('onClick: runProbe')
+  && source.includes("M('探测会话管理接口', 'Probe session-manager API')")
+  && source.includes('probe.map((r, i) =>'),
+  '缺探测按钮 / 结果列表渲染')
+
 // ---- 0.4.50 候选/已决定空内容不渲染 + 已决定默认收起 ----
 check('分包卡：已决定默认收起（0.4.50）',
   source.includes('const [decidedOpen, setDecidedOpen] = react.useState(false)')

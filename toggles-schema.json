@@ -657,6 +657,21 @@
           "wired": "restore.ps1 校验段"
         },
         {
+          "id": "restore.verifyMaxFiles",
+          "type": "number",
+          "default": 5000,
+          "min": 0,
+          "max": 200000,
+          "sync": true,
+          "labelZh": "写后校验文件数上限",
+          "labelEn": "Verify after write file limit",
+          "descZh": "还原写后逐文件 SHA256 的最大核验文件数（0=不限）。skills/presets 目录文件多时防止收尾卡住；超上限按清单顺序采样核验前 N 个，其余跳过并在统计标明 verified/skipped。",
+          "descEn": "Max files to hash-verify after restore write-back (0=unlimited). Skills/presets trees can be large; exceeding the limit samples the first N files in manifest order and marks the rest skipped.",
+          "riskZh": "设太小（如 100）会让校验变成采样，漏报风险上升；设 0 或极大值会在大快照上卡很久。建议 1000-10000，0=不限。",
+          "riskEn": "Too low (e.g. 100) makes verification sampling-only with higher miss risk; 0 or very large stalls on large snapshots. Suggested 1000-10000, 0=unlimited.",
+          "wired": "restore.ps1 校验段"
+        },
+        {
           "id": "restore.settingsSelfBackup",
           "type": "bool",
           "default": true,
@@ -716,6 +731,34 @@
           "riskZh": "关掉后只剩目录数比对，一个目录里少一半文件也看不出来。",
           "riskEn": "Off leaves only directory-count comparison; losing half the files in one folder stays invisible.",
           "wired": "apply.ps1 Test-PullLanding"
+        },
+        {
+          "id": "landing.contentVerifyWorkspace",
+          "type": "bool",
+          "default": false,
+          "sync": true,
+          "labelZh": "工作区槽位逐文件哈希",
+          "labelEn": "Per-file hash for workspace slots",
+          "descZh": "拉取落地核对时，对 workspace\\<槽> 下的用户工作区文件也逐个算 SHA256。默认关：工作区常含脚本、构建产物与 DSH 运行时改写的文件，跨机换行符/本机改动会产生大量噪音 diff，大槽位（实测约 4.9 万文件）还会让 pull 收尾卡约十分钟；关闭后只核「文件是否落地」与总量计数。",
+          "descEn": "Hash user workspace files under workspace\\<slot> during pull landing check. Off by default: workspaces often contain scripts, build artifacts and files rewritten by DSH at runtime, so cross-machine line endings/local edits produce noisy diffs, and a huge slot (~49k files measured) stalls pull finalization for ~10 minutes. Off keeps existence + count checks only.",
+          "riskZh": "关闭后工作区文件「内容不同」无法在落地自检中发现（pull 还原本身是字节保真拷贝，缺失与计数仍会报）；需要严格字节对账时打开。",
+          "riskEn": "Off means workspace content mismatches are not detected at landing (pull restore itself is byte-preserving; missing/count are still reported). Turn on for strict byte parity.",
+          "wired": "apply.ps1 Invoke-PullContentVerify"
+        },
+        {
+          "id": "landing.contentVerifyMaxFiles",
+          "type": "number",
+          "default": 20000,
+          "min": 0,
+          "max": 200000,
+          "sync": true,
+          "labelZh": "落地核对单区文件数阈值",
+          "labelEn": "Landing verify per-zone file cap",
+          "descZh": "单个核对区/工作区槽位的仓库文件数超过该值时，本轮降级为只核缺失、不逐文件哈希（0=不限制）。",
+          "descEn": "When a verify zone/workspace slot has more repo files than this, the run degrades to existence-only (no per-file hash); 0 = no cap.",
+          "riskZh": "调小会更早跳过哈希、更快但漏报内容差异；调大或设 0 会在大目录上耗时很久。建议 10000-50000。",
+          "riskEn": "Lower skips hashing sooner (faster, less content coverage); higher or 0 stalls on big trees. Suggested 10000-50000.",
+          "wired": "apply.ps1 Invoke-PullContentVerify"
         },
         {
           "id": "landing.blockOnFail",
