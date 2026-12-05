@@ -1079,6 +1079,150 @@ console.log('== selftest.mnemonGuard：坏 JSON 不扩散 / repair 备份恢复 
   }
 }
 
+// == 0.4.58 跨机进化建议降级：源码契约 + adapt-mnemon-evolution.mjs 运行时夹具（不碰真实 ~/.dsh）==
+console.log('== selftest.mnemonCrossMachine：跨机 project-dsh 悬空建议自动降级 / 备份 / 幂等 / 开关契约 ==')
+{
+  const toolsDir = hereSelf2()
+  const rootDir = join(toolsDir, '..')
+  const readSrc = (rel) => readFileSync(join(rootDir, rel), 'utf8')
+  const commonSrc = readSrc('runtime/dsh-sync-common.ps1')
+  const applySrc = readSrc('runtime/apply.ps1')
+  const schemaSrc = readSrc('toggles-schema.json')
+  const countId = (src, id) => (src.match(new RegExp(id.replace(/\./g, '\\.'), 'g')) || []).length
+
+  // --- 源码契约：apply 接入、common 默认值表+跨机白名单、schema 条目 ---
+  check('0.4.58 apply 接入跨机进化降级开关与脚本', applySrc.includes('mnemon.crossMachineEvolution') && applySrc.includes('adapt-mnemon-evolution.mjs'))
+  check('0.4.58 common 默认值表+白名单含 mnemon.crossMachineEvolution', countId(commonSrc, 'mnemon.crossMachineEvolution') >= 2)
+  check('0.4.58 common 补齐 mnemon.validateJson 默认值/白名单（0.4.57 漂移回归）', countId(commonSrc, 'mnemon.validateJson') >= 2)
+  check('0.4.58 common 补齐 sessions.autoHideCapture 默认值/白名单（0.4.57 漂移回归）', countId(commonSrc, 'sessions.autoHideCapture') >= 2)
+  check('0.4.58 common 补齐 sessions.smArchiveAlign 默认值/白名单（0.4.57 漂移回归）', countId(commonSrc, 'sessions.smArchiveAlign') >= 2)
+  let schema58 = null
+  try { schema58 = JSON.parse(schemaSrc) } catch (e) { check('0.4.58 toggles-schema.json 合法', false, e.message) }
+  if (schema58) {
+    const findToggle = (node, id) => {
+      if (!node || typeof node !== 'object') return null
+      if (node.id === id) return node
+      for (const k of Object.keys(node)) { const r = findToggle(node[k], id); if (r) return r }
+      return null
+    }
+    const t = findToggle(schema58, 'mnemon.crossMachineEvolution')
+    check('0.4.58 schema 含 mnemon.crossMachineEvolution', !!t)
+    check('0.4.58 新开关默认开且跨机同步', !!t && t.default === true && t.sync === true, t && JSON.stringify({ d: t.default, s: t.sync }))
+    check('0.4.58 新开关 wired 到 apply 与 adapt 脚本', !!t && Array.isArray(t.wired) && t.wired.includes('runtime/apply.ps1') && t.wired.includes('tools/adapt-mnemon-evolution.mjs'), t && JSON.stringify(t.wired))
+  }
+  const adaptScript = join(toolsDir, 'adapt-mnemon-evolution.mjs')
+  check('0.4.58 adapt-mnemon-evolution.mjs 存在', existsSync(adaptScript))
+
+  // --- 运行时夹具：临时目录 dry-run / apply / 幂等 / 坏 JSON / include-user / --out ---
+  if (existsSync(adaptScript)) {
+    const fxRoot = mkdtempSync(join(tmpdir(), 'cfg-sync-mnemon-xm-'))
+    const run = (args) => {
+      const r = spawnSync(process.execPath, [adaptScript, ...args], { encoding: 'utf8' })
+      let json = null
+      try { json = JSON.parse(r.stdout) } catch { /* 非 JSON 输出 */ }
+      return { code: r.status, json, stderr: r.stderr }
+    }
+    const ledgerPath = join(fxRoot, 'skills', 'ledger.json')
+    mkdirSync(join(fxRoot, 'skills'), { recursive: true })
+    mkdirSync(join(fxRoot, 'present'), { recursive: true })
+    writeFileSync(join(fxRoot, 'present', 'SKILL.md'), '# present skill', 'utf8')
+    const mkLedger = () => ({
+      version: 1,
+      suggestions: [
+        { id: 's1', skillName: 'release', skillKey: 'project-dsh:release', action: 'update', status: 'pending', origin: { path: join(fxRoot, 'missing-source', 'SKILL.md'), workspace: join(fxRoot, 'missing-source') } },
+        { id: 's2', skillName: 'present', skillKey: 'project-dsh:present', action: 'update', status: 'pending', origin: { path: join(fxRoot, 'present', 'SKILL.md'), workspace: join(fxRoot, 'present') } },
+        { id: 's3', skillName: 'userctx', skillKey: 'user-dsh:userctx', action: 'update', status: 'pending', origin: { path: join(fxRoot, 'missing-user', 'SKILL.md') } },
+        { id: 's4', skillName: 'newskill', skillKey: 'project-dsh:newskill', action: 'create', status: 'pending' },
+        { id: 's5', skillName: 'adopted', skillKey: 'project-dsh:adopted', action: 'update', status: 'adopted', origin: { path: join(fxRoot, 'missing-adopted', 'SKILL.md') } }
+      ],
+      drafts: [
+        { id: 'd1', suggestionId: 's1', status: 'ready' },
+        { id: 'd2', suggestionId: 's1', status: 'adopted' },
+        { id: 'd3', suggestionId: 's2', status: 'ready' },
+        { id: 'd4', suggestionId: 's3', status: 'ready' }
+      ]
+    })
+    const writeLedger = (obj) => writeFileSync(ledgerPath, JSON.stringify(obj, null, 2), 'utf8')
+    const readLedger = () => JSON.parse(readFileSync(ledgerPath, 'utf8'))
+    const findS = (L, id) => L.suggestions.find((x) => x.id === id)
+    const findD = (L, id) => L.drafts.find((x) => x.id === id)
+    try {
+      writeLedger(mkLedger())
+
+      // A. dry-run：只报告 s1，不写、不备份、原件不变
+      const dry = run(['--ledger=' + ledgerPath, '--backup-dir=' + join(fxRoot, 'bakDry'), '--dry-run'])
+      check('0.4.58 dry-run 退出码=0', dry.code === 0, 'code=' + dry.code + ' ' + dry.stderr)
+      check('0.4.58 dry-run 仅命中悬空 project 建议 s1', dry.json && dry.json.adaptedCount === 1 && dry.json.adapted[0].id === 's1', JSON.stringify(dry.json && dry.json.adapted))
+      check('0.4.58 dry-run 报告将丢弃 d1', dry.json && dry.json.draftDiscardedCount === 1 && dry.json.adapted[0].discardedDraftIds.includes('d1'))
+      check('0.4.58 dry-run 不产生备份', dry.json && dry.json.backup === null)
+      const dryL = readLedger()
+      check('0.4.58 dry-run 不改写台账（s1 仍 pending、d1 仍 ready）', findS(dryL, 's1').status === 'pending' && findD(dryL, 'd1').status === 'ready')
+
+      // B. apply：s1 dismissed + d1 discarded，备份为原始台账，其余不误伤
+      const bakApp = join(fxRoot, 'bakApp')
+      const app = run(['--ledger=' + ledgerPath, '--backup-dir=' + bakApp])
+      check('0.4.58 apply 退出码=0', app.code === 0, 'code=' + app.code + ' ' + app.stderr)
+      check('0.4.58 apply adaptedCount=1', app.json && app.json.adaptedCount === 1, JSON.stringify(app.json && app.json.adaptedCount))
+      const bakLedger = join(bakApp, 'skills', 'ledger.json')
+      check('0.4.58 apply 备份文件存在', existsSync(bakLedger))
+      if (existsSync(bakLedger)) {
+        const bakL = JSON.parse(readFileSync(bakLedger, 'utf8'))
+        check('0.4.58 备份是改写前原始台账（s1 仍 pending）', findS(bakL, 's1').status === 'pending')
+      }
+      const L1 = readLedger()
+      check('0.4.58 apply 后 s1=dismissed 且带 crossMachineAdapted 标记', findS(L1, 's1').status === 'dismissed' && !!findS(L1, 's1').crossMachineAdapted && findS(L1, 's1').crossMachineAdapted.reason === 'origin-path-missing')
+      check('0.4.58 apply 后关联 ready 草案 d1=discarded', findD(L1, 'd1').status === 'discarded')
+      check('0.4.58 apply 后非 ready 草案 d2 不动', findD(L1, 'd2').status === 'adopted')
+      check('0.4.58 apply 后存在源文件的 s2 不动', findS(L1, 's2').status === 'pending')
+      check('0.4.58 apply 后 s2 关联草案 d3 不动', findD(L1, 'd3').status === 'ready')
+      check('0.4.58 apply 后 user-dsh s3 默认不动', findS(L1, 's3').status === 'pending')
+      check('0.4.58 apply 后 s3 关联草案 d4 不动', findD(L1, 'd4').status === 'ready')
+      check('0.4.58 apply 后 create 建议 s4 不动', findS(L1, 's4').status === 'pending')
+      check('0.4.58 apply 后已采纳 s5 不动', findS(L1, 's5').status === 'adopted')
+
+      // C. 幂等：再次 apply 0 条、不新增备份
+      const app2 = run(['--ledger=' + ledgerPath, '--backup-dir=' + join(fxRoot, 'bakApp2')])
+      check('0.4.58 幂等再次 apply adaptedCount=0', app2.code === 0 && app2.json && app2.json.adaptedCount === 0, JSON.stringify(app2.json && app2.json.adaptedCount))
+      check('0.4.58 幂等不产生新备份', app2.json && app2.json.backup === null)
+
+      // D. 坏 JSON 退出 2 且 ok=false
+      const badLedger = join(fxRoot, 'bad', 'ledger.json')
+      mkdirSync(join(fxRoot, 'bad'), { recursive: true })
+      writeFileSync(badLedger, '{broken json', 'utf8')
+      const bad = run(['--ledger=' + badLedger, '--backup-dir=' + join(fxRoot, 'bakBad')])
+      check('0.4.58 坏 JSON 退出码=2', bad.code === 2, 'code=' + bad.code)
+      check('0.4.58 坏 JSON 返回 ok=false', bad.json && bad.json.ok === false && /JSON/.test(bad.json.error || ''), JSON.stringify(bad.json))
+
+      // E. 缺参数退出 2
+      const noArg = run([])
+      check('0.4.58 缺 --ledger/--mnemon-dir 退出码=2', noArg.code === 2 && noArg.json && noArg.json.ok === false, 'code=' + noArg.code)
+
+      // F. --include-user：默认不处理 user-dsh，显式开启后降级
+      const userLedger = join(fxRoot, 'user-ledger.json')
+      writeFileSync(userLedger, JSON.stringify({
+        version: 1,
+        suggestions: [{ id: 's3', skillName: 'userctx', skillKey: 'user-dsh:userctx', action: 'update', status: 'pending', origin: { path: join(fxRoot, 'missing-user', 'SKILL.md') } }],
+        drafts: []
+      }, null, 2), 'utf8')
+      const uDry = run(['--ledger=' + userLedger, '--dry-run'])
+      check('0.4.58 默认不处理 user-dsh（adaptedCount=0）', uDry.code === 0 && uDry.json && uDry.json.adaptedCount === 0, JSON.stringify(uDry.json && uDry.json.adaptedCount))
+      const uApp = run(['--ledger=' + userLedger, '--include-user', '--backup-dir=' + join(fxRoot, 'bakUser')])
+      check('0.4.58 --include-user 降级 user-dsh 悬空建议', uApp.code === 0 && uApp.json && uApp.json.adaptedCount === 1 && uApp.json.adapted[0].id === 's3', JSON.stringify(uApp.json && uApp.json.adapted))
+
+      // G. --out 结果文件通道（apply.ps1 依赖落文件读取，规避 Electron stdout 抓取）
+      const outFile = join(fxRoot, 'out.json')
+      const outRun = run(['--ledger=' + ledgerPath, '--dry-run', '--out=' + outFile])
+      check('0.4.58 --out 退出码=0 且结果文件存在', outRun.code === 0 && existsSync(outFile))
+      if (existsSync(outFile)) {
+        const outJson = JSON.parse(readFileSync(outFile, 'utf8'))
+        check('0.4.58 --out 文件内容 ok=true 且含 adaptedCount', outJson.ok === true && typeof outJson.adaptedCount === 'number')
+      }
+    } finally {
+      rmSync(fxRoot, { recursive: true, force: true })
+    }
+  }
+}
+
 cleanupIsolatedHome()
 process.exit(failures === 0 ? 0 : 1)
 

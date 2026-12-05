@@ -96,6 +96,7 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 | `mirror.mnemonSkills` | bool | on | — | **synced** |
 | `mirror.mnemonMarket` | bool | on | — | **synced** |
 | `mnemon.validateJson` | bool | on | — | **synced** |
+| `mnemon.crossMachineEvolution` | bool | on | — | **synced** |
 
 ### `mirror.workspace` — Mirror-delete workspace files
 
@@ -168,6 +169,12 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 - **What it does**：Parse-validate mnemon JSON (ledger/evals/preferences/budget/market) before capture: corrupt files are not stored and the last valid repo copy is kept with a warning; before restore, corrupt repo JSON never overwrites a healthy local ledger and is backed up, preventing mnemon self-written broken JSON from spreading across machines and breaking the Skills page.
 - **⚠ Risk (what happens if you set it the other way)**：Off restores old behavior where corrupt JSON is captured/restored as-is and can break the Skills page; keep on.
 - **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mnemon.crossMachineEvolution` — Auto-downgrade orphaned project evolution suggestions after cross-machine sync
+
+- **What it does**：After apply restores the mnemon ledger, pending `update` suggestions with `skillKey=project-*` whose `origin.path` does not exist on this machine (source absolute paths such as `G:\DeepSeekHarness\...` cannot be matched exactly by the mnemon backend when the target drive/workspace differs, so the Evolution page shows the "original skill file deleted/moved/unreadable" warning) are set to `dismissed` and their linked `ready` drafts to `discarded`; the ledger is backed up to `<DshHome>\backups\mnemon-cross-machine-<timestamp>\` before writing. Only project-scoped suggestions are handled; `user-dsh:*` are left untouched by default, `create`/already-handled suggestions are untouched, and repeated runs are idempotent.
+- **⚠ Risk (what happens if you set it the other way)**：Off restores the old behavior: orphaned cross-machine project suggestions keep showing the missing-file warning on the Evolution page and require manual re-adoption on the source machine or restoring the skill path locally; keep on.
+- **Wired in**：`runtime/apply.ps1`,`tools/adapt-mnemon-evolution.mjs`
 
 ## limits · Scope & limits
 

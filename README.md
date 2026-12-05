@@ -433,6 +433,22 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.58 跨机同步后「技能进化」原文件缺失黄条自动降级（本次更新）
+
+故障机 PC-202506211140 拉取 0.4.57 后，技能管理 → 进化页选中 `dsh-config-sync-plugin-release` 卡时出现黄色提示「原技能文件已删除、移动或无法读取。请恢复文件，或在新位置打开技能并重新生成草案。」。根因不是技能正文没同步（项目级技能正文已随 `mnemon` 目录采集到仓库并还原），而是 **mnemon 进化台账 `mnemon\skills\ledger.json` 里的项目级更新建议（`skillKey=project-dsh:*`）写死了源机绝对路径**（如 `G:\DeepSeekHarness\...\SKILL.md`、`origin.workspace=G:\DeepSeekHarness\...`）；目标机 AppRoot 是 `D:\DeepSeekHarness`，dsh-mnemon 后端 `original()` 会按 `origin.workspace` 加载技能 catalog 并要求 `resolve(c.path)===resolve(origin.path)` 精确匹配，盘符/工作区不同即判定 `missing`，前端据此显示 skillGone 黄条。用户级建议（`user-dsh:*`，两机同为 `C:\Users\<用户>\.dsh\skills`）与新建建议（create，不依赖原文件）不受影响。
+
+本版在 apply 还原 mnemon 台账后新增确定性适配（开关 `mnemon.crossMachineEvolution`，默认开、随同步）：
+
+1. **自动降级悬空的项目级进化建议**：对 `status=pending`、`action=update`、`skillKey=project-*` 且 `origin.path` 在本机确实不存在的建议，置为 `dismissed`（完整记录与证据保留、可逆），并把关联的 `ready` 草案置为 `discarded`（与 mnemon 插件自身「忽略」建议的联动一致），使其从「待处理」列表消失、不再显示原文件缺失黄条。改动前把原台账备份到 `<DshHome>\backups\mnemon-cross-machine-<时间戳>\skills\ledger.json`。
+2. **只处理确定悬空的建议，不误伤**：`origin.path` 在本机存在（盘符/工作区一致、技能已就位）的建议保持 pending；`user-dsh:*` 默认不动（路径两机一致、通常可移植，需要时可加 `--include-user`）；`create`、已采纳/已忽略的建议不动；脚本幂等，重复 apply 不会重复降级或重复备份。
+3. **离线手动工具** `tools/adapt-mnemon-evolution.mjs`：默认 dry-run（只报告将降级的建议与将丢弃的草案，不写文件、不备份）；`--apply` 执行降级并备份；`--ledger=<path>` 或 `--mnemon-dir=<mnemon目录>` 指定台账，`--dsh-home=<DshHome>` 指定备份根，`--include-user` 同时处理用户级建议，`--no-drafts` 不联动草案，`--out=<result.json>` 把结果落文件（apply 内部即用此通道，规避 Electron stdout 抓取）。退出码 0 成功（含 dry-run/无候选）、2 参数或 JSON/IO 错误。
+
+**如何恢复 / 重新采纳**：降级只改台账状态、不删除任何技能或证据。若日后在本机把技能恢复到 `origin.path`（或在源机重新采纳并重新同步台账），可把对应建议的 `status` 从 `dismissed` 改回 `pending`；也可用备份 `backups\mnemon-cross-machine-<时间戳>\skills\ledger.json` 整体还原。若希望关闭自动降级，在面板「高级开关」里关闭 `mnemon.crossMachineEvolution`（随同步，两机一致），关闭后回到旧行为（悬空建议保留并显示黄条）。
+
+**顺带补齐 0.4.57 开关的运行时默认值/跨机白名单漂移**：`mnemon.validateJson`、`sessions.autoHideCapture`、`sessions.smArchiveAlign` 此前已在 `toggles-schema.json` 声明默认值与 `sync=true`，但 `runtime/dsh-sync-common.ps1` 的 `$SyncToggleDefaults` 与 `$SyncToggleSyncIds` 漏接，导致无人值守 apply 时 `Test-SyncToggle` 回退 `$false`、且不随 settings 跨机导出；本版一并补入（validateJson/autoHideCapture 默认开、smArchiveAlign 默认关，均随同步），并在 selftest 增加 schema↔defaults 一致性回归断言。
+
+实测：三个 runtime ps1 AST 解析 OK、`node --check` 工具与 index/client 语法 OK、`npm run verify`（selftest 全量 + clientcheck）全绿，其中新增 0.4.58 夹具 38 项（源码契约 9 项 + 运行时 dry-run/apply/备份/草案联动/不误伤/幂等/坏 JSON/缺参/include-user/--out 29 项）。
+
 ### 0.4.57 记忆台账 JSON 防扩散 + 后台会话隐藏跨机回传 + session-manager 归档通道对齐（本次更新）
 
 故障机 PC-202506211140 在 2026-12-05 10:13 拉取后暴露两个症状：①技能管理页红条 `Skills Source file is unreadable: ...\mnemon\skills\ledger.json: Expected ',' or '}' ...`（台账 JSON 在技能正文的 PowerShell 字符串里含未转义引号/反斜杠被写坏，又经 capture 入库、apply 覆盖跨机扩散，技能页停在加载中）；②同步后左侧增强工作区树（由 dsh-session-manager 0.7.10 渲染）仍显示本应隐藏的历史会话。本版从「采集/还原校验、隐藏状态回传、第三方归档通道对齐」三层根治：

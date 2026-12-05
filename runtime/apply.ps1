@@ -1643,6 +1643,52 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
     if ($mf.Extension.ToLower() -in $mnTextExt) { Expand-AppRootFile (Get-LongPathSafe $dstFile) $appRootFwd | Out-Null }
     $mnRestored++
   }
+  # 0.4.58：跨机进化建议降级。mnemon 台账里 project-dsh 更新建议带源机绝对
+  # origin.path/workspace，目标机后端按 origin.workspace 加载 catalog 并要求路径精确匹配，
+  # 盘符/工作区不同会在进化页报「原技能文件已删除、移动或无法读取」。还原+占位符展开后，
+  # 对本机 origin.path 确实缺失的 pending 项目级建议自动 dismissed（记录/证据保留、可恢复）。
+  if (Test-SyncToggle $T 'mnemon.crossMachineEvolution') {
+    $mnLedger = Join-Path $mnemonDst 'skills\ledger.json'
+    if (Test-Path -LiteralPath $mnLedger) {
+      $adaptScript = Join-Path $PSScriptRoot '..\tools\adapt-mnemon-evolution.mjs'
+      if (-not (Test-Path -LiteralPath $adaptScript)) { $adaptScript = Join-Path $PSScriptRoot 'tools\adapt-mnemon-evolution.mjs' }
+      if (-not (Test-Path -LiteralPath $adaptScript)) { $adaptScript = Join-Path $RepoRoot 'tools\adapt-mnemon-evolution.mjs' }
+      if (-not (Test-Path -LiteralPath $adaptScript)) { $adaptScript = Join-Path $RepoRoot 'runtime\tools\adapt-mnemon-evolution.mjs' }
+      if ($adaptScript -and (Test-Path -LiteralPath $adaptScript)) {
+        $mnNodeRunner = if ($nodeRunner) { $nodeRunner } else { Get-HostNodeRunner $AppRoot }
+        if ($mnNodeRunner) {
+          $mnAdaptOut = Join-Path $env:TEMP ('dsh-mnemon-adapt-{0}.json' -f (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
+          $mnAdaptOldNode = $env:ELECTRON_RUN_AS_NODE
+          try {
+            if ($mnNodeRunner.Electron) { $env:ELECTRON_RUN_AS_NODE = '1' } else { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+            & $mnNodeRunner.Exe $adaptScript --ledger="$mnLedger" --dsh-home="$DshHome" --app-root="$AppRoot" --out="$mnAdaptOut" | Out-Null
+            if (Test-Path -LiteralPath $mnAdaptOut) {
+              $mnAdapt = ([IO.File]::ReadAllText($mnAdaptOut) | ConvertFrom-Json)
+              if ($mnAdapt -and $mnAdapt.ok -and [int]$mnAdapt.adaptedCount -gt 0) {
+                $mnAdaptNames = @($mnAdapt.adapted | ForEach-Object { [string]$_.skillName }) -join ', '
+                Ok ("跨机进化建议已降级 {0} 条（项目级技能源路径在本机缺失，置为已忽略、证据保留；备份：{1}）：{2}" -f [int]$mnAdapt.adaptedCount, $mnAdapt.backup, $mnAdaptNames)
+                Add-SyncNotice -Kind 'mnemon-cross-machine' -Path 'mnemon\skills\ledger.json' -Reason ("跨机悬空进化建议自动降级 {0} 条：{1}；备份 {2}" -f [int]$mnAdapt.adaptedCount, $mnAdaptNames, $mnAdapt.backup)
+                if ([int]$mnAdapt.draftDiscardedCount -gt 0) {
+                  Say ("  联动丢弃 {0} 个关联 ready 草案（与 mnemon 忽略行为一致）" -f [int]$mnAdapt.draftDiscardedCount)
+                }
+              }
+            } else {
+              Warn '跨机进化建议降级脚本未产出结果文件（可能 Node/Electron 执行失败），本次跳过，不影响 mnemon 还原'
+            }
+          } catch {
+            Warn ("跨机进化建议降级执行失败（不影响 mnemon 还原）：{0}" -f $_.Exception.Message)
+          } finally {
+            if ($null -eq $mnAdaptOldNode) { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue } else { $env:ELECTRON_RUN_AS_NODE = $mnAdaptOldNode }
+            Remove-Item -LiteralPath $mnAdaptOut -Force -ErrorAction SilentlyContinue
+          }
+        } else {
+          Warn '未找到 Node/客户端执行器，跳过跨机进化建议降级（不影响 mnemon 还原）'
+        }
+      } else {
+        Warn '缺少 adapt-mnemon-evolution.mjs，跳过跨机进化建议降级（请确认插件完整安装）'
+      }
+    }
+  }
   # 本机有、仓库没有的记忆文件：默认保留并提示（它可能是本机新写的、还没 capture 的记忆）。
   # 关闭分区的本机文件不参与判断，避免被 -PruneMnemon 误删。
   $extra = @()

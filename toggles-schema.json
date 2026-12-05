@@ -328,6 +328,22 @@
             "runtime/capture.ps1",
             "runtime/apply.ps1"
           ]
+        },
+        {
+          "id": "mnemon.crossMachineEvolution",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "跨机进化建议自动降级（项目级技能悬空）",
+          "labelEn": "Auto-downgrade cross-machine evolution suggestions (orphan project skills)",
+          "descZh": "apply 还原 mnemon 台账后，对 pending 的项目级技能更新建议（skillKey=project-*）检查 origin.path 在本机是否存在；跨机同步后源机盘符/工作区路径（如 G:\\DeepSeekHarness\\...）在本机缺失时，自动把该建议置为 dismissed（完整记录与证据保留、关联 ready 草案置 discarded），避免技能管理→进化页显示「原技能文件已删除、移动或无法读取」黄条。改动前备份 ledger 到 backups\\mnemon-cross-machine-<时间戳>，可在源机重新采纳，或在本机恢复技能到 origin.path 后把 status 改回 pending。仅处理项目级建议；用户级（user-*）路径两机一致，默认不动。",
+          "descEn": "After restoring the mnemon ledger on apply, pending project-scoped skill update suggestions (skillKey=project-*) are checked: if origin.path (a source-machine absolute path such as G:\\DeepSeekHarness\\...) is missing on this machine after cross-machine sync, the suggestion is set to dismissed (full record and evidence kept; linked ready drafts discarded), preventing the Evolution page from showing the 'original skill file deleted/moved/unreadable' warning. The ledger is backed up to backups\\mnemon-cross-machine-<timestamp> before writing; re-adopt on the source machine or restore the skill at origin.path and set status back to pending. Only project-scoped suggestions are handled; user-scoped (user-*) paths are identical across machines and are left untouched by default.",
+          "riskZh": "关闭后回到旧行为：跨机悬空的项目级进化建议会在进化页显示原文件缺失黄条；建议保持开启。",
+          "riskEn": "Off restores the old behavior: orphaned cross-machine project suggestions keep showing the missing-file warning on the Evolution page; keep on.",
+          "wired": [
+            "runtime/apply.ps1",
+            "tools/adapt-mnemon-evolution.mjs"
+          ]
         }
       ]
     },

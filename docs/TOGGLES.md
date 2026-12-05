@@ -96,6 +96,7 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 | `mirror.mnemonSkills` | bool | 开 | — | **随同步** |
 | `mirror.mnemonMarket` | bool | 开 | — | **随同步** |
 | `mnemon.validateJson` | bool | 开 | — | **随同步** |
+| `mnemon.crossMachineEvolution` | bool | 开 | — | **随同步** |
 
 ### `mirror.workspace` — 工作区资料镜像删除
 
@@ -168,6 +169,12 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 - **作用**：capture 采集 mnemon 的 ledger/evals/preferences/budget/market 等 JSON 前先解析校验：损坏文件不入库、仓库保留上一合法版并告警；apply 还原前同样校验，仓库坏文件不覆盖本机合法台账并备份留证，防止 mnemon 自写的坏 JSON 跨机扩散导致技能管理页报 unreadable。
 - **⚠ 风险（反着设会怎样）**：关闭后回到旧行为：损坏 JSON 会照常采集/覆盖，可能再次让技能管理页报错；建议保持开启。
 - **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mnemon.crossMachineEvolution` — 跨机同步后自动降级悬空的项目级进化建议
+
+- **作用**：apply 还原 mnemon 台账后，对 `status=pending`、`action=update`、`skillKey=project-*` 且 `origin.path` 在本机不存在的进化建议（源机绝对路径如 `G:\DeepSeekHarness\...` 在目标机盘符/工作区不同时无法被 mnemon 后端精确匹配，进化页会显示「原技能文件已删除、移动或无法读取」黄条）自动置为 `dismissed`，并把关联 `ready` 草案置为 `discarded`；改动前备份台账到 `<DshHome>\backups\mnemon-cross-machine-<时间戳>\`。只处理项目级建议，`user-dsh:*` 默认不动，`create`/已处理建议不动，重复执行幂等。
+- **⚠ 风险（反着设会怎样）**：关闭后回到旧行为：跨机悬空的项目级进化建议会继续在进化页显示原文件缺失黄条，需要人工在源机重新采纳或在本机恢复技能路径；建议保持开启。
+- **生效位置**：`runtime/apply.ps1`、`tools/adapt-mnemon-evolution.mjs`
 
 ## limits · 范围与上限
 

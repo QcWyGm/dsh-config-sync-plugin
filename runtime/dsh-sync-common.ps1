@@ -1229,6 +1229,12 @@ $SyncToggleDefaults = [ordered]@{
   'mirror.mnemonDocuments'        = $true
   'mirror.mnemonSkills'           = $true
   'mirror.mnemonMarket'           = $true
+  # 0.4.58：mnemon 台账跨机进化建议降级（project-dsh 源路径在本机缺失时自动 dismissed，可恢复）
+  'mnemon.validateJson'           = $true
+  'mnemon.crossMachineEvolution'  = $true
+  # 0.4.57 三个开关补进默认值表（schema 已声明 default，PS 运行时此前漏接、默认回退 false）
+  'sessions.autoHideCapture'      = $true
+  'sessions.smArchiveAlign'       = $false
   'restore.rollbackToPoint'       = $false
   'restore.verifyAfterWrite'      = $true
   'restore.verifyMaxFiles'        = 5000
@@ -1420,6 +1426,8 @@ $SyncToggleSyncIds = @(
   'limits.sessionProjcache',
   'restore.skills', 'restore.presets', 'restore.pluginData', 'restore.extra', 'restore.mnemon',
   'mirror.mnemonRuntime', 'mirror.mnemonDocuments', 'mirror.mnemonSkills', 'mirror.mnemonMarket',
+  'mnemon.validateJson', 'mnemon.crossMachineEvolution',
+  'sessions.autoHideCapture', 'sessions.smArchiveAlign',
   'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup',
   'landing.contentVerify', 'landing.countCompare', 'landing.contentVerifyWorkspace', 'landing.contentVerifyMaxFiles',
   'sessions.duplicateDetect', 'sessions.captureDedup', 'sessions.applyCanonicalOnly', 'sessions.autoRepairDuplicates',
