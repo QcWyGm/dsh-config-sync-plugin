@@ -3210,6 +3210,8 @@ window.__ModuleLoader__.load({
       // 页头一体化工具栏：自动同步开关/按钮的忙碌态；插件更新弹窗的展开态
       const [tbBusy, setTbBusy] = react.useState('')
       const [showUpdate, setShowUpdate] = react.useState(false)
+      // 0.4.59：「同步后加载失败修复」「会话重复与工作区健康」收进页头扳手弹窗，不再平铺概览。
+      const [showRepair, setShowRepair] = react.useState(false)
       // 待办明细展开态：按分组 id 记，点分组标题即展开/收起该组的具体名称（会话记录名 / 本机 profile 文件）
       const [pendingOpen, setPendingOpen] = react.useState({})
       // 待办卡总开关：默认展开，让具体会话记录名 / 本机 profile 一进来就可见
@@ -3275,6 +3277,8 @@ window.__ModuleLoader__.load({
         gear: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('circle', { cx: 12, cy: 12, r: 3 }), h('path', { d: 'M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 1 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z' })),
         down: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }), h('polyline', { points: '7 10 12 15 17 10' }), h('line', { x1: 12, y1: 15, x2: 12, y2: 3 })),
         up: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('path', { d: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4' }), h('polyline', { points: '17 8 12 3 7 8' }), h('line', { x1: 12, y1: 3, x2: 12, y2: 15 })),
+        // 0.4.59：扳手——收纳「同步后加载失败修复」「会话重复与工作区健康」两张低频修复卡。
+        wrench: h('svg', { viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', style: { width: '18px', height: '18px', flexShrink: 0, display: 'block' } }, h('path', { d: 'M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z' })),
       }
       const tbAuto = (data && data.auto) || {}
       const tbRepo = (data && data.repo) || {}
@@ -3890,8 +3894,7 @@ window.__ModuleLoader__.load({
       const overview = h('div', { style: { gridColumn: '1 / -1', display: 'flex', flexDirection: 'column', gap: '8px' } },
         metrics,
         bundleBlock,
-        repairBlock,
-        sessionHealthBlock,
+        // 0.4.59：repairBlock / sessionHealthBlock 移到页头扳手弹窗（repairModal），概览不再平铺。
         (localBlock || (data && Array.isArray(data.advice) && data.advice.length))
           ? h('div', { style: { ...S.card, gap: '6px', padding: '10px 13px', className: 'cs-card' } },
             h('div', { style: S.cardHead },
@@ -3954,6 +3957,19 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', className: 'cs-tb-modal-x', onClick: () => setShowRoots(false) }, '×')),
               h('div', { className: 'cs-tb-modal-body cs-tb-roots-body' }, h(RootsCard, { onRootsSaved: refresh }))))
         : null
+      // 0.4.59：扳手弹窗——把「同步后加载失败修复」与「会话重复与工作区健康」两张低频修复卡收进工具栏。
+      // 仅打开时挂载：repairBlock/sessionHealthBlock 虽是 element，但组件函数在挂载渲染时才执行，未打开不发请求。
+      const repairModal = showRepair
+        ? h('div', { className: 'cs-tb-modal', onClick: (e) => { if (e.target.classList && e.target.classList.contains('cs-tb-modal')) setShowRepair(false) } },
+            h('div', { className: 'cs-tb-modal-panel' },
+              h('div', { className: 'cs-tb-modal-head' },
+                h('span', null, M('修复与健康', 'Repair & health')),
+                h('button', { type: 'button', className: 'cs-tb-modal-x', onClick: () => setShowRepair(false) }, '×')),
+              h('div', { className: 'cs-tb-modal-body' },
+                h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
+                  repairBlock,
+                  sessionHealthBlock))))
+        : null
       const feedbackCard = h(FeedbackCard, {})
       // 冲突卡只在真有清单时才出现：没冲突就不占版面
       const conflictCard = data && data.conflicts && data.conflicts.exists
@@ -4011,6 +4027,9 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'cs-tb-icon',
                     title: M('打开高级开关（8 类 42 项，可随同步到另一台机器）', 'Open advanced toggles (8 groups, 42 switches, syncable to the other machine)'),
                     onClick: () => setShowToggles(true) }, tbSvg.gear),
+                  h('button', { type: 'button', className: 'cs-tb-icon',
+                    title: M('修复与健康：同步后加载失败修复、会话重复与工作区健康', 'Repair & health: post-sync load-failure repair, session duplicates & workspace health'),
+                    onClick: () => setShowRepair(true) }, tbSvg.wrench),
                   h('button', {
                     type: 'button',
                     className: 'cs-tb-icon' + (updState === 'update' ? ' update' : (updState === 'pending' || updState === 'error') ? ' ' + updState : ''),
@@ -4118,6 +4137,7 @@ window.__ModuleLoader__.load({
         togglesModal,
         updateModal,
         rootsModal,
+        repairModal,
       )
     }
 

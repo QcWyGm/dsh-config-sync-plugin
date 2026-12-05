@@ -402,5 +402,19 @@ check('分包卡：候选空内容整块不渲染、已决定空内容整块不�
   && source.includes('decided.length\n            ? h('),
   '候选/已决定空时未整块隐藏（仍有占位或空标题）')
 
+// ---- 0.4.59 修复/健康两卡收进页头扳手弹窗 ----
+check('扳手收纳：工具栏扳手图标 + showRepair 状态 + 点击打开',
+  source.includes('wrench: h(')
+  && source.includes('const [showRepair, setShowRepair] = react.useState(false)')
+  && source.includes("onClick: () => setShowRepair(true) }, tbSvg.wrench"),
+  '缺扳手图标按钮 / showRepair 状态 / 点击打开')
+check('扳手收纳：repairModal 弹窗挂载两卡并挂到面板',
+  source.includes('const repairModal = showRepair')
+  && source.includes('h(RepairDepsCard, {})')
+  && source.includes('h(SessionHealthCard, {})')
+  && source.includes('repairModal,')
+  && source.includes("M('修复与健康', 'Repair & health')"),
+  '缺 repairModal / 两卡挂载 / 弹窗挂载')
+
 console.log(failures === 0 ? '结论：全部通过（真实 UI 仍需重启后目视确认）' : `结论：${failures} 项失败`)
 process.exit(failures === 0 ? 0 : 1)

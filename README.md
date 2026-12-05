@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.45** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.59** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -432,6 +432,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.59 「加载失败修复 / 会话重复与工作区健康」收进右上角扳手弹窗（本次更新）
+
+「同步后加载失败修复」（`RepairDepsCard`）与「会话重复与工作区健康」（`SessionHealthCard`）是两张低频但操作较重的修复卡（诊断依赖、探测会话管理接口、检测/隔离重复会话副本），此前平铺在「概览」区，把首屏拉长。本版把它们合并收进页头右上角工具栏的**扳手图标**（位于「高级开关」齿轮与「插件更新」下载图标之间）。
+
+1. **扳手入口 + 弹窗承载**：点扳手打开「修复与健康」弹窗，复用现有 `cs-tb-modal` 样式（与本机路径、高级开关、插件更新弹窗一致），两张卡纵向排列；卡片内的诊断/检测/一键修复/备份隔离按钮、后端路由（`/config-sync/repair-deps`、`/config-sync/session-health`）、输出区与二次确认框全部保持不变。
+2. **按需挂载、不占首屏**：弹窗仅在打开时挂载两张卡，未打开不发诊断/检测请求；点遮罩或右上角 × 关闭。概览区不再平铺这两张卡，首屏只保留指标、分包卡与待办。
+3. **纯前端整理，零行为变更**：本次只改 `client.js`（新增 `tbSvg.wrench`、`showRepair` 状态、`repairModal` 与工具栏按钮），无新增开关、无 `runtime`/脚本改动，`docs/TOGGLES.md` 不变；两卡组件与 `h(...)` 挂载保留，`clientcheck` 新增扳手入口与弹窗挂载契约。
+
+实测：`node --check client.js` 语法 OK，`npm run verify`（selftest 全量 + clientcheck）全绿。弹窗复用既有样式，真机视觉以面板实际渲染为准；若更希望扳手点开为下拉菜单（两项分别开弹窗）或弹窗内 Tab 切换，可在此基础上快速调整。
 
 ### 0.4.58 跨机同步后「技能进化」原文件缺失黄条自动降级（本次更新）
 

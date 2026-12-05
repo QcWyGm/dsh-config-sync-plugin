@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.45** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.59** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -434,6 +434,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.59 "Load-failure repair / Session duplicates & workspace health" moved into a wrench modal in the top-right toolbar (this update)
+
+The two low-frequency but heavy repair cards — Post-sync load-failure repair (`RepairDepsCard`) and Session duplicates & workspace health (`SessionHealthCard`) — used to tile the Overview section and lengthen the first screen. This release merges them into a **wrench icon** in the top-right header toolbar (between the Advanced toggles gear and the Plugin update download icon).
+
+1. **Wrench entry + modal host**: clicking the wrench opens a "Repair & health" modal reusing the existing `cs-tb-modal` style (same as Local paths, Advanced toggles and Plugin update); the two cards stack vertically. All in-card buttons (diagnose, probe, detect, fix/isolate), backend routes (`/config-sync/repair-deps`, `/config-sync/session-health`), output areas and confirmation dialogs are unchanged.
+2. **Mounted on demand, off the first screen**: the modal mounts the cards only when opened, so no diagnostic/detection requests fire while closed; close via backdrop click or the × button. The Overview no longer tiles the two cards — the first screen keeps only metrics, the bundle card and to-do.
+3. **Frontend-only reorganization, zero behavior change**: only `client.js` changed (new `tbSvg.wrench`, `showRepair` state, `repairModal` and toolbar button); no new toggles and no `runtime`/script changes, so `docs/TOGGLES.md` is unchanged. Both card components and their `h(...)` mounts are kept, and clientcheck adds wrench-entry and modal-mount contracts.
+
+Tested: `node --check client.js` OK; `npm run verify` (full selftest + clientcheck) green. The modal reuses existing styles; real-machine visuals are subject to the panel render. If a dropdown menu (two items opening separate modals) or in-modal tabs is preferred, it can be adjusted quickly on top of this.
 
 ### 0.4.58 Auto-downgrade the "original skill file missing" warning in Skill Evolution after cross-machine sync (this update)
 
