@@ -95,6 +95,7 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 | `mirror.mnemonDocuments` | bool | 开 | — | **随同步** |
 | `mirror.mnemonSkills` | bool | 开 | — | **随同步** |
 | `mirror.mnemonMarket` | bool | 开 | — | **随同步** |
+| `mnemon.validateJson` | bool | 开 | — | **随同步** |
 
 ### `mirror.workspace` — 工作区资料镜像删除
 
@@ -160,6 +161,12 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 
 - **作用**：覆盖 mnemon 的 skills/market/ 子目录：技能市场数据。用户要求「不缺内容」，因此默认开启。
 - **⚠ 风险（反着设会怎样）**：关闭后该子目录不推送到仓库，另一台机器拉取后不会有这部分内容（会出现内容缺失）。
+- **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mnemon.validateJson` — 记忆台账 JSON 采集/还原前校验
+
+- **作用**：capture 采集 mnemon 的 ledger/evals/preferences/budget/market 等 JSON 前先解析校验：损坏文件不入库、仓库保留上一合法版并告警；apply 还原前同样校验，仓库坏文件不覆盖本机合法台账并备份留证，防止 mnemon 自写的坏 JSON 跨机扩散导致技能管理页报 unreadable。
+- **⚠ 风险（反着设会怎样）**：关闭后回到旧行为：损坏 JSON 会照常采集/覆盖，可能再次让技能管理页报错；建议保持开启。
 - **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
 
 ## limits · 范围与上限
@@ -429,6 +436,8 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 | `sessions.captureDedup` | bool | 开 | — | **随同步** |
 | `sessions.applyCanonicalOnly` | bool | 关 | — | **随同步** |
 | `sessions.autoRepairDuplicates` | bool | 关 | — | **随同步** |
+| `sessions.autoHideCapture` | bool | 开 | — | **随同步** |
+| `sessions.smArchiveAlign` | bool | 关 | — | **随同步** |
 
 ### `sessions.duplicateDetect` — 拉取后检测会话重复
 
@@ -453,6 +462,18 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 - **作用**：默认关：检测到重复只告警，由面板「会话重复与工作区健康」卡手动一键备份隔离（移动到 backups、可回滚）。开启后 apply/post-exit 在 DSH 退出状态下自动把非权威副本移动到 backups。
 - **⚠ 风险（反着设会怎样）**：自动移动虽只备份不删除，但会改变本机会话目录布局；DSH 运行时移动可能遇到文件占用，建议保持默认关、人工确认后修复。
 - **生效位置**：`apply.ps1 / post-exit.ps1`
+
+### `sessions.autoHideCapture` — 推送时回传后台会话隐藏状态
+
+- **作用**：capture 采集工作区登记表时，把 Mnemon/子代理后台会话（mnemon-* 与纯 uuid，无 session- 前缀）的确定性隐藏状态一并写入仓库 workspace-registry.json，与拉取端 apply 的 autoHide 同语义，避免只在拉取机本地兜底造成跨机不一致；只写仓库快照，不改源机 live 登记表。
+- **⚠ 风险（反着设会怎样）**：关闭后回到旧行为：后台会话隐藏只在拉取端本地生成，源机快照不含该状态；跨机首次拉取仍由 apply 兜底，不影响会话数据本身。
+- **生效位置**：`capture.ps1 Sync-WorkspaceCapture`
+
+### `sessions.smArchiveAlign` — 拉取后自动对齐 session-manager 工作区归档
+
+- **作用**：默认关。开启后 apply 落地时把后台会话/工作区归档状态写入 dsh-session-manager 的 workspace-archives.v1.json 通道（增强侧边栏据此隐藏）。注意 session-manager 的工作区归档是「整个工作区从增强侧边栏消失」（可恢复），粒度较粗；建议先用面板「同步后隐藏对齐」卡手动确认，再决定是否常开。
+- **⚠ 风险（反着设会怎样）**：自动写工作区归档会让对应工作区在 session-manager 增强侧边栏整体隐藏（可一键恢复）；若只想隐藏个别会话，请用面板卡的会话级归档，不要常开此开关。
+- **生效位置**：`apply.ps1 / index.js hidden-align`
 
 ## notices · 提示与摘要
 

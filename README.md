@@ -433,6 +433,18 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.57 记忆台账 JSON 防扩散 + 后台会话隐藏跨机回传 + session-manager 归档通道对齐（本次更新）
+
+故障机 PC-202506211140 在 2026-12-05 10:13 拉取后暴露两个症状：①技能管理页红条 `Skills Source file is unreadable: ...\mnemon\skills\ledger.json: Expected ',' or '}' ...`（台账 JSON 在技能正文的 PowerShell 字符串里含未转义引号/反斜杠被写坏，又经 capture 入库、apply 覆盖跨机扩散，技能页停在加载中）；②同步后左侧增强工作区树（由 dsh-session-manager 0.7.10 渲染）仍显示本应隐藏的历史会话。本版从「采集/还原校验、隐藏状态回传、第三方归档通道对齐」三层根治：
+
+1. **mnemon 记忆台账 JSON 采集/还原校验（`mnemon.validateJson`，默认开，随同步）**：capture 采集 `mnemon\**\*.json` 前先解析，损坏文件只告警并写 `invalid-json` 同步通知、**不入库**（仓库保留上一合法版，避免坏文件跨机扩散）；apply 还原前校验仓库 JSON，损坏则**不覆盖本机合法台账**（本机也缺失/损坏时先备份到 `backups\mnemon-bad-repo-<时间戳>\` 再跳过），两端都不再把坏 JSON 当正常文件镜像。新增离线修复工具 `tools/repair-mnemon-ledger.mjs`（默认 dry-run；`--apply` 备份后隔离/修复，`--restore-last-valid` 从 git 历史与 `~/.dsh/backups` 递归找回最后一个可解析版本，跨卷 rename 失败自动回退复制+删除，退出码 0/1/2）。
+2. **后台会话隐藏状态推送回传（`sessions.autoHideCapture`，默认开，随同步）**：capture 的工作区清单 manifest 此前只回传工作区登记，不回传 `global.archivedSessionIds`，导致 A 机在 DSH 原生通道隐藏的后台会话（`mnemon-*`、纯 uuid 等非 `session-` 前缀）到 B 机丢失。本版推送时把各工作区 `sessionIds` 中的非 `session-` 前缀会话与本机 `global.archivedSessionIds` 取并集、去重排序写入仓库 manifest，apply 端沿用既有「仓库为准」合并，跨机隐藏一致；只写仓库 manifest，不改源机 live 状态。
+3. **session-manager 工作区归档通道对齐**：`settings\workspace-archives.json`（对应 `dsh-session-manager\workspace-archives.v1.json`）采集/还原前增加 JSON 校验，损坏不入库、不覆盖本机并备份留证，避免坏 archives 让 session-manager 启动抛 `workspace-archives-corrupt`。新增 `sessions.smArchiveAlign`（默认**关**，随同步）：显式开启后 apply 把每个工作区下的后台会话聚合写入 session-manager 归档文件（`archived:true` + `sessionIds`），让增强侧边栏按其归档通道整区隐藏。**注意粒度**：session-manager 的工作区归档语义是「整个工作区从增强侧边栏消失」（可在其面板恢复），比 DSH 原生会话级隐藏粗，故默认关闭；普通会话级隐藏仍由 `global.archivedSessionIds` 负责。
+
+**如实说明第三方插件边界**：dsh-session-manager 0.7.10 的增强侧边栏在 `filter=all` 时不直接按 DSH 原生 `global.archivedSessionIds` 过滤，0.4.57 通过 archives 文件通道同步/校验与可选对齐保证一致性，但无法替第三方插件改变其默认筛选；若希望增强侧边栏默认只看活跃会话，可在 session-manager 面板切到「活跃」筛选，或在其升级到 0.7.13 后单独验证（本版不绑定升级）。
+
+同步语义：mnemon 台账与 archives 仅在采集/还原两侧加「坏文件不扩散」防护，正常文件同步行为不变；autoHide 只回传隐藏清单、不删除会话；smArchiveAlign 默认关、开启后也只写可恢复的归档记录。实测：三个 runtime ps1 语法解析 OK、`node --check` 工具与 index/client 语法 OK、selftest 全绿（含端到端 capture→apply 与 0.4.56 重复会话 19 项夹具）。
+
 ### 0.4.56 会话 ID 跨目录重复检测/备份隔离 + 采集去重（本次更新）
 
 故障机 PC-202506211140 左下角「工作区/会话为空」、插件市场一直「正在加载插件目录」、dsh-session-manager 启用失败，根因是**同一个 session id 同时存在于多个工作区目录（segment）**：工作区路径迁移（旧 `D:\Backup\Documents\...` 与新 `C:\Users\...`）遗留的旧副本与新副本并存，DSH 的 dsh-workspace 启动扫描到重复 session 后整表 failed、workspaceRegistry 缺失，依赖它的 dsh-session-manager 等插件全部 pending，`/session-manager/api/workspaces` 返回 404 空 body（前端即 Unexpected end of JSON input）。0.4.55 已覆盖「工作区路径重复」与会话 cwd/seq 护栏，但缺「同 sid 跨 segment 物理重复」的检测与预防。本版补齐：

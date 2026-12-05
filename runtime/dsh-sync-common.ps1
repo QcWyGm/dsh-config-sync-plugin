@@ -147,6 +147,7 @@ function Get-SyncNoticesSummary($notices) {
   if ($bk.failed -gt 0) { $parts += ("{0} 个写入/推送失败" -f $bk.failed) }
   if ($bk.'plugin-missing' -gt 0) { $parts += ("{0} 个插件没装" -f $bk.'plugin-missing') }
   if ($bk.'context-state' -gt 0) { $parts += ("{0} 个会话缺压缩状态" -f $bk.'context-state') }
+  if ($bk.'invalid-json' -gt 0) { $parts += ("{0} 个损坏 JSON 已拦截" -f $bk.'invalid-json') }
   # 0.4.27 漏了 landing：摘要里看不到「落地检查没过」，只有点开面板才知道
   if ((Test-SyncToggle $T 'notices.summaryIncludeLanding') -and $bk.landing -gt 0) { $parts += ("{0} 个落地检查未通过" -f $bk.landing) }
   return ($parts -join '、')
@@ -517,6 +518,52 @@ function Write-TextPreserveBom([string]$path, [string]$text) {
     $hasBom = ($b.Length -ge 3 -and $b[0] -eq 0xEF -and $b[1] -eq 0xBB -and $b[2] -eq 0xBF)
   }
   [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
+}
+
+# ---------- JSON 可解析性校验（0.4.57） ----------
+# mnemon 台账（ledger.json 等）由插件自写，技能正文里未转义的引号/反斜杠会让整份 JSON 损坏，
+# 旧版 capture/apply 不校验就复制，坏文件随同步跨机扩散，对端技能管理页报
+# "Skills Source file is unreadable ... Expected ',' or '}' after property value"。
+# 这里只做解析校验、返回结构化结果，不自动改内容（损坏 JSON 无法可靠修复，恢复走备份/git 历史）。
+# 返回：Ok / Error / Position / Line / Column（位置解析兼容 PS7 与 PS5.1 报错文案）。
+function Test-JsonFileParseable {
+  param(
+    [Parameter(Mandatory = $true)][string]$Path,
+    [switch]$AllowEmpty
+  )
+  $res = [pscustomobject]@{ Ok = $false; Error = ''; Position = -1; Line = -1; Column = -1 }
+  if (-not (Test-Path -LiteralPath $Path)) { $res.Error = 'file-not-found'; return $res }
+  try {
+    $text = Read-TextPreserveBom $Path
+  } catch {
+    $res.Error = 'read-failed: ' + $_.Exception.Message
+    return $res
+  }
+  if ([string]::IsNullOrWhiteSpace($text)) {
+    if ($AllowEmpty) { $res.Ok = $true; return $res }
+    $res.Error = 'empty-file'
+    return $res
+  }
+  try {
+    [void]($text | ConvertFrom-Json -ErrorAction Stop)
+    $res.Ok = $true
+    return $res
+  } catch {
+    $msg = [string]$_.Exception.Message
+    $res.Error = $msg
+    if ($msg -match 'position\s+(\d+)') { $res.Position = [int]$Matches[1] }
+    if ($msg -match 'line\s+(\d+)\s+column\s+(\d+)') {
+      $res.Line = [int]$Matches[1]; $res.Column = [int]$Matches[2]
+    } elseif ($msg -match 'line\s+(\d+)') {
+      $res.Line = [int]$Matches[1]
+    }
+    return $res
+  }
+}
+
+# 仅对 mnemon 下的 .json 做校验（.jsonc 带注释、mnemon 实际不使用，避免误判）。
+function Test-MnemonJsonRel([string]$Rel) {
+  return ($Rel -like '*.json')
 }
 
 # ---------- 宿主版本 ----------

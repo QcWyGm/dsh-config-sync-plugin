@@ -259,6 +259,26 @@ function Sync-WorkspaceCapture {
   $g = $reg.global
   $gDefault = if ($g) { [string]$g.defaultWorkspaceId } else { '' }
   $allIds = @($entries | ForEach-Object { $_.Id })
+  # 0.4.57：capture 端把 Mnemon/子代理后台会话（非 session- 前缀：mnemon-* / 纯 uuid）的确定性
+  # 隐藏状态回传仓库 manifest，与 apply 端 autoHide（apply.ps1「跨机隐藏对齐」）同语义，
+  # 避免只在拉取机本地兜底、源机快照不含该状态导致跨机不一致。只写仓库 manifest，不改源机 live
+  # workspace.json；普通 session-* 会话的手动归档/取消仍走下面的 live global.archived 采集，可正常传播。
+  $autoHideCapture = $true
+  try { $autoHideCapture = [bool](Test-SyncToggle $T 'sessions.autoHideCapture') } catch { $autoHideCapture = $true }
+  $autoHideSids = @()
+  if ($autoHideCapture) {
+    $autoHidePool = @()
+    foreach ($eAH in $entries) {
+      $autoHidePool += @($eAH.SessionIds)
+      $autoHidePool += @($eAH.ArchivedSessionIds)
+    }
+    if ($g) { $autoHidePool += @($g.archivedSessionIds | ForEach-Object { [string]$_ }) }
+    $autoHideSids = @($autoHidePool | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' -and $_ -notlike 'session-*' } | Sort-Object -Unique)
+  }
+  $repoGlobalArchived = @()
+  if ($g) { $repoGlobalArchived += @($g.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
+  $repoGlobalArchived += $autoHideSids
+  $repoGlobalArchived = @($repoGlobalArchived | Sort-Object -Unique)
   $manifest = [ordered]@{}
   $manifest['unit'] = [ordered]@{ name = 'dsh-workspace-sync'; version = 1 }
   $manifest['workspaces'] = @($wsList)
@@ -267,7 +287,7 @@ function Sync-WorkspaceCapture {
     initialized        = $true
     defaultWorkspaceId = $gDefault
     workspaceIds       = $allIds
-    archivedSessionIds = $(if ($g) { @($g.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) } else { @() })
+    archivedSessionIds = $repoGlobalArchived
     pinnedSessionIds   = $(if ($g) { @($g.pinnedSessionIds   | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) } else { @() })
   }
   $manifestText = (($manifest | ConvertTo-Json -Depth 12) -replace "`r`n", "`n") + "`n"
@@ -1141,6 +1161,16 @@ if (Test-SyncGroupEnabled $Scope 'settings') {
       Warn ("本机没有 " + $m.Label + " 的源文件，跳过：" + $m.Src)
       continue
     }
+    # 0.4.57：session-manager 工作区归档 JSON 采集前校验；损坏不入库（仓库保留上一合法版）。
+    if ($m.Repo -eq 'settings\workspace-archives.json') {
+      $smJv = Test-JsonFileParseable $m.Src
+      if (-not $smJv.Ok) {
+        $smJDetail = if ($smJv.Line -gt 0) { "line $($smJv.Line) col $($smJv.Column) pos $($smJv.Position)" } else { [string]$smJv.Error }
+        Warn ("跳过损坏的 session-manager 工作区归档（未采集，仓库保留上一合法版）：{0} —— {1}" -f $m.Repo, $smJDetail)
+        Add-SyncNotice -Kind 'invalid-json' -Path $m.Repo -Reason ("workspace-archives 采集前校验失败，已跳过不入库：" + $smJDetail)
+        continue
+      }
+    }
     $txt = [IO.File]::ReadAllText($m.Src)
     if ($m.Repo -eq 'settings\our-free-model.json') {
       # 这个文件里有插件自己每秒/每轮刷新的运行时字段，原样入库会导致每次 capture 都"有改动"
@@ -1260,6 +1290,7 @@ if (Test-Path -LiteralPath $mnemonSrc) {
   # 0.4.28：逐目录枚举（长路径不打死整轮）
   $mnAllFiles = @(Get-TreeFiles -Root $mnemonSrc -Label '记忆数据 mnemon')
   $mnCopied = 0
+  $mnJsonBad = 0
   foreach ($f in $mnAllFiles) {
     $rel = Get-RelPath $mnemonSrc $f.FullName
     if (-not $rel) { Warn "跳过（无法求相对路径）：$($f.FullName)"; continue }
@@ -1271,6 +1302,18 @@ if (Test-Path -LiteralPath $mnemonSrc) {
     $dstFile = Join-Path $mnemonDst $rel
     $dstDir = Split-Path -Parent $dstFile
     if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+    # 0.4.57：mnemon JSON 采集前校验。损坏文件不执行 CopyTracked（不入库），
+    # 仓库里上一版合法文件因不被覆盖而自然保留；只告警 + 记 notice，不阻断整轮采集。
+    if ((Test-MnemonJsonRel $rel) -and (Test-SyncToggle $T 'mnemon.validateJson')) {
+      $mnJv = Test-JsonFileParseable $f.FullName
+      if (-not $mnJv.Ok) {
+        $mnJsonBad++
+        $mnJDetail = if ($mnJv.Line -gt 0) { "line $($mnJv.Line) col $($mnJv.Column) pos $($mnJv.Position)" } else { [string]$mnJv.Error }
+        Warn ("跳过损坏的记忆 JSON（未采集，仓库保留上一合法版）：mnemon\{0} —— {1}" -f $rel, $mnJDetail)
+        Add-SyncNotice -Kind 'invalid-json' -Path ("mnemon\" + $rel) -Reason ("采集前 JSON 校验失败，已跳过不入库：" + $mnJDetail)
+        continue
+      }
+    }
     CopyTracked (Get-LongPathSafe $f.FullName) (Get-LongPathSafe $dstFile) ("mnemon\" + $rel)
     $mnCopied++
   }
@@ -1297,6 +1340,7 @@ if (Test-Path -LiteralPath $mnemonSrc) {
     }
   }
   Ok ("已抓取记忆数据（mnemon）：复制 {0} 个、镜像删除 {1} 个" -f $mnCopied, $pruned)
+  if ($mnJsonBad -gt 0) { Warn ("有 {0} 个损坏的记忆 JSON 未采集（仓库保留上一合法版，详见同步提示）" -f $mnJsonBad) }
 } else {
   Warn "本机没有 $mnemonSrc（记忆插件的 -AppRoot 可能不同），跳过记忆数据"
 }

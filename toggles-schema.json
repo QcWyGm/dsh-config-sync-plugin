@@ -312,6 +312,22 @@
             "runtime/apply.ps1"
           ],
           "source": "plugin-toggle-registry.json"
+        },
+        {
+          "id": "mnemon.validateJson",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "记忆台账 JSON 采集/还原前校验",
+          "labelEn": "Validate mnemon JSON before capture/restore",
+          "descZh": "capture 采集 mnemon 的 ledger/evals/preferences/budget/market 等 JSON 前先解析校验：损坏文件不入库、仓库保留上一合法版并告警；apply 还原前同样校验，仓库坏文件不覆盖本机合法台账并备份留证，防止 mnemon 自写的坏 JSON 跨机扩散导致技能管理页报 unreadable。",
+          "descEn": "Parse-validate mnemon JSON (ledger/evals/preferences/budget/market) before capture: corrupt files are not stored and the last valid repo copy is kept with a warning; before restore, corrupt repo JSON never overwrites a healthy local ledger and is backed up, preventing mnemon self-written broken JSON from spreading across machines and breaking the Skills page.",
+          "riskZh": "关闭后回到旧行为：损坏 JSON 会照常采集/覆盖，可能再次让技能管理页报错；建议保持开启。",
+          "riskEn": "Off restores old behavior where corrupt JSON is captured/restored as-is and can break the Skills page; keep on.",
+          "wired": [
+            "runtime/capture.ps1",
+            "runtime/apply.ps1"
+          ]
         }
       ]
     },
@@ -833,6 +849,32 @@
           "riskZh": "自动移动虽只备份不删除，但会改变本机会话目录布局；DSH 运行时移动可能遇到文件占用，建议保持默认关、人工确认后修复。",
           "riskEn": "Auto-move is backup-only (never delete), but it changes the local session layout and may hit file locks while DSH runs; keep off by default and repair manually after review.",
           "wired": "apply.ps1 / post-exit.ps1"
+        },
+        {
+          "id": "sessions.autoHideCapture",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "推送时回传后台会话隐藏状态",
+          "labelEn": "Capture auto-hide state for background sessions",
+          "descZh": "capture 采集工作区登记表时，把 Mnemon/子代理后台会话（mnemon-* 与纯 uuid，无 session- 前缀）的确定性隐藏状态一并写入仓库 workspace-registry.json，与拉取端 apply 的 autoHide 同语义，避免只在拉取机本地兜底造成跨机不一致；只写仓库快照，不改源机 live 登记表。",
+          "descEn": "During workspace registry capture, write the deterministic hidden state of Mnemon/subagent background sessions (mnemon-* and bare uuids without the session- prefix) into the repo workspace-registry.json, matching apply-side autoHide so behavior is consistent across machines. Writes only the repo snapshot, never the source live registry.",
+          "riskZh": "关闭后回到旧行为：后台会话隐藏只在拉取端本地生成，源机快照不含该状态；跨机首次拉取仍由 apply 兜底，不影响会话数据本身。",
+          "riskEn": "Off restores old behavior where background-session hiding is generated only on the apply side; first cross-machine pull still falls back to apply autoHide and no session data is lost.",
+          "wired": "capture.ps1 Sync-WorkspaceCapture"
+        },
+        {
+          "id": "sessions.smArchiveAlign",
+          "type": "bool",
+          "default": false,
+          "sync": true,
+          "labelZh": "拉取后自动对齐 session-manager 工作区归档",
+          "labelEn": "Auto-align session-manager workspace archives after pull",
+          "descZh": "默认关。开启后 apply 落地时把后台会话/工作区归档状态写入 dsh-session-manager 的 workspace-archives.v1.json 通道（增强侧边栏据此隐藏）。注意 session-manager 的工作区归档是「整个工作区从增强侧边栏消失」（可恢复），粒度较粗；建议先用面板「同步后隐藏对齐」卡手动确认，再决定是否常开。",
+          "descEn": "Off by default. When on, apply writes background-session/workspace archive state into dsh-session-manager's workspace-archives.v1.json channel (the enhanced sidebar hides from it). Note session-manager workspace archiving hides the whole workspace from the enhanced sidebar (reversible) and is coarse-grained; prefer the panel Hidden-align card to review manually before enabling permanently.",
+          "riskZh": "自动写工作区归档会让对应工作区在 session-manager 增强侧边栏整体隐藏（可一键恢复）；若只想隐藏个别会话，请用面板卡的会话级归档，不要常开此开关。",
+          "riskEn": "Auto workspace archiving hides whole workspaces in the session-manager enhanced sidebar (one-click restore); to hide only individual sessions use the panel session-level archive instead of keeping this on.",
+          "wired": "apply.ps1 / index.js hidden-align"
         }
       ]
     },

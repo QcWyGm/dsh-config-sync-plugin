@@ -964,6 +964,121 @@ console.log('== selftest.sessionDup：repair 脚本检测 / 权威判定 / 备�
   }
 }
 
+// == 0.4.57 mnemon 台账 JSON 防护：源码契约 + repair-mnemon-ledger 运行时夹具（不碰真实 ~/.dsh）==
+console.log('== selftest.mnemonGuard：坏 JSON 不扩散 / repair 备份恢复 / 开关契约 ==')
+{
+  const toolsDir = hereSelf2()
+  const rootDir = join(toolsDir, '..')
+  const readSrc = (rel) => readFileSync(join(rootDir, rel), 'utf8')
+  // --- 源码契约：capture/apply/common/schema 必须接上防护与回传通道 ---
+  const commonSrc = readSrc('runtime/dsh-sync-common.ps1')
+  const capSrc = readSrc('runtime/capture.ps1')
+  const applySrc = readSrc('runtime/apply.ps1')
+  const schemaSrc = readSrc('toggles-schema.json')
+  check('0.4.57 common 提供 Test-JsonFileParseable', commonSrc.includes('function Test-JsonFileParseable'))
+  check('0.4.57 common 摘要含 invalid-json 计数', commonSrc.includes('invalid-json'))
+  check('0.4.57 capture 采集前校验 mnemon JSON', capSrc.includes('mnemon.validateJson') && capSrc.includes('Test-JsonFileParseable'))
+  check('0.4.57 capture 回传 autoHide 隐藏清单', capSrc.includes('sessions.autoHideCapture'))
+  check('0.4.57 capture 校验 workspace-archives JSON', capSrc.includes('workspace-archives.json') && capSrc.includes('Test-JsonFileParseable'))
+  check('0.4.57 apply 还原前校验 mnemon JSON', applySrc.includes('mnemon.validateJson') && applySrc.includes('Test-JsonFileParseable'))
+  check('0.4.57 apply 支持 smArchiveAlign 归档对齐', applySrc.includes('sessions.smArchiveAlign') && applySrc.includes('workspace-archives.v1.json'))
+  check('0.4.57 apply 校验 workspace-archives JSON', applySrc.includes('workspace-archives.json') && applySrc.includes('Test-JsonFileParseable'))
+  let schema = null
+  try { schema = JSON.parse(schemaSrc) } catch (e) { check('0.4.57 toggles-schema.json 合法', false, e.message) }
+  if (schema) {
+    const findToggle = (node, id) => {
+      if (!node || typeof node !== 'object') return null
+      if (node.id === id) return node
+      for (const k of Object.keys(node)) { const r = findToggle(node[k], id); if (r) return r }
+      return null
+    }
+    const tMn = findToggle(schema, 'mnemon.validateJson')
+    const tAh = findToggle(schema, 'sessions.autoHideCapture')
+    const tSm = findToggle(schema, 'sessions.smArchiveAlign')
+    check('0.4.57 schema mnemon.validateJson 默认开', !!tMn && tMn.default === true, tMn && String(tMn.default))
+    check('0.4.57 schema sessions.autoHideCapture 默认开', !!tAh && tAh.default === true, tAh && String(tAh.default))
+    check('0.4.57 schema sessions.smArchiveAlign 默认关', !!tSm && tSm.default === false, tSm && String(tSm.default))
+  }
+
+  // --- 运行时夹具：repair-mnemon-ledger.mjs 临时目录 dry-run / apply / restore ---
+  const repairScript = join(toolsDir, 'repair-mnemon-ledger.mjs')
+  if (!existsSync(repairScript)) {
+    check('0.4.57 repair-mnemon-ledger.mjs 存在', false, repairScript)
+  } else {
+    const fxRoot = mkdtempSync(join(tmpdir(), 'cfg-sync-mnemon-'))
+    const mnDir = join(fxRoot, 'mnemon', 'skills')
+    mkdirSync(mnDir, { recursive: true })
+    const BAD = '{"a": 1 "b": 2}' // 稳定触发 Expected ',' or '}'，带 position/line/column
+    const GOOD = JSON.stringify({ version: 1, items: [] })
+    const ledgerPath = join(mnDir, 'ledger.json')
+    const evalsPath = join(mnDir, 'evals.json')
+    const run = (args) => {
+      const r = spawnSync(process.execPath, [repairScript, ...args], { encoding: 'utf8' })
+      let json = null
+      try { json = JSON.parse(r.stdout) } catch { /* 非 JSON 输出 */ }
+      return { code: r.status, json, stderr: r.stderr }
+    }
+    const writeBad = () => writeFileSync(ledgerPath, BAD, 'utf8')
+    try {
+      // A. dry-run：坏文件退出 1、报告 bad 与行列、合法 evals 不动、原件保留
+      writeBad()
+      writeFileSync(evalsPath, GOOD, 'utf8')
+      const dry = run(['--mnemon-dir=' + mnDir, '--dsh-home=' + join(fxRoot, 'homeA')])
+      check('0.4.57 dry-run 坏台账退出码=1', dry.code === 1, 'code=' + dry.code + ' ' + dry.stderr)
+      check('0.4.57 dry-run badCount=1', dry.json && dry.json.badCount === 1, JSON.stringify(dry.json && dry.json.badCount))
+      const dryLedger = dry.json && dry.json.items.find((i) => i.rel === 'skills/ledger.json')
+      check('0.4.57 dry-run ledger status=bad 且有行列', !!dryLedger && dryLedger.status === 'bad' && dryLedger.line >= 1 && dryLedger.column >= 1, JSON.stringify(dryLedger))
+      const dryEvals = dry.json && dry.json.items.find((i) => i.rel === 'skills/evals.json')
+      check('0.4.57 dry-run 合法 evals status=valid', !!dryEvals && dryEvals.status === 'valid')
+      check('0.4.57 dry-run 不写原文件（坏台账仍在）', existsSync(ledgerPath))
+
+      // B. apply（无 restore）：坏文件备份移走、退出 0、evals 保留
+      const app = run(['--apply', '--mnemon-dir=' + mnDir, '--dsh-home=' + join(fxRoot, 'homeB')])
+      check('0.4.57 apply 备份退出码=0', app.code === 0, 'code=' + app.code + ' ' + app.stderr)
+      const appLedger = app.json && app.json.items.find((i) => i.rel === 'skills/ledger.json')
+      check('0.4.57 apply ledger status=backed-up', !!appLedger && appLedger.status === 'backed-up', JSON.stringify(appLedger))
+      check('0.4.57 apply 备份副本存在', !!appLedger && appLedger.backup && existsSync(appLedger.backup), appLedger && appLedger.backup)
+      check('0.4.57 apply 后原坏台账已移走', !existsSync(ledgerPath))
+      check('0.4.57 apply 合法 evals 未动', existsSync(evalsPath) && readFileSync(evalsPath, 'utf8') === GOOD)
+
+      // C. apply --restore-last-valid 但无 git/backups：隔离（删除原件 + 保留坏副本）
+      writeBad()
+      const quar = run(['--apply', '--restore-last-valid', '--mnemon-dir=' + mnDir, '--dsh-home=' + join(fxRoot, 'homeC')])
+      check('0.4.57 restore 无合法版退出码=0', quar.code === 0, 'code=' + quar.code + ' ' + quar.stderr)
+      const qLedger = quar.json && quar.json.items.find((i) => i.rel === 'skills/ledger.json')
+      check('0.4.57 无合法版 status=quarantined', !!qLedger && qLedger.status === 'quarantined', JSON.stringify(qLedger))
+      check('0.4.57 隔离后原文件删除（mnemon 懒重建）', !existsSync(ledgerPath))
+      check('0.4.57 隔离保留坏文件副本', !!qLedger && qLedger.backup && existsSync(qLedger.backup), qLedger && qLedger.backup)
+
+      // D. git 历史有最后合法版：restore 成功写回且 JSON 合法
+      const gitVer = spawnSync('git', ['--version'], { encoding: 'utf8' })
+      if (gitVer.status !== 0) {
+        console.log('  [SKIP] 0.4.57 git 恢复夹具 — 本机无 git，跳过 run D')
+      } else {
+        const repoD = join(fxRoot, 'repoD')
+        mkdirSync(join(repoD, 'mnemon', 'skills'), { recursive: true })
+        spawnSync('git', ['init'], { cwd: repoD, stdio: 'ignore' })
+        spawnSync('git', ['config', 'user.email', 't@example.com'], { cwd: repoD, stdio: 'ignore' })
+        spawnSync('git', ['config', 'user.name', 't'], { cwd: repoD, stdio: 'ignore' })
+        writeFileSync(join(repoD, 'mnemon', 'skills', 'ledger.json'), JSON.stringify({ v: 1, good: true }), 'utf8')
+        spawnSync('git', ['add', '.'], { cwd: repoD, stdio: 'ignore' })
+        spawnSync('git', ['commit', '-m', 'init'], { cwd: repoD, stdio: 'ignore' })
+        writeBad()
+        const rest = run(['--apply', '--restore-last-valid', '--repo=' + repoD, '--mnemon-dir=' + mnDir, '--dsh-home=' + join(fxRoot, 'homeD')])
+        check('0.4.57 git restore 退出码=0', rest.code === 0, 'code=' + rest.code + ' ' + rest.stderr)
+        const rLedger = rest.json && rest.json.items.find((i) => i.rel === 'skills/ledger.json')
+        check('0.4.57 git restore status=restored', !!rLedger && rLedger.status === 'restored', JSON.stringify(rLedger))
+        check('0.4.57 restore 来源为 git', !!rLedger && /^git:/.test(rLedger.restoredFrom || ''), rLedger && rLedger.restoredFrom)
+        let restoredOk = false
+        try { restoredOk = JSON.parse(readFileSync(ledgerPath, 'utf8')).good === true } catch { restoredOk = false }
+        check('0.4.57 写回台账 JSON 合法且内容正确', restoredOk)
+      }
+    } finally {
+      rmSync(fxRoot, { recursive: true, force: true })
+    }
+  }
+}
+
 cleanupIsolatedHome()
 process.exit(failures === 0 ? 0 : 1)
 

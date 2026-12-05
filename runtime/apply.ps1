@@ -554,6 +554,55 @@ function Sync-WorkspaceApply {
   [IO.File]::WriteAllText($registryDst, $regText, (New-Object Text.UTF8Encoding($false, $false)))
   Ok ('工作区登记表已' + $(if ($ReplaceWorkspaceRegistry) { '整份覆盖' } else { '按 ID 合并' }) + " → $registryDst（$($plan.Count) 个工作区）")
 
+  # 0.4.57：可选对齐 session-manager 工作区归档通道（sessions.smArchiveAlign，默认关）。
+  # 开启后把每个工作区下的后台会话（非 session- 前缀：mnemon-*/纯 uuid）聚合写入
+  # dsh-session-manager\workspace-archives.v1.json，session-manager 增强侧边栏据此整区隐藏。
+  # 注意：session-manager 的工作区归档语义是「整个工作区从增强侧边栏消失」（可在其面板恢复），粒度较粗，
+  # 故默认关闭；普通会话级隐藏仍由上面的 global.archivedSessionIds（DSH 原生通道）负责。
+  if (Test-SyncToggle $T 'sessions.smArchiveAlign') {
+    try {
+      $smArchPath = Join-Path $DshHome 'dsh-session-manager\workspace-archives.v1.json'
+      $smArchDir = Split-Path -Parent $smArchPath
+      if (-not (Test-Path -LiteralPath $smArchDir)) { New-Item -ItemType Directory -Path $smArchDir -Force | Out-Null }
+      $smState = [ordered]@{ version = 1; workspaces = [ordered]@{} }
+      if (Test-Path -LiteralPath $smArchPath) {
+        $smExisting = Get-Content -LiteralPath $smArchPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($smExisting -and $smExisting.workspaces) {
+          foreach ($p in $smExisting.workspaces.PSObject.Properties) { $smState.workspaces[$p.Name] = $p.Value }
+        }
+      }
+      $smStamp = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+      $smChanged = 0
+      foreach ($wsId in @($localTable.Keys)) {
+        $wsEntry = $localTable[$wsId]
+        if (-not $wsEntry) { continue }
+        $bgSids = @($wsEntry.sessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' -and $_ -notlike 'session-*' } | Sort-Object -Unique)
+        if ($bgSids.Count -eq 0) { continue }
+        $existingSids = @()
+        $existingRec = $smState.workspaces[$wsId]
+        if ($existingRec -and $existingRec.sessionIds) { $existingSids = @($existingRec.sessionIds | ForEach-Object { [string]$_ }) }
+        $mergedSids = @($existingSids + $bgSids | Sort-Object -Unique)
+        $smState.workspaces[$wsId] = [ordered]@{
+          workspaceId = [string]$wsId
+          archived    = $true
+          archivedAt  = $smStamp
+          sessionIds  = $mergedSids
+          pending     = @()
+        }
+        $smChanged++
+      }
+      if ($smChanged -gt 0) {
+        $smJson = (($smState | ConvertTo-Json -Depth 10) -replace "`r`n", "`n")
+        [IO.File]::WriteAllText($smArchPath, ($smJson + "`n"), (New-Object Text.UTF8Encoding($false)))
+        Ok ("已按 sessions.smArchiveAlign 对齐 {0} 个工作区到 session-manager 归档（增强侧边栏将整区隐藏，可在 session-manager 面板恢复）" -f $smChanged)
+      } else {
+        Say '  =  sessions.smArchiveAlign 开启，但没有需要对齐的后台会话'
+      }
+    } catch {
+      Warn ("session-manager 归档对齐失败（不影响主同步）：" + $_.Exception.Message)
+    }
+  }
+
   # 登记了工作区、但仓库里没有它的资料目录时（例如「Gitee同步」这种空工作区），
   # 目录本身不会被上面那段铺出来。登记表里却写了这个路径，DSH 打开工作区就会指向一个不存在的目录
   # （表现为工作区点不开/新建会话报错）。所以这里按刚写出的登记表把缺的目录补出来。
@@ -1365,6 +1414,19 @@ foreach ($m in $settingsMap) {
   if ($m.Repo -eq 'settings\dsh-workspaces.json' -and (Test-SyncGroupEnabled $Scope 'workspace')) { continue } # workspace registry merged by Sync-WorkspaceApply; do not overwrite with stale repo snapshot
   $srcRepo = Join-Path $RepoRoot $m.Repo
   if (-not (Test-Path -LiteralPath $srcRepo)) { Warn ("仓库里没有 " + $m.Repo + "，跳过"); continue }
+  # 0.4.57：session-manager 工作区归档 JSON 校验。损坏（外部写坏/截断）时不覆盖本机，备份留证，
+  # 避免坏 archives 让 session-manager 启动即抛 workspace-archives-corrupt、增强侧边栏异常。
+  if ($m.Repo -eq 'settings\workspace-archives.json') {
+    $smJv = Test-JsonFileParseable $srcRepo
+    if (-not $smJv.Ok) {
+      $smJDetail = if ($smJv.Line -gt 0) { "line $($smJv.Line) col $($smJv.Column) pos $($smJv.Position)" } else { [string]$smJv.Error }
+      $smBadBak = Join-Path $BackupDir ('workspace-archives-bad-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
+      try { Copy-FileSafe $srcRepo $smBadBak } catch { }
+      Warn ("仓库 session-manager 工作区归档 JSON 损坏，跳过覆盖本机：{0}（{1}；坏文件备份 {2}）" -f $m.Repo, $smJDetail, $smBadBak)
+      Add-SyncNotice -Kind 'invalid-json' -Path $m.Repo -Reason ("workspace-archives 还原前校验失败，未覆盖本机：" + $smJDetail)
+      continue
+    }
+  }
   $txt = [IO.File]::ReadAllText($srcRepo)
   $expanded = Expand-TokenText $txt $roots
   $missing = @(Get-MissingTokens $expanded)
@@ -1536,6 +1598,8 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   # 逐文件复制：-LiteralPath 不展开 '*' 万用符，且目标已有同名子目录时 -Recurse 会套娃。
   $mnRestored = 0
   $mnSkipped = 0
+  $mnJsonBad = 0
+  $mnBadStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
   $mnTextExt = @('.json', '.jsonc', '.yaml', '.yml', '.md', '.txt')
   foreach ($mf in @(Get-TreeFiles -Root $mnemonSrc -Quiet)) {
     $rel = Get-RelPath $mnemonSrc $mf.FullName
@@ -1549,6 +1613,30 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
     $dstFile = Join-Path $mnemonDst $rel
     $dstDir = Split-Path -Parent $dstFile
     if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+    # 0.4.57：仓库 mnemon JSON 还原前校验。损坏则不覆盖本机：
+    # 本机已有合法版 → 保留；本机缺失/也坏 → 把仓库坏文件备份到 backups\mnemon-bad-repo-<ts>\ 留证后跳过。
+    if ((Test-MnemonJsonRel $rel) -and (Test-SyncToggle $T 'mnemon.validateJson')) {
+      $mnJv = Test-JsonFileParseable $mf.FullName
+      if (-not $mnJv.Ok) {
+        $mnJsonBad++
+        $mnJDetail = if ($mnJv.Line -gt 0) { "line $($mnJv.Line) col $($mnJv.Column) pos $($mnJv.Position)" } else { [string]$mnJv.Error }
+        $mnDstValid = $false
+        if (Test-Path -LiteralPath $dstFile) { $mnDstValid = [bool](Test-JsonFileParseable $dstFile).Ok }
+        if ($mnDstValid) {
+          Warn ("仓库记忆 JSON 损坏，保留本机合法版不覆盖：mnemon\{0} —— {1}" -f $rel, $mnJDetail)
+        } else {
+          $mnBadBakDir = Join-Path $BackupDir ('mnemon-bad-repo-' + $mnBadStamp)
+          $mnBadBak = Join-Path $mnBadBakDir $rel
+          $mnBadBakParent = Split-Path -Parent $mnBadBak
+          if (-not (Test-Path -LiteralPath $mnBadBakParent)) { New-Item -ItemType Directory -Path $mnBadBakParent -Force | Out-Null }
+          Copy-FileSafe $mf.FullName $mnBadBak
+          Warn ("仓库记忆 JSON 损坏且本机无合法版，已跳过还原并备份坏文件：mnemon\{0} → {1}（{2}）" -f $rel, $mnBadBak, $mnJDetail)
+        }
+        Add-SyncNotice -Kind 'invalid-json' -Path ("mnemon\" + $rel) -Reason ("还原前 JSON 校验失败，未覆盖本机：" + $mnJDetail)
+        $mnSkipped++
+        continue
+      }
+    }
     Copy-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Destination (Get-LongPathSafe $dstFile) -Force
     # 记忆库里存着 holographic store 的绝对路径（D:\\DeepSeekHarness\\mnemon\\...），必须换成本机路径。
     # 只对本次实际还原的文件做，避免改动关闭分区的本机文件。
@@ -1573,6 +1661,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
     }
   }
   Ok ("已还原记忆数据（mnemon）：还原 {0} 个、跳过 {1} 个到 {2}" -f $mnRestored, $mnSkipped, $mnemonDst)
+  if ($mnJsonBad -gt 0) { Warn ("有 {0} 个仓库记忆 JSON 损坏被跳过（未覆盖本机，坏文件已备份，详见同步提示）" -f $mnJsonBad) }
 } else {
   Warn "仓库里没有 mnemon 数据，跳过记忆目录还原"
 }

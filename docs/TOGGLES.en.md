@@ -95,6 +95,7 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 | `mirror.mnemonDocuments` | bool | on | — | **synced** |
 | `mirror.mnemonSkills` | bool | on | — | **synced** |
 | `mirror.mnemonMarket` | bool | on | — | **synced** |
+| `mnemon.validateJson` | bool | on | — | **synced** |
 
 ### `mirror.workspace` — Mirror-delete workspace files
 
@@ -160,6 +161,12 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 
 - **What it does**：Covers mnemon's skills/market/ folder: skill-market data. On by default because no content may be missing.
 - **⚠ Risk (what happens if you set it the other way)**：Off means these folders are not pushed to the repo; the other machine's pull will not include them (content will be missing).
+- **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
+
+### `mnemon.validateJson` — Validate mnemon JSON before capture/restore
+
+- **What it does**：Parse-validate mnemon JSON (ledger/evals/preferences/budget/market) before capture: corrupt files are not stored and the last valid repo copy is kept with a warning; before restore, corrupt repo JSON never overwrites a healthy local ledger and is backed up, preventing mnemon self-written broken JSON from spreading across machines and breaking the Skills page.
+- **⚠ Risk (what happens if you set it the other way)**：Off restores old behavior where corrupt JSON is captured/restored as-is and can break the Skills page; keep on.
 - **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
 
 ## limits · Scope & limits
@@ -429,6 +436,8 @@ The same session id across multiple workspace segments fails DSH's workspace ser
 | `sessions.captureDedup` | bool | on | — | **synced** |
 | `sessions.applyCanonicalOnly` | bool | off | — | **synced** |
 | `sessions.autoRepairDuplicates` | bool | off | — | **synced** |
+| `sessions.autoHideCapture` | bool | on | — | **synced** |
+| `sessions.smArchiveAlign` | bool | off | — | **synced** |
 
 ### `sessions.duplicateDetect` — Detect session duplicates after pull
 
@@ -453,6 +462,18 @@ The same session id across multiple workspace segments fails DSH's workspace ser
 - **What it does**：Off by default: duplicates only warn and the panel Session duplicates card isolates them manually (moved to backups, reversible). On, apply/post-exit auto-moves non-authoritative copies to backups while DSH is stopped.
 - **⚠ Risk (what happens if you set it the other way)**：Auto-move is backup-only (never delete), but it changes the local session layout and may hit file locks while DSH runs; keep off by default and repair manually after review.
 - **Wired in**：`apply.ps1 / post-exit.ps1`
+
+### `sessions.autoHideCapture` — Capture auto-hide state for background sessions
+
+- **What it does**：During workspace registry capture, write the deterministic hidden state of Mnemon/subagent background sessions (mnemon-* and bare uuids without the session- prefix) into the repo workspace-registry.json, matching apply-side autoHide so behavior is consistent across machines. Writes only the repo snapshot, never the source live registry.
+- **⚠ Risk (what happens if you set it the other way)**：Off restores old behavior where background-session hiding is generated only on the apply side; first cross-machine pull still falls back to apply autoHide and no session data is lost.
+- **Wired in**：`capture.ps1 Sync-WorkspaceCapture`
+
+### `sessions.smArchiveAlign` — Auto-align session-manager workspace archives after pull
+
+- **What it does**：Off by default. When on, apply writes background-session/workspace archive state into dsh-session-manager's workspace-archives.v1.json channel (the enhanced sidebar hides from it). Note session-manager workspace archiving hides the whole workspace from the enhanced sidebar (reversible) and is coarse-grained; prefer the panel Hidden-align card to review manually before enabling permanently.
+- **⚠ Risk (what happens if you set it the other way)**：Auto workspace archiving hides whole workspaces in the session-manager enhanced sidebar (one-click restore); to hide only individual sessions use the panel session-level archive instead of keeping this on.
+- **Wired in**：`apply.ps1 / index.js hidden-align`
 
 ## notices · Notices & summary
 
