@@ -630,6 +630,7 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   const commonSrc = pickRuntime('dsh-sync-common.ps1') ? readFileSync(pickRuntime('dsh-sync-common.ps1'), 'utf8') : ''
   const captureSrc = pickRuntime('capture.ps1') ? readFileSync(pickRuntime('capture.ps1'), 'utf8') : ''
   const applySrc = pickRuntime('apply.ps1') ? readFileSync(pickRuntime('apply.ps1'), 'utf8') : ''
+  const bundleSrc = pickRuntime('dsh-bundle.ps1') ? readFileSync(pickRuntime('dsh-bundle.ps1'), 'utf8') : ''
   const pickTool = (name) => [join(pluginRoot, 'runtime', 'tools', name), join(pluginRoot, 'tools', name)].find((p) => existsSync(p)) || ''
   const helperSrc = pickTool('fix-session-cwd.mjs') ? readFileSync(pickTool('fix-session-cwd.mjs'), 'utf8') : ''
   // 执行体没跑起来时 PowerShell 只喷红字、$LASTEXITCODE 还是上一条命令残留的 0，
@@ -687,6 +688,14 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     commonSrc.includes('$SyncExtraHardMaxBytes = 104857600') && commonSrc.includes('[Math]::Min([int64]$v, [int64]$SyncExtraHardMaxBytes)'), 'dsh-sync-common.ps1')
   check('插件数据按 dav 目录枚举，系统/已覆盖目录进默认 skipDirs',
     commonSrc.includes('function Get-PluginDataSlots') && commonSrc.includes("'profiles', 'skills', '.agent-presets', 'storages'"), 'dsh-sync-common.ps1')
+  // 0.4.61（issue #5）：cache 是插件槽名，槽根那层不参与 rel 匹配，只能靠 skipDirs 挡；
+  // snapshots/checkpoints/versions/backups 是各插件的历史快照目录，靠 exclude 挡。
+  check('插件数据默认排除 cache 槽与历史快照目录（issue #5）',
+    commonSrc.includes("'im', 'node_modules', 'cache'")
+    && commonSrc.includes("'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups'")
+    && indexSrc.includes("'im', 'node_modules', 'cache'")
+    && indexSrc.includes("'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups'"),
+    'common/index')
   check('抓取写 manifest（路径占位符化，方便另一台展开）',
     captureSrc.includes("Join-Path $pdDst 'manifest.json'") && /src\s*=\s*\(ConvertTo-TokenText \$slot\.src \$pdRoots\)/.test(captureSrc), 'capture.ps1')
   check('写回先展开占位符、再逐文件合并并留底',
@@ -713,10 +722,37 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   const rmBefore = rmIdx >= 0 ? clientSrc.slice(rmIdx - 180, rmIdx) : ''
   check('额外路径的「移除」按钮只在编辑态出现（只读时整行只剩名字和路径）',
     rmBefore.includes("editing ? h('button'") && !rmBefore.includes('disabled: !editing'), 'client.js')
-  check('工作区登记表也跟着过滤（不会「数据跳过了、登记表还写着」）',
-    captureSrc.includes("$entries = @($entries | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })")
-    && applySrc.includes("$plan = @($plan | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })"),
+  // 0.4.61（issue #6）：必需组 = 整组不可关，不再等于「组内每项都不可排除」。
+  // 被排除的工作区必须继续写进 workspace-registry.json、继续合并会话归属，只跳过目录内容。
+  check('必需组只锁 profile 单项；workspace/conversations 允许单项排除（条目仍保留）',
+    commonSrc.includes("if ($Group -eq 'profile') { return $true }")
+    && captureSrc.includes('$skipWsIds')
+    && !captureSrc.includes("$entries = @($entries | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })")
+    && applySrc.includes('$filesPlan = @($plan | Where-Object { Test-SyncItemEnabled $Scope \'workspace\' $_.Id })')
+    && !applySrc.includes("$plan = @($plan | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })"),
+    'common/capture/apply')
+  check('被排除的工作区仍在登记表里（工作区条目与会话归属不丢）',
+    captureSrc.includes('$skipWsIds.ContainsKey($e.Id)')
+    && applySrc.includes('foreach ($e in $plan) { $mfIdSet[$e.Id] = $true }'),
     'capture/apply')
+  check('宿主把 workspace/conversations 的单项排除落盘（只有 profile 连单项都锁死）',
+    indexSrc.includes("const SCOPE_ITEM_LOCKED_GROUPS = ['profile']")
+    && indexSrc.includes('const itemLocked = scopeItemLocked(id)')
+    && !/for \(const \[id, g\] of Object\.entries\(groupsIn\)\)[\s\S]{0,300}scopeGroupRequired\(id\)\) continue/.test(indexSrc),
+    'index.js')
+  check('面板单项禁用看 item.excludable，不看整组 required',
+    clientSrc.includes("it0.excludable === false") && clientSrc.includes('disabled: busy || !editing || i.excludable === false'),
+    'client.js')
+
+  // 0.4.61（issue #4）：tar 在 Windows 必往 stderr 写提示（"Removing leading drive letter…"），
+  // $ErrorActionPreference='Stop' + `2>&1` 会把它提升成终止错误，整次 push 崩掉还留半截包。
+  check('bundle 打包：tar 段临时 Continue + 失败删半截包 + 单文件占用降级（issue #4）',
+    bundleSrc.includes("$ErrorActionPreference = 'Continue'")
+    && bundleSrc.includes('if (Test-Path -LiteralPath $pkg) { Remove-Item -LiteralPath $pkg -Force')
+    && bundleSrc.includes('Add-SyncNotice -Kind \'skipped\' -Path $it.Full')
+    && bundleSrc.includes('return $null')
+    && !bundleSrc.includes('& $tar -czf $pkg . 2>&1 | Out-Null'),
+    'dsh-bundle.ps1')
 
   // apply 的非零退出码等同于「拉取失败」，post-exit 会据此回滚；
   // 所以「没有 pnpm」这种环境差异不能让整次拉取失败 —— 只要 node_modules 在，依赖就是好的。
@@ -770,9 +806,10 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     'dsh-sync-common.ps1')
   check('必需组在宿主侧钉死（保存时拒绝写入关闭状态）',
     indexSrc.includes('SCOPE_REQUIRED_GROUPS')
-    && /for \(const \[id, g\] of Object\.entries\(groupsIn\)\)[\s\S]{0,260}scopeGroupRequired\(id\)\) continue/.test(indexSrc),
+    && /for \(const \[id, g\] of Object\.entries\(groupsIn\)\)[\s\S]{0,300}const requiredGroup = scopeGroupRequired\(id\)/.test(indexSrc)
+    && indexSrc.includes('if (!requiredGroup && g.enabled === false) entry.enabled = false'),
     'index.js')
-  check('必需组在面板上不可勾掉（复选框禁用 + 标注）',
+  check('必需组在面板上不可勾掉（组复选框禁用 + 标注）',
     clientSrc.includes('g.required === true') && clientSrc.includes('必需内容'), 'client.js')
   // 只读优先：不做「勾一下就写盘」，要先点「修改」、再点「保存」
   check('面板默认只读：勾选前必须先点「修改」',
@@ -796,6 +833,12 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     const tail = clientSrc.slice(order[order.length - 1].at + 1)
     return !/Section\(M\(/.test(tail)
   })(), 'client.js')
+  check('云端不一致显示为「有更新」而不是「检查失败」（issue #7）',
+    clientSrc.includes("return { kind: 'drift'") && clientSrc.includes("drift: 'var(--dsw-alias-state-warn-tertiary)'")
+    && clientSrc.includes("if (kind === 'drift') return M('有更新', 'Update available')")
+    && clientSrc.includes("if (auto.lastCheckAt && auto.lastCheckError)"),
+    'client.js')
+
   // 「还原备份」卡：地址可改（留空=默认）、列出快照、点「立即还原」先出确认框再排队
   check('控件：还原备份卡有备份目录、快照列表与立即还原',
     clientSrc.includes('backupRoot') && clientSrc.includes('backup.snapshots')

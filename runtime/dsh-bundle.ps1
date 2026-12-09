@@ -308,8 +308,19 @@ function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [s
         $dstDir = Split-Path -Parent $dst
         if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
         # 硬链接暂存：不复制 208MB 内容；tar 从 stage 读到的仍是原文件字节。
-        try { New-Item -ItemType HardLink -Path $dst -Target $it.Full -Force -ErrorAction Stop | Out-Null }
-        catch { Copy-Item -LiteralPath $it.Full -Destination $dst -Force }
+        # 0.4.61（issue #4）：被独占锁住的文件（正在写日志、正在下载的 .part 等）建链与复制都会抛，
+        # 以前这一下会把整次 push 打死。现在单文件降级：记一条 skipped 通知，跳过它继续打包。
+        $linked = $false
+        try { New-Item -ItemType HardLink -Path $dst -Target $it.Full -Force -ErrorAction Stop | Out-Null; $linked = $true }
+        catch { $linked = $false }
+        if (-not $linked) {
+          try { Copy-Item -LiteralPath $it.Full -Destination $dst -Force -ErrorAction Stop }
+          catch {
+            Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            Add-SyncNotice -Kind 'skipped' -Path $it.Full -Reason ('文件被占用，本次打包跳过：' + [string]$_.Exception.Message)
+            continue
+          }
+        }
       }
       $mtimeFile = Join-Path $stage '__bundle_mtimes.json'
       [IO.File]::WriteAllText($mtimeFile, (($mtimes | ConvertTo-Json -Depth 8 -Compress)), (New-Object Text.UTF8Encoding($false)))
@@ -318,9 +329,31 @@ function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [s
       # 改为：stage 里已经只硬链接了当前包的文件，直接 tar 整个 stage（用 .），完全绕开清单文件的编码问题。
       # tar 递归 stage 时会把中文路径按 UTF-8 原样写入归档，解包侧 Get-BundleSafeJoin 仍做路径安全校验。
       Push-Location -LiteralPath $stage
-      try { & $tar -czf $pkg . 2>&1 | Out-Null }
+      try {
+        # 0.4.61（issue #4）：tar 在 Windows 上必然往 stderr 写提示（最典型的是
+        # "tar.exe: Removing leading drive letter from member names"），本脚本开头设了
+        # $ErrorActionPreference='Stop'，`2>&1` 会把这行 NativeCommandError 提升成终止错误，
+        # 整次 push 就在"tar 明明成功"的地方崩掉，还留下半截 .tgz。
+        # 正确做法：只在 tar 这一段临时放回 Continue，stderr 自己收集，成败一律看 $LASTEXITCODE。
+        $eapPrev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $tarErr = @()
+        try {
+          & $tar -czf $pkg . 2>&1 | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) { $tarErr += [string]$_.Exception.Message }
+            elseif ($_ -is [string] -and $_.Trim()) { $tarErr += $_ }
+          }
+        } finally { $ErrorActionPreference = $eapPrev }
+      }
       finally { Pop-Location }
-      if ($LASTEXITCODE -ne 0) { throw ('tar 打包失败：exit=' + $LASTEXITCODE + ' pkg=' + $pkg) }
+      if ($LASTEXITCODE -ne 0) {
+        # 失败必须删掉半截包：留着会被当成"已存在且可用"的旧包复用，下一次 pull 直接解出损坏内容。
+        if (Test-Path -LiteralPath $pkg) { Remove-Item -LiteralPath $pkg -Force -ErrorAction SilentlyContinue }
+        $tail = ''
+        if ($tarErr -and $tarErr.Count) { $tail = ' stderr=' + (($tarErr | Select-Object -Last 3) -join ' | ') }
+        throw ('tar 打包失败：exit=' + $LASTEXITCODE + ' pkg=' + $name + $tail)
+      }
+      if (-not (Test-Path -LiteralPath $pkg)) { throw ('tar 退出码为 0 但没有产出包：' + $name) }
       $fi = [IO.FileInfo]::new($pkg)
       [void]$results.Add([pscustomobject]@{
         Name = $name
@@ -397,7 +430,14 @@ function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$
   New-Item -ItemType Directory -Path $tmp -Force | Out-Null
   try {
     $tar = Get-BundleTarExe
-    $tf = & $tar -tf $PkgPath
+    # 0.4.61（issue #4）：同一条 EAP 陷阱 —— 本函数开头就是 $ErrorActionPreference='Stop'，
+    # 只要 tar 往 stderr 写一行提示，`2>&1` 就把它变成终止错误，解包整段被打死。
+    # 这里同样只在 tar 调用期间放回 Continue，成败一律看 $LASTEXITCODE。
+    $eapPrev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      $tf = & $tar -tf $PkgPath 2>&1 | ForEach-Object { if ($_ -is [string]) { $_ } }
+    } finally { $ErrorActionPreference = $eapPrev }
     if ($LASTEXITCODE -ne 0) { throw ('tar 列包失败：exit=' + $LASTEXITCODE + ' pkg=' + $PkgPath) }
     foreach ($entry in @($tf)) {
       if ([string]::IsNullOrWhiteSpace($entry)) { continue }
@@ -408,7 +448,11 @@ function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$
         throw ('拒绝不安全 tar 条目：' + $entry)
       }
     }
-    & $tar -xzf $PkgPath -C $tmp 2>&1 | Out-Null
+    $eapPrev2 = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+      & $tar -xzf $PkgPath -C $tmp 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { [string]$_.Exception.Message } }
+    } finally { $ErrorActionPreference = $eapPrev2 }
     if ($LASTEXITCODE -ne 0) { throw ('tar 解包失败：exit=' + $LASTEXITCODE + ' pkg=' + $PkgPath) }
 
     $mtimeMap = $null
@@ -603,7 +647,16 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
       return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($prev.packages); ChangedFiles = 0; ReusedFiles = $fp.Files; ElapsedMs = $fp.ElapsedMs; Cached = $true }
     }
   }
-  $pkgs = @(New-BundlePackages $LocalPath $outDir $key $fp.Fingerprint $targetMB $hardMB)
+  # 0.4.61（issue #4）：单包失败不再打死整次 push。sync.ps1 的 bundle 段是"能打就打，
+  # 打不出来退回逐文件"，所以这里 catch 住返回 $null，由调用方回退。
+  $pkgs = @()
+  try { $pkgs = @(New-BundlePackages $LocalPath $outDir $key $fp.Fingerprint $targetMB $hardMB) }
+  catch {
+    if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
+      Add-SyncNotice -Kind 'skipped' -Path $Slot -Reason ('bundle 打包失败，本槽退回逐文件同步：' + [string]$_.Exception.Message)
+    }
+    return $null
+  }
   if ($pkgs.Count -eq 0) { return $null }
   Write-BundleManifest $outDir $key $fp.Fingerprint $pkgs $Status $RollbackRef | Out-Null
   return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($pkgs); ChangedFiles = $fp.ChangedFiles; ReusedFiles = $fp.ReusedFiles; ElapsedMs = $fp.ElapsedMs; Cached = $false }

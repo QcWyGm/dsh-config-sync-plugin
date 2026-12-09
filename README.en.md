@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.60** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.61** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -240,18 +240,23 @@ The bottom **Sync content** card lists the scopes, **all checked by default**; c
 | Local plugins | `local-plugins/` | each linked plugin |
 | Plugin data | `plugin-data/` | one dir per plugin (auto-enumerated, below) |
 | Extra paths | `extra/` | absolute paths you added (below) |
-| Workspaces | `workspace/` | each registered workspace |
-| Conversations | `conversations/` | conversations for each workspace |
+| Workspaces | `workspace/` | each registered workspace (**required group, cannot be disabled; single items excludable**) |
+| Conversations | `conversations/` | conversations for each workspace (**required group, cannot be disabled; single items excludable**) |
 
 Selections live in `~\.dsh\config-sync-scope.json` (private, not synced; only non-default choices are stored, delete it to restore all-checked). Skipping applies on **both sides**: `capture.ps1` doesn't grab it and `apply.ps1` won't restore it; `-PruneSkills` won't delete an unchecked local skill as redundant either. There's an extra toggle "delete the cloud copy too when unchecked", **off by default**; turning it on makes unchecking really delete the corresponding repo dir, which can't be undone.
 
 **Three scopes are required** — local profile, workspaces, and conversations — locked on: `apply.ps1` treats them as hard prerequisites. If `profile\package.json` or `profile\cordis.patch.yml` is missing from the repo, pull exits with `[X] Repo content is incomplete`; `profile\host-contract.json` only feeds the "local/contract" info strip and a version mismatch no longer blocks pull.
 
+**Since 0.4.61 the meaning of "required" narrowed** (issue #6): required means **the group cannot be disabled**, not "every item inside is also unexcludable".
+
+- `profile` stays a fully locked group and item set (missing either `package.json` or `cordis.patch.yml` makes apply exit).
+- `workspace` / `conversations` allow excluding a single workspace. An excluded workspace is **still written into** `workspace\workspace-registry.json` and still takes part in session-ownership merging — only its directory content is not captured or laid down. So when a parent dir like `D:\Code` is registered as a workspace, you can exclude just its payload instead of pushing an entire project tree into the config repo.
+
 ### Plugin data & extra paths
 
 Third-party plugins usually write their config and data under `<DshHome>\<plugin>\`.
 
-- **Plugin data (`plugin-data/`)**: auto-enumerates first-level dirs under `<DshHome>`, one slot each, stored as `plugin-data\<slot>\...` plus `plugin-data\manifest.json` (`slots[{id,src,files,bytes}]`). It skips `profiles`, `skills`, `storages`, `sessions`, `backups`, `update-staging`, `electron`, `dsh-runtimes`, `dsh-market`, `node_modules`, hidden dirs, etc. (either covered by their own scope, or cache/runtime). Each slot scans at most 8 levels / 4,000 files.
+- **Plugin data (`plugin-data/`)**: auto-enumerates first-level dirs under `<DshHome>`, one slot each, stored as `plugin-data\<slot>\...` plus `plugin-data\manifest.json` (`slots[{id,src,files,bytes}]`). It skips `profiles`, `skills`, `storages`, `sessions`, `backups`, `update-staging`, `electron`, `dsh-runtimes`, `dsh-market`, `node_modules`, `cache`, hidden dirs, etc. (either covered by their own scope, or cache/runtime). Each slot scans at most 8 levels / 4,000 files.
 - **Extra paths (`extra/`)**: absolute paths you add in the panel, dir or single file, stored as `extra\<id>\...` plus `extra\manifest.json`.
 - Text is placeholder-normalized (CRLF → LF too); binaries stay byte-exact; writeback merges per file, backing up overwritten files to `backups\config-<timestamp>\...` first.
 
@@ -265,7 +270,7 @@ The rules file `~\.dsh\config-sync-extra.json` (private) is edited directly by t
 | `pluginData.skipDirs` | First-level dir names skipped during enumeration, also replaced wholesale |
 | `extra.enabled` / `extra.paths[]` | Extra-path switch and list (`{id,src,label}`, src must be absolute) |
 
-Default exclusions: `*.db` / `*.sqlite*` / `*.node` / `*.exe` / `*.asar`, archives, media, `*.log`, `*.bak`, `api-key` / `*.pem|key|p12|pfx|crt`, `*cache*` / `*token*` / `*secret*` / `*credential*` / `*password*` / `*vault*`, `node_modules` / `.git`, etc. The reasoning is simple: caches and tokens change on every run (so every push would show a diff), and `.db` files are often locked mid-write, making cross-machine restores fragile. Extra paths are most reliable under `~\.dsh\`, the client dir, or the workspace root, where they're normalized to placeholders; elsewhere they're laid down at the same absolute path and skipped with a notice if the other machine lacks it.
+Default exclusions: `*.db` / `*.sqlite*` / `*.node` / `*.exe` / `*.asar`, archives, media, `*.log`, `*.bak`, `api-key` / `*.pem|key|p12|pfx|crt`, `*cache*` / `*token*` / `*secret*` / `*credential*` / `*password*` / `*vault*`, `snapshots` / `rewind-snapshots` / `*-snapshots` / `checkpoints` / `versions` / `backups`, `node_modules` / `.git`, etc. The reasoning is simple: caches and tokens change on every run (so every push would show a diff), `.db` files are often locked mid-write (making cross-machine restores fragile), and per-plugin history snapshot dirs are large, almost never change and are one-shot archives — carrying them on every push is pure waste. Extra paths are most reliable under `~\.dsh\`, the client dir, or the workspace root, where they're normalized to placeholders; elsewhere they're laid down at the same absolute path and skipped with a notice if the other machine lacks it.
 
 ### Workspace visibility
 
@@ -435,7 +440,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.60 Fix false 'unpushed conversation changes' badge after a successful push (this update)
+### 0.4.61 Fixes four GitHub issues (this update)
+
+1. **#4 a bundle tar killed the whole push** (`runtime\dsh-bundle.ps1`): Windows `tar.exe` always writes one line to stderr as soon as it touches a path with a drive letter — `tar.exe: Removing leading drive letter from member names`. The script starts with `$ErrorActionPreference='Stop'`, so the old `& $tar -czf $pkg . 2>&1 | Out-Null` promoted that line to a `RemoteException` terminating error: the push aborted at a point where tar had actually succeeded, and a truncated `.tgz` was left behind (later reused as a valid package and extracted as corrupt content). The tar call now temporarily restores `Continue`, collects stderr itself and judges success solely by `$LASTEXITCODE`; on failure it deletes the partial package before throwing. `Expand-BundlePackage` (`tar -tf` / `tar -xzf`) and the two tar calls in `apply.ps1` get the same treatment. A hardlink or copy blocked by an exclusive lock now degrades to a per-file skip with a `skipped` notice instead of killing the whole package.
+2. **#5 plugin-data defaults missed cache and history snapshot dirs**: `cache` is a plugin slot name, and the slot root never participates in relative-path matching, so only `skipDirs` can block it — now added to the defaults. `snapshots` / `rewind-snapshots` / `*-snapshots` / `checkpoints` / `versions` / `backups` are added to the default `exclude`. `dsh-sync-common.ps1` and `index.js` keep both defaults in sync.
+3. **#6 required groups no longer forbid excluding single items**: required now means "the group cannot be disabled". `profile` stays fully locked (group plus every item); `workspace` / `conversations` allow excluding a single workspace, and an excluded workspace is **still written into** `workspace-registry.json` and still merges session ownership — only its directory content is skipped. This covers three layers: `Test-SyncItemEnabled` in `dsh-sync-common.ps1`, `scopeItemLocked` plus the `handleScope` write path in `index.js`, and the per-item checkbox in `client.js` keyed on `item.excludable`.
+4. **#7 the cloud badge showed "check failed" for "update available"**: `drift` (cloud ahead/behind) used to reuse `kind:'error'`, turning the badge red with "check failed". `drift` now has its own warn color and "Update available" label; `error` is reported only when `lastCheckError` is non-empty, so a stale error from the previous round no longer reads as a current failure.
+
+Tested: `node --check` on index/client/selftest all OK; BOM and parse checks on every runtime ps1 re-verified; `selftest` gained 7 assertions (covering issues #4/#5/#6/#7) and is green; `clientcheck` green; an isolated repro confirms the old form throws `RemoteException :: tar.exe: Removing leading drive letter from member names` while the new form exits 0 with stderr only collected into an array.
+
+### 0.4.60 Fix false 'unpushed conversation changes' badge after a successful push
 
 After a push completes, conversation log files get their mtime changed (the host rewrites timestamps or appends tool/call/step/start host events). The old check used file mtime to decide whether unpushed changes existed, so the Config Sync badge kept reporting "unpushed changes" even right after a successful push. This release fixes it in two places:
 

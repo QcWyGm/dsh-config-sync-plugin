@@ -227,14 +227,16 @@ function Sync-WorkspaceApply {
     }
   }
 
-  # 同步内容勾选：未勾选的工作区不还原资料、也不并进本机 workspace.json（本机原有登记原样保留）
+  # 同步内容勾选：未勾选的工作区不还原资料，但仍并进本机 workspace.json ——
+  # 目标机要保留工作区条目与会话归属（否则等于丢工作区）。资料还原走 $filesPlan 子集。
+  # 0.4.61（issue #6）：$plan 不再被就地覆盖，登记表合并/去重/隐藏对齐继续用全量 $plan。
   $skippedPlan = @($plan | Where-Object { -not (Test-SyncItemEnabled $Scope 'workspace' $_.Id) })
-  foreach ($s in $skippedPlan) { Warn ('跳过（未勾选同步）工作区：{0}' -f $s.Title) }
-  $plan = @($plan | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })
+  foreach ($s in $skippedPlan) { Warn ('跳过资料还原（未勾选同步）工作区：{0}（登记条目仍合并）' -f $s.Title) }
+  $filesPlan = @($plan | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })
 
   # 1) 资料还原（字节保真，覆盖前先备份本机现有文件）
   $nAdd = 0; $nDel = 0; $nBk = 0
-  foreach ($e in $plan) {
+  foreach ($e in $filesPlan) {
     $srcRoot = Join-Path $wsDir $e.Slot
     # 0.4.40：bundle 解包快路径。若该槽只有 bundle 包（逐文件副本已删），从包还原到本地，
     # 解包器已做 tar-slip 防护 + mtime 精确还原 + BOM 字节保真，等价于逐文件还原。
@@ -617,7 +619,7 @@ function Sync-WorkspaceApply {
     }
   }
 
-  Ok ('工作区全量还原：{0} 个工作区，写入/更新 {1} 个文件、备份 {2} 个、删除 {3} 个' -f $plan.Count, $nAdd, $nBk, $nDel)
+  Ok ('工作区全量还原：{0} 个工作区，写入/更新 {1} 个文件、备份 {2} 个、删除 {3} 个' -f $filesPlan.Count, $nAdd, $nBk, $nDel)
 }
 
 # ---------- 对话/会话数据还原：常量与函数 ----------
@@ -1920,7 +1922,11 @@ function Get-ArchivePluginVersion([string]$archPath, [string]$dirName) {
     if ($archPath -like '*.tgz' -or $archPath -like '*.tar.gz') {
       $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
       if (-not (Test-Path -LiteralPath $tar)) { return $null }
-      $json = & $tar -xzf $archPath -O package/package.json 2>$null
+      # 0.4.61（issue #4）：EAP=Stop 下 `2>$null` 仍可能把 stderr 变成终止错误，这里同样临时放回 Continue。
+      $eapPrev0 = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try { $json = & $tar -xzf $archPath -O package/package.json 2>$null }
+      finally { $ErrorActionPreference = $eapPrev0 }
       if ($LASTEXITCODE -ne 0 -or -not $json) { return $null }
       return [string]((($json -join "`n")) | ConvertFrom-Json).version
     }
@@ -2025,7 +2031,12 @@ if ($needExtract.Count -gt 0) {
     if (Test-Path -LiteralPath $tgz) {
       if ([string]::IsNullOrEmpty($tarExe)) { Die "找不到 tar.exe（$env:SystemRoot\System32\tar.exe），无法解压 $tgz" }
       New-Item -ItemType Directory -Path $out -Force | Out-Null
-      & $tarExe -xzf $tgz -C $out
+      # 0.4.61（issue #4）：tar 在 Windows 上会往 stderr 写提示（"Removing leading drive letter…"），
+      # 本脚本 $ErrorActionPreference='Stop' 时它会被提升成终止错误。解包期间临时放回 Continue。
+      $eapPrev = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try { & $tarExe -xzf $tgz -C $out 2>&1 | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { Write-Verbose ([string]$_.Exception.Message) } } }
+      finally { $ErrorActionPreference = $eapPrev }
       if ($LASTEXITCODE -ne 0) { Die "解压失败：$tgz（tar 退出码 $LASTEXITCODE）" }
       # npm tgz 的根目录是 package/；pnpm publish 重打包的根目录是 包名/ —— 两种都摊平（0.4.21）
       $pkgDir = Join-Path $out 'package'

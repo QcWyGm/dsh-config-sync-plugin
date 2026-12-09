@@ -226,11 +226,11 @@ function Sync-WorkspaceCapture {
     $e.Slot = $slot
   }
 
-  # 同步内容勾选：未勾选的工作区不抓资料、也不写进登记表（以后勾回来就继续同步）。
-  # deleteCloud 打开时顺手把仓库里那一槽删掉；默认什么都不做，留着随时能勾回来。
+  # 同步内容勾选：未勾选的工作区不抓资料，但仍写进登记表 —— 目标机要保留工作区条目与会话归属，
+  # 只是没有目录内容。deleteCloud 打开时顺手把仓库里那一槽删掉；默认什么都不做，留着随时能勾回来。
   $skipWs = @($entries | Where-Object { -not (Test-SyncItemEnabled $Scope 'workspace' $_.Id) })
   foreach ($s in $skipWs) {
-    Warn ('跳过（未勾选同步）工作区：{0}' -f $s.Title)
+    Warn ('跳过资料抓取（未勾选同步）工作区：{0}（登记条目仍保留）' -f $s.Title)
     if (Test-SyncDeleteCloud $Scope) {
       $t = Join-Path $wsDir $s.Slot
       if (Test-Path -LiteralPath $t) {
@@ -239,7 +239,11 @@ function Sync-WorkspaceCapture {
       }
     }
   }
-  $entries = @($entries | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })
+  # 0.4.61（issue #6）：不再就地过滤 $entries。被排除的工作区必须继续参与下面的
+  # workspace-registry.json 与 manifest.global.workspaceIds，否则目标机会丢掉该工作区条目
+  # 与会话归属。文件抓取由 $skipWsIds 在资料循环里跳过（与默认工作区同一范式）。
+  $skipWsIds = @{}
+  foreach ($s in $skipWs) { $skipWsIds[$s.Id] = $true }
 
   # 归一化登记表：路径用占位符；会话信息与时间戳一并保留（B 机工作台要能看到历史对话）
   $wsList = @()
@@ -311,6 +315,8 @@ function Sync-WorkspaceCapture {
   foreach ($e in $entries) {
     # 默认工作区：登记条目已在上面的 workspace-registry.json 里保留（会话归属/sessionIds 合并需要它）
     if ($e.Id -eq $gDefault -and -not $includeDefaultWs) { continue }
+    # 0.4.61（issue #6）：被排除的工作区同理 —— 条目已在登记表，仅跳过目录内容抓取
+    if ($skipWsIds.ContainsKey($e.Id)) { continue }
     $slotSet[$e.Slot] = $true
     $srcRoot = $e.LocalPath
     $dstRoot = Join-Path $wsDir $e.Slot

@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.60** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.61** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -229,7 +229,7 @@ pwsh -File runtime\sync.ps1 pull `
 
 | 组 | 云端目录 | 明细 |
 |---|---|---|
-| 本机 profile | `profile/` | package.json / lock / cordis 等（**必需组，锁定不可取消**） |
+| 本机 profile | `profile/` | package.json / lock / cordis 等（**必需组，整组与单项都锁定**） |
 | MCP 连接器 | `storages/mcp_connector.json` | MCP 连接器配置（真实抓取与还原） |
 | 提示词 | `prompt/` | `AGENTS.md`、`prompt-inject.md` |
 | 技能 | `skills/` | 每个技能目录 |
@@ -240,18 +240,23 @@ pwsh -File runtime\sync.ps1 pull `
 | 本地插件 | `local-plugins/` | 每个 link 插件 |
 | 插件数据 | `plugin-data/` | 每个插件一级目录（自动枚举，见下） |
 | 额外路径 | `extra/` | 你加的绝对路径（见下） |
-| 工作区 | `workspace/` | 每个登记的工作区 |
-| 会话 | `conversations/` | 每个工作区对应的会话 |
+| 工作区 | `workspace/` | 每个登记的工作区（**必需组，整组不可关；单项可排除**，见下） |
+| 会话 | `conversations/` | 每个工作区对应的会话（**必需组，整组不可关；单项可排除**） |
 
 勾选记在 `~\.dsh\config-sync-scope.json`（本机私有、不进仓库，只存与默认不同的项，删掉就恢复全勾）。跳过**两侧都生效**：`capture.ps1` 不抓、`apply.ps1` 不还原；`-PruneSkills` 也不会把勾掉的本机技能当多余项删掉。另有「取消勾选时顺手删掉云端副本」开关，**默认关**；打开后取消勾选会真删仓库对应目录，不可恢复。
 
-**必需组有三项**：本机 profile、工作区、会话记录，锁定不可取消——`apply.ps1` 落地时把它们当硬前提，仓库里没有 `profile\package.json` 或 `profile\cordis.patch.yml` 时拉取会 `[X] 仓库内容不完整` 退出；`profile\host-contract.json` 只用于「本机/契约」信息条展示，版本不同不再阻断拉取。
+**必需组有三项**：本机 profile、工作区、会话记录，**整组锁定不可取消**——`apply.ps1` 落地时把它们当硬前提，仓库里没有 `profile\package.json` 或 `profile\cordis.patch.yml` 时拉取会 `[X] 仓库内容不完整` 退出；`profile\host-contract.json` 只用于「本机/契约」信息条展示，版本不同不再阻断拉取。
+
+**0.4.61 起必需组的语义收窄了**（issue #6）：必需 = **整组不能关**，不再等于「组内每项也不能排除」。
+
+- `profile` 仍然整组 + 单项全锁（`package.json` / `cordis.patch.yml` 缺一个 apply 就直接退出）。
+- `workspace` / `conversations` 允许排除单个工作区。被排除的工作区**仍然写进** `workspace\workspace-registry.json`、仍然参与会话归属合并，只是不抓/不铺目录内容。这样把 `D:\Code` 这类父目录注册成工作区时，可以只排掉它的资料，不会一次推送把整棵项目树灌进配置仓库。
 
 ### 插件数据与额外路径
 
 新装的第三方插件，配置和数据多半写在 `<DshHome>\<插件名>\`。
 
-- **插件数据（`plugin-data/`）**：自动枚举 `<DshHome>` 的一级目录，一个目录一个槽，收成 `plugin-data\<槽名>\...` + `plugin-data\manifest.json`（`slots[{id,src,files,bytes}]`）。默认跳过 `profiles`、`skills`、`storages`、`sessions`、`backups`、`update-staging`、`electron`、`dsh-runtimes`、`dsh-market`、`node_modules` 和隐藏目录等（要么已有专门组，要么是缓存/运行时）。每个槽最多扫 8 层、4000 个文件。
+- **插件数据（`plugin-data/`）**：自动枚举 `<DshHome>` 的一级目录，一个目录一个槽，收成 `plugin-data\<槽名>\...` + `plugin-data\manifest.json`（`slots[{id,src,files,bytes}]`）。默认跳过 `profiles`、`skills`、`storages`、`sessions`、`backups`、`update-staging`、`electron`、`dsh-runtimes`、`dsh-market`、`node_modules`、`cache` 和隐藏目录等（要么已有专门组，要么是缓存/运行时）。每个槽最多扫 8 层、4000 个文件。
 - **额外路径（`extra/`）**：面板里自己加的绝对路径，目录或单个文件都行，落成 `extra\<id>\...` + `extra\manifest.json`。
 - 文本做占位符归一（顺带 CRLF→LF），二进制字节保真；写回逐文件合并，被覆盖的旧文件先备份到 `backups\config-<时间戳>\...`。
 
@@ -265,7 +270,7 @@ pwsh -File runtime\sync.ps1 pull `
 | `pluginData.skipDirs` | 枚举时跳过的一级目录名，同样整份替换 |
 | `extra.enabled` / `extra.paths[]` | 额外路径开关与清单（`{id,src,label}`，src 必须绝对） |
 
-默认排除 `*.db` / `*.sqlite*` / `*.node` / `*.exe` / `*.asar`、压缩包、媒体、`*.log`、`*.bak`、`api-key` / `*.pem|key|p12|pfx|crt`、`*cache*` / `*token*` / `*secret*` / `*credential*` / `*password*` / `*vault*`、`node_modules` / `.git` 等。原因很直接：缓存和令牌每次运行都变，会让每次推送都有 diff；`.db` 常被插件锁着写，跨机还原容易坏。额外路径放在 `~\.dsh\`、客户端目录或工作区根下最稳，会被归一成占位符；放别处只能按同一个绝对路径铺，对方机器没这路径就跳过并提示。
+默认排除 `*.db` / `*.sqlite*` / `*.node` / `*.exe` / `*.asar`、压缩包、媒体、`*.log`、`*.bak`、`api-key` / `*.pem|key|p12|pfx|crt`、`*cache*` / `*token*` / `*secret*` / `*credential*` / `*password*` / `*vault*`、`snapshots` / `rewind-snapshots` / `*-snapshots` / `checkpoints` / `versions` / `backups`、`node_modules` / `.git` 等。原因很直接：缓存和令牌每次运行都变，会让每次推送都有 diff；`.db` 常被插件锁着写，跨机还原容易坏；各插件的历史快照目录体积大且几乎不变，属于「一次性归档」，跟着每次推送走纯属浪费。额外路径放在 `~\.dsh\`、客户端目录或工作区根下最稳，会被归一成占位符；放别处只能按同一个绝对路径铺，对方机器没这路径就跳过并提示。
 
 ### 工作区显示
 
@@ -433,7 +438,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.60 修复推送完成后徽标误报「会话有修改未推送」（本次更新）
+### 0.4.61 修复四个 GitHub issue（本次更新）
+
+1. **#4 分包 tar 把整次 push 打死**（`runtime\dsh-bundle.ps1`）：Windows 的 `tar.exe` 只要处理带盘符的路径就必然往 stderr 写一行 `tar.exe: Removing leading drive letter from member names`。脚本开头是 `$ErrorActionPreference='Stop'`，旧写法 `& $tar -czf $pkg . 2>&1 | Out-Null` 会把这一行提升成 `RemoteException` 终止错误，于是「tar 明明成功」的地方整次 push 崩掉，还留下半截 `.tgz`（下次被当成可用旧包复用，解出损坏内容）。现在 tar 调用段临时把 EAP 放回 `Continue`、自己收集 stderr、成败一律看 `$LASTEXITCODE`；失败时先删半截包再抛错。`Expand-BundlePackage` 里的 `tar -tf` / `tar -xzf` 与 `apply.ps1` 的两处 tar 调用同样处理。硬链接/复制被独占锁挡住时改为单文件降级：写一条 `skipped` 通知并跳过，不再打死整包。
+2. **#5 插件数据默认排除漏了 cache 与历史快照目录**：`cache` 是插件槽名，槽根那一层不参与相对路径匹配，只能靠 `skipDirs` 挡，已加入默认；`snapshots` / `rewind-snapshots` / `*-snapshots` / `checkpoints` / `versions` / `backups` 加入默认 `exclude`。`dsh-sync-common.ps1` 与 `index.js` 两处默认值同步改。
+3. **#6 必需组不允许排除单项**：必需组语义收窄为「整组不能关」。`profile` 仍整组 + 单项全锁；`workspace` / `conversations` 允许排除单个工作区，且被排除的工作区**仍写进** `workspace-registry.json`、仍合并会话归属，只是不抓/不铺目录内容。改动覆盖三层：`dsh-sync-common.ps1` 的 `Test-SyncItemEnabled`、`index.js` 的 `scopeItemLocked` 与 `handleScope` 落盘、`client.js` 的单项复选框按 `item.excludable` 判定。
+4. **#7 云端徽标把「有更新」显示成「检查失败」**：`drift`（云端领先/落后）以前复用 `kind:'error'`，徽标变红底「检查失败」。现在 `drift` 有独立配色与「有更新」文案；`error` 只在 `lastCheckError` 非空时给出，不再把上一轮残留错误当成本轮失败。
+
+实测：`node --check` index/client/selftest 三项语法 OK；runtime 全部 ps1 的 BOM 与解析复验通过；`selftest` 新增 7 条断言（issue #4/#5/#6/#7 各覆盖）全绿；`clientcheck` 全绿；隔离复现确认旧写法抛 `RemoteException :: tar.exe: Removing leading drive letter from member names`、新写法 `exit=0` 且 stderr 只入数组。
+
+### 0.4.60 修复推送完成后徽标误报「会话有修改未推送」
 
 推送完成后，会话日志文件本身的 mtime 会变化（宿主重写时间戳或写入 tool/call/step/start 等宿主事件），旧判据按文件 mtime 判断是否有未推送改动，因此即使刚刚成功推送，配置同步徽标仍误报「有修改未推送」。本版从两处根治：
 

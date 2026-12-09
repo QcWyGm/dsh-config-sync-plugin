@@ -874,9 +874,14 @@ $SyncExtraHardMaxBytes = 104857600
 $SyncExtraDefaultSkipDirs = @(
   'profiles', 'skills', '.agent-presets', 'storages', 'sessions', 'attachments', 'logs', 'backups',
   'update-staging', 'electron', 'dsh-runtimes', 'dsh-market', '.dsh-plugin-market', 'dsh-session-manager',
-  'im', 'node_modules'
+  'im', 'node_modules', 'cache'
 )
 
+# 0.4.61（issue #5）：'*cache*' 只能挡住插件目录内部的 cache 子目录，挡不住 <DshHome>\cache 本身
+# 作为 plugin-data 一级槽（相对路径从槽根起算，槽名这一层永远不进 rel，规则匹配不到）。
+# 所以 cache 必须同时进 skipDirs（一级不枚举）；而 snapshots 一类是槽内部子目录，只能靠 exclude 挡。
+# dsh-config-manager\sync\snapshots\**、rewind-snapshots\** 属于「另一个配置管理器的备份」，
+# 同步它们等于配置同步在同步配置同步的备份，默认排除。
 $SyncExtraDefaultExclude = @(
   '*.db', '*.db-*', '*.db3', '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.db-shm', '*.db-wal',
   '*.node', '*.exe', '*.dll', '*.asar', '*.pak', '*.bin', '*.iso', '*.img',
@@ -884,6 +889,7 @@ $SyncExtraDefaultExclude = @(
   '*.log', '*.log.*', '*.tmp', '*.bak', '*.bak-*', '*.old', '*.orig', '*.swp',
   'api-key', '*.pem', '*.key', '*.p12', '*.pfx', '*.crt',
   '*cache*', '*token*', '*secret*', '*credential*', '*password*', '*vault*',
+  'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups',
   'node_modules', '.git', '.cache', '__pycache__', '.venv'
 )
 
@@ -1127,7 +1133,13 @@ function Test-SyncGroupEnabled($Scope, [string]$Group) {
 }
 
 function Test-SyncItemEnabled($Scope, [string]$Group, [string]$Item) {
-  if (Test-SyncRequiredGroup $Group) { return $true }
+  # 0.4.61（issue #6）：必需组的语义是「整组不可关」，不是「组内每项也不可排除」。
+  # profile 的 package.json / cordis.patch.yml 是 apply 的硬前提，单项继续锁死；
+  # workspace / conversations 放开单项排除 —— 被排除的工作区仍写进 workspace-registry.json、
+  # 仍合并会话归属，只是不抓目录内容。这样 D:\Code 这类父目录工作区可以单独排掉，
+  # 不至于一次 push 把整棵项目树灌进配置仓库。
+  # 组级仍由 Test-SyncGroupEnabled 恒真钉死，所以「整组必选」的保证不变。
+  if ($Group -eq 'profile') { return $true }
   if (-not (Test-SyncGroupEnabled $Scope $Group)) { return $false }
   $g = Get-SyncScopeGroup $Scope $Group
   if ($null -eq $g) { return $true }

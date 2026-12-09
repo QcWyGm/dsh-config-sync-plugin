@@ -3504,8 +3504,14 @@ function writeScope(dshHome, scope) {
 // 必需组：不许取消勾选 —— 因为不勾就会报错，而不是"少同步一点"。
 // profile 里的 package.json / cordis.patch.yml 是 apply 的前置条件（仓库里缺它们 apply.ps1 直接 Die）。
 // host-contract.json 自 0.4.10 起只用于「本机/契约」信息条展示，版本不同不再阻断拉取。
+// 0.4.61（issue #6）：必需组的语义是「整组不可关」，不是「组内每项也不可排除」。
+// profile 单项继续锁死（package.json / cordis.patch.yml 缺了 apply 直接 Die）；
+// workspace / conversations 允许单项排除 —— 被排除的工作区仍写登记表、仍合并会话归属，
+// 只是不抓目录内容。组级仍由 scopeGroupEnabled 恒真钉死，「整组必选」的保证不变。
 const SCOPE_REQUIRED_GROUPS = ['profile', 'workspace', 'conversations']
+const SCOPE_ITEM_LOCKED_GROUPS = ['profile']
 function scopeGroupRequired(id) { return SCOPE_REQUIRED_GROUPS.includes(id) }
+function scopeItemLocked(id) { return SCOPE_ITEM_LOCKED_GROUPS.includes(id) }
 
 function scopeGroupEnabled(scope, id) {
   if (scopeGroupRequired(id)) return true
@@ -3515,7 +3521,7 @@ function scopeGroupEnabled(scope, id) {
 }
 
 function scopeItemEnabled(scope, id, item) {
-  if (scopeGroupRequired(id)) return true
+  if (scopeItemLocked(id)) return true
   if (!scopeGroupEnabled(scope, id)) return false
   const g = scope.groups ? scope.groups[id] : null
   const ex = g && Array.isArray(g.excluded) ? g.excluded : []
@@ -3602,7 +3608,7 @@ const EXTRA_HARD_MAX_BYTES = 104857600
 const EXTRA_DEFAULT_SKIP_DIRS = [
   'profiles', 'skills', '.agent-presets', 'storages', 'sessions', 'attachments', 'logs', 'backups',
   'update-staging', 'electron', 'dsh-runtimes', 'dsh-market', '.dsh-plugin-market', 'dsh-session-manager',
-  'im', 'node_modules',
+  'im', 'node_modules', 'cache',
 ]
 const EXTRA_DEFAULT_EXCLUDE = [
   '*.db', '*.db-*', '*.db3', '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.db-shm', '*.db-wal',
@@ -3611,6 +3617,7 @@ const EXTRA_DEFAULT_EXCLUDE = [
   '*.log', '*.log.*', '*.tmp', '*.bak', '*.bak-*', '*.old', '*.orig', '*.swp',
   'api-key', '*.pem', '*.key', '*.p12', '*.pfx', '*.crt',
   '*cache*', '*token*', '*secret*', '*credential*', '*password*', '*vault*',
+  'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups',
   'node_modules', '.git', '.cache', '__pycache__', '.venv',
 ]
 
@@ -3919,11 +3926,14 @@ async function handleScope(req, res, config) {
     }
     for (const [id, g] of Object.entries(groupsIn)) {
       if (!g || typeof g !== 'object') continue
-      // 必需组一律按"开启、无排除"处理：关掉它会让另一台 apply 直接报错，不是"少同步一点"
-      if (scopeGroupRequired(id)) continue
+      // 必需组整组开关一律按"开启"处理：关掉它会让另一台 apply 直接报错，不是"少同步一点"。
+      // 0.4.61（issue #6）：但组内单项排除要允许落盘（workspace / conversations），
+      // 只有 profile 连单项都锁死。
+      const requiredGroup = scopeGroupRequired(id)
+      const itemLocked = scopeItemLocked(id)
       const entry = {}
-      if (g.enabled === false) entry.enabled = false
-      let ex = Array.isArray(g.excluded) ? g.excluded.filter((x) => typeof x === 'string' && x) : []
+      if (!requiredGroup && g.enabled === false) entry.enabled = false
+      let ex = itemLocked ? [] : (Array.isArray(g.excluded) ? g.excluded.filter((x) => typeof x === 'string' && x) : [])
       if (allowed[id]) ex = ex.filter((x) => allowed[id].has(x))
       if (ex.length) entry.excluded = ex
       // 全勾的组不落盘：文件里只留"跟默认不一样"的部分，手改起来也清爽

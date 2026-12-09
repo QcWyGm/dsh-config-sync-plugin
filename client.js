@@ -477,6 +477,9 @@ window.__ModuleLoader__.load({
         warn: 'var(--dsw-alias-state-warn-tertiary)',
         pull: 'var(--dsw-alias-state-warn-tertiary)',
         init: 'var(--dsw-alias-state-warn-tertiary)',
+        // 0.4.61（issue #7）：云端有更新（drift）是正常提示，不是故障 —— 以前复用 error 配色
+        // 加"检查失败"文案，用户以为同步坏了。
+        drift: 'var(--dsw-alias-state-warn-tertiary)',
         error: 'var(--dsw-alias-state-error-tertiary, var(--dsw-alias-file-diff-deleted-bg))',
         idle: 'var(--dsw-alias-fill-l1, var(--dsw-alias-bg-base))',
       }
@@ -562,6 +565,7 @@ window.__ModuleLoader__.load({
       if (kind === 'ok') return M('一致', 'In sync')
       if (kind === 'error') return M('有问题', 'Problem')
       if (kind === 'pull') return M('待拉取', 'To pull')
+      if (kind === 'drift') return M('有更新', 'Update available')
       if (kind === 'init') return M('待初始化', 'To initialize')
       if (kind === 'warn') return M('待推送', 'To push')
       return M('未检测', 'Unchecked')
@@ -2427,10 +2431,13 @@ window.__ModuleLoader__.load({
       const toggleItem = (gid, iid) => {
         if (!state || !editing) return
         const g0 = state.groups.find((x) => x.id === gid)
-        // 0.4.19：必需组的单项勾选是死开关——ps1 侧 Test-SyncItemEnabled 对必需组恒真，
-        // 勾了也不生效，还让用户误以为排除了。直接不让点，并提示为什么。
-        if (g0 && g0.required === true) {
-          setMsg(M('必需组（工作区/会话/profile）的单项不参与排除，始终同步', 'Items in required groups are always synced and cannot be excluded'))
+        // 0.4.61（issue #6）：能不能排除单项，看宿主给的 item.excludable，不再看整组 required。
+        // 必需组的语义是「整组不可关」——profile 单项仍锁死（package.json 缺了 apply 直接报错），
+        // 但 workspace / conversations 允许排掉单个工作区：条目仍写进登记表、会话归属仍合并，
+        // 只是不抓目录内容。否则注册一个 D:\Code 父目录工作区，一次 push 就把整棵项目树灌进仓库。
+        const it0 = g0 && Array.isArray(g0.items) ? g0.items.find((i) => i.id === iid) : null
+        if (it0 && it0.excludable === false) {
+          setMsg(M('这一项始终同步，不能单独排除', 'This item is always synced and cannot be excluded'))
           return
         }
         setState({
@@ -2546,14 +2553,14 @@ window.__ModuleLoader__.load({
                   items.map((i) => h('label', {
                     style: {
                       display: 'flex', gap: '8px', alignItems: 'center', fontSize: '12px',
-                      cursor: editing && g.required !== true ? 'pointer' : 'default', opacity: groupOn ? 1 : 0.6,
+                      cursor: editing && i.excludable !== false ? 'pointer' : 'default', opacity: groupOn ? 1 : 0.6,
                     },
                   },
                     h('input', {
                       type: 'checkbox', checked: i.enabled !== false,
-                      disabled: busy || !editing || g.required === true,
-                      title: g.required === true
-                        ? M('必需组内容始终同步', 'Required groups are always synced')
+                      disabled: busy || !editing || i.excludable === false,
+                      title: i.excludable === false
+                        ? M('这一项始终同步，不能单独排除', 'This item is always synced and cannot be excluded')
                         : (editing ? '' : M('只读：先点「修改」', 'Read-only: click Edit first')),
                       onChange: () => toggleItem(g.id, i.id), style: { flexShrink: 0 },
                     }),
@@ -3530,9 +3537,12 @@ window.__ModuleLoader__.load({
           const parts = []
           if (drift.behind > 0) parts.push(M(`落后 ${drift.behind} 个提交`, `${drift.behind} commit(s) behind`))
           if (drift.ahead > 0) parts.push(M(`领先 ${drift.ahead} 个提交`, `${drift.ahead} ahead`))
-          return { kind: 'error', text: M(`云端与本机不一致：${parts.join(' · ')}`, `Cloud differs from this machine: ${parts.join(' · ')}`) }
+          // 0.4.61（issue #7）：云端领先/落后是正常状态，不是故障。以前这里返回 error，
+          // 徽标就变成红底「检查失败」，用户以为同步坏了。
+          return { kind: 'drift', text: M(`云端与本机不一致：${parts.join(' · ')}`, `Cloud differs from this machine: ${parts.join(' · ')}`) }
         }
-        if (auto.lastCheckAt) {
+        // 真正读不到远端才算失败：drift 存在说明刚探测成功过，lastCheckError 可能是上一轮的残留。
+        if (auto.lastCheckAt && auto.lastCheckError) {
           return { kind: 'error', text: M(`云端检查失败：${auto.lastCheckError || '读不到远端'}`, `Cloud check failed: ${auto.lastCheckError || 'cannot read the remote'}`) }
         }
         return { kind: 'idle', text: M('云端检查中…', 'Checking the cloud…') }
@@ -3542,8 +3552,9 @@ window.__ModuleLoader__.load({
       // error 也只写「不一致」，这里按 chipLabel 的同款口径补全每一种 kind 的短标签。
       const cloudLabel = cloudLine.kind === 'ok' ? M('一致', 'In sync')
         : (cloudLine.kind === 'error' ? M('检查失败', 'Check failed')
-          : (cloudLine.kind === 'pull' ? M('待拉取', 'To pull')
-            : (cloudLine.kind === 'init' ? M('待初始化', 'To initialize') : M('检查中', 'Checking'))))
+          : (cloudLine.kind === 'drift' ? M('有更新', 'Update available')
+            : (cloudLine.kind === 'pull' ? M('待拉取', 'To pull')
+              : (cloudLine.kind === 'init' ? M('待初始化', 'To initialize') : M('检查中', 'Checking')))))
 
       // 插件更新卡：老版本机器进来第一眼就能看到"有新版本 x.y.z"和更新按钮；
       // 更新相关的配置（清单地址、只读令牌）也收在这张卡里，别散到「云端仓库」去。
