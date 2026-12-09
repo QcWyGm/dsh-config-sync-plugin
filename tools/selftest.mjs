@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 无 UI 环境下的宿主半身自检：
  *   node tools/selftest.mjs [repoPath]
  *
@@ -12,13 +12,14 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import zlib from 'node:zlib'
 // 必须排在 ../index.js 之前：这个模块负责读 selftest.isolatedHome 并设好 DSH_HOME。
 // ESM 的 import 是按源码顺序求值的，写到 index.js 后面就白设了（index.js 顶层已经把
 // 真实 .dsh 读进去了，它里面 20 多处 `config?.dshHome || process.env.DSH_HOME || ...`）。
 import { cleanupIsolatedHome, isolatedHomeInfo, realDshHome, tempDshHome } from './selftest-env.mjs'
 import { runEndToEnd } from './selftest-e2e.mjs'
-import { apply } from '../index.js'
+import { apply, sessionSubstantiveFingerprint, contentFingerprint, localPending } from '../index.js'
 
 /**
  * 极早读开关：detectRepo 在模块顶层就要用，那时 envInfo/readToggleBool 都还没定义，
@@ -1221,6 +1222,167 @@ console.log('== selftest.mnemonCrossMachine：跨机 project-dsh 悬空建议自
       rmSync(fxRoot, { recursive: true, force: true })
     }
   }
+}
+
+// == 镜像文件也走内容基线指纹豁免（治本第二步）==
+// 回归：index.js localPending 第 2195 行曾写成 `if (!twin && baselineValid && fp && ...)`，
+// 镜像文件（有 twin）被 !twin 挡在基线指纹豁免之外，只能靠 mirrorText 比对，
+// 占位符归一不完整或仓库副本较旧时会误报 pending。修复后应去掉 !twin 限制。
+console.log('== selftest.mirrorFingerprintExempt：镜像文件也走内容基线指纹豁免 ==')
+{
+  const idxSrc = readFileSync(join(hereSelf2(), '..', 'index.js'), 'utf8')
+  check('localPending 基线指纹豁免不再被 !twin 限定',
+    idxSrc.includes('if (baselineValid && fp && contentBaseline.files[key] === fp && !baselinePendingKeys.has(key)) continue')
+    && !idxSrc.includes('if (!twin && baselineValid && fp && contentBaseline.files[key] === fp'),
+    'index.js')
+  check('豁免注释说明镜像文件也适用', /mtime[\s\S]{0,300}无论是否镜像文件[\s\S]{0,300}指纹一致[\s\S]{0,300}不计 pending/.test(idxSrc), 'index.js')
+  check('镜像文件 mirrorText 快速豁免保持为第一道', idxSrc.includes('if (mirrorText(cur, ctx.appRoot) === mirrorText(twin, ctx.appRoot)) continue'), 'index.js')
+}
+
+// == 0.4.59-badge-fix A+B：推送后无新沟通不提示（时序对齐 + 会话语义指纹）==
+console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指纹 ==')
+{
+  const idxSrc = readFileSync(join(hereSelf2(), '..', 'index.js'), 'utf8')
+  const psSrc = readFileSync(join(hereSelf2(), '..', 'runtime', 'sync.ps1'), 'utf8')
+
+  // --- A1：函数签名与 since 取值 ---
+  check('A1 localPending 第 5 参 capturedAt 已加入签名',
+    idxSrc.includes('function localPending(dshHome, lastSyncAt, profileName, ctx = {}, capturedAt = null)'), 'index.js')
+  check('A1 since 优先用 capturedAt 并回落 lastSyncAt',
+    idxSrc.includes('const since = capturedAt ? Date.parse(capturedAt) : (lastSyncAt ? Date.parse(lastSyncAt) : NaN)'), 'index.js')
+  check('A1 readSyncState 读取 capturedAt 字段',
+    idxSrc.includes("capturedAt: typeof s.capturedAt === 'string' ? s.capturedAt : ''"), 'index.js')
+  check('A1 三处调用点都传 syncState.capturedAt || syncState.lastSyncAt',
+    (idxSrc.match(/localPending\(dshHome, syncState\.lastSyncAt, config\?\.profileName, \{ repo, appRoot \}, syncState\.capturedAt \|\| syncState\.lastSyncAt\)/g) || []).length === 3,
+    `count=${(idxSrc.match(/localPending\(dshHome, syncState\.lastSyncAt, config\?\.profileName, \{ repo, appRoot \}, syncState\.capturedAt \|\| syncState\.lastSyncAt\)/g) || []).length}`)
+
+  // --- A2：sync.ps1 写 capturedAt ---
+  check('A2 sync.ps1 state 含 capturedAt 字段',
+    psSrc.includes("capturedAt = $capturedAt"), 'runtime/sync.ps1')
+  check('A2 capture 成功后写 $script:CapturedAt',
+    psSrc.includes("$script:CapturedAt = (Get-Date).ToString('o')")
+    && psSrc.indexOf("$script:CapturedAt = (Get-Date).ToString('o')") > psSrc.indexOf("& (Join-Path $PSScriptRoot 'capture.ps1') @captureArgs"), 'runtime/sync.ps1')
+  check('A2 pull（非 push）清空 capturedAt，不污染',
+    psSrc.includes("if ($script:SyncMode -eq 'push' -and $script:CapturedAt) { $capturedAt = $script:CapturedAt }")
+    && psSrc.includes("$script:SyncMode = $Action"), 'runtime/sync.ps1')
+
+  // --- B1：函数存在 / 白名单 / 会话文件走它 ---
+  check('B1 sessionSubstantiveFingerprint 存在且被导出',
+    typeof sessionSubstantiveFingerprint === 'function'
+    && idxSrc.includes('export { sessionSubstantiveFingerprint, contentFingerprint, localPending }'), 'index.js')
+  check('B1 白名单含 user/message 与 assistant/message',
+    idxSrc.includes("new Set(['user/message', 'assistant/message'])"), 'index.js')
+  check('B1 会话文件走语义 fp，非会话走 contentFingerprint',
+    (() => {
+      const m = idxSrc.match(/fp = basename\(cur\) === (?:SESSION_LOG_BASENAME|'session\.v4\.jsonl\.zstd')\s*\? sessionSubstantiveFingerprint\(cur, ctx\.appRoot\)\s*: contentFingerprint\(cur, ctx\.appRoot\)/)
+      return Boolean(m)
+    })(), 'index.js')
+  check('B1 解压失败/魔数异常/帧数超限回落 contentFingerprint',
+    idxSrc.includes('return contentFingerprint(file, appRoot)')
+    && idxSrc.includes('const SESSION_MAX_FRAMES = 20000'), 'index.js')
+
+  // --- B2：多帧运行时夹具（session + session/title + user/message）---
+  if (typeof zlib.zstdCompressSync !== 'function' || typeof zlib.zstdDecompressSync !== 'function') {
+    console.log('  [SKIP] 会话语义指纹运行时夹具 — 当前 Node 不支持 zstd（需 Node 22.15+）')
+  } else {
+    const fx = mkdtempSync(join(tmpdir(), 'cfg-sync-badge-fix-'))
+    try {
+      const frame = (obj) => zlib.zstdCompressSync(Buffer.from(JSON.stringify(obj) + '\n', 'utf8'))
+      const evtSession = { type: 'session', version: 4, id: 'sid', createdAt: 1 }
+      const evtTitle = { type: 'session/title', seq: 1, time: 2, data: { title: '原始标题' } }
+      const evtUser = { type: 'user/message', seq: 2, time: 3, data: { content: [{ type: 'text', text: '你好' }] } }
+      const pathA = join(fx, 'a.v4.jsonl.zstd')
+      writeFileSync(pathA, Buffer.concat([frame(evtSession), frame(evtTitle), frame(evtUser)]))
+      const fpA = sessionSubstantiveFingerprint(pathA, fx)
+
+      // 纯宿主事件变化：标题改写 + 追加 step/start / model/selection / sandbox/mode
+      const pathB = join(fx, 'b.v4.jsonl.zstd')
+      const hostOnly = [
+        frame(evtSession),
+        frame({ type: 'session/title', seq: 9, time: 99, data: { title: '被点开后改写的标题' } }),
+        frame({ type: 'step/start', seq: 10, time: 100, data: { turn: 2, step: 1 } }),
+        frame({ type: 'model/selection', seq: 11, time: 101, data: { model: 'hy' } }),
+        frame({ type: 'sandbox/mode', seq: 12, time: 102, data: { mode: 'danger-full-access' } }),
+        frame(evtUser),
+      ]
+      writeFileSync(pathB, Buffer.concat(hostOnly))
+      const fpB = sessionSubstantiveFingerprint(pathB, fx)
+      check('B2 纯宿主事件变化 → 语义 fp 不变', fpA === fpB, `${fpA.slice(0, 12)} / ${fpB.slice(0, 12)}`)
+      check('B2 旧内容指纹在同夹具下确实变化（证明确有 bug）',
+        contentFingerprint(pathA, fx) !== contentFingerprint(pathB, fx), 'contentFingerprint')
+
+      // 追加 user/message → fp 必须变
+      const pathC = join(fx, 'c.v4.jsonl.zstd')
+      writeFileSync(pathC, Buffer.concat([frame(evtSession), frame(evtTitle), frame(evtUser),
+        frame({ type: 'user/message', seq: 4, time: 5, data: { content: [{ type: 'text', text: '第二条消息' }] } })]))
+      check('B2 追加 user/message → 语义 fp 变化', sessionSubstantiveFingerprint(pathC, fx) !== fpA, 'pathC vs pathA')
+
+      // assistant/message 也算实质事件
+      const pathD = join(fx, 'd.v4.jsonl.zstd')
+      writeFileSync(pathD, Buffer.concat([frame(evtSession), frame(evtTitle), frame(evtUser),
+        frame({ type: 'assistant/message', seq: 5, time: 6, data: { content: [{ type: 'text', text: '回复' }] } })]))
+      check('B2 assistant/message 被计入语义 fp', sessionSubstantiveFingerprint(pathD, fx) !== fpA, 'pathD vs pathA')
+
+      // 只有宿主事件 → 等于空 fp（不提示）
+      const pathE = join(fx, 'e.v4.jsonl.zstd')
+      writeFileSync(pathE, Buffer.concat([frame(evtSession), frame(evtTitle),
+        frame({ type: 'job/registered', seq: 2, time: 3, data: {} }),
+        frame({ type: 'plugin:translator/ready', seq: 3, time: 4, data: {} })]))
+      const emptyFp = createHash('sha256').update('session-substantive-v1:').digest('hex')
+      check('B2 纯宿主事件文件 → 空语义 fp（阴性断言）',
+        sessionSubstantiveFingerprint(pathE, fx) === emptyFp, 'emptyFp')
+
+      // --- B3：localPending 运行时集成（mtime-only 豁免 + 真改动计入）---
+      const home = join(fx, 'home')
+      const sessDir = join(home, 'sessions', '--seg--', 'sid-runtime')
+      mkdirSync(sessDir, { recursive: true })
+      const sessFile = join(sessDir, 'session.v4.jsonl.zstd')
+      writeFileSync(sessFile, Buffer.concat([frame(evtSession), frame(evtTitle)]))
+      const sinceIso = '2000-01-01T00:00:00.000Z'
+      const key = sessFile.replace(/\\/g, '/').replace(/\/+$/, '')
+      const basePath = join(home, '.config-sync-content-baseline.json')
+      writeFileSync(basePath, JSON.stringify({
+        lastSyncAt: sinceIso, complete: true, fpVersion: 2,
+        files: { [key]: sessionSubstantiveFingerprint(sessFile, fx) }, pendingKeys: [],
+      }, null, 2), 'utf8')
+      const r0 = localPending(home, '1999-01-01T00:00:00.000Z', 'desktop', { appRoot: fx }, sinceIso)
+      check('B3 回归：mtime-only 且语义 fp 相同 → pending=0',
+        r0.known === true && r0.pending === 0,
+        JSON.stringify({ known: r0.known, pending: r0.pending, sample: r0.sample }))
+
+      // 追加 user/message（真实沟通）→ pending=1
+      writeFileSync(sessFile, Buffer.concat([frame(evtSession), frame(evtTitle), frame(evtUser)]))
+      const r1 = localPending(home, '1999-01-01T00:00:00.000Z', 'desktop', { appRoot: fx }, sinceIso)
+      check('B3 阳性：追加 user/message → pending=1',
+        r1.known === true && r1.pending === 1,
+        JSON.stringify({ known: r1.known, pending: r1.pending, sample: r1.sample }))
+
+      // capturedAt 回落：第 5 参为空时用 lastSyncAt
+      const r2 = localPending(home, sinceIso, 'desktop', { appRoot: fx }, null)
+      check('B3 capturedAt 为空回落 lastSyncAt（兼容旧调用）',
+        r2.known === true && typeof r2.pending === 'number',
+        JSON.stringify({ known: r2.known, pending: r2.pending }))
+    } finally {
+      rmSync(fx, { recursive: true, force: true })
+    }
+  }
+
+  // --- B4：fpVersion:2 基线校验 ---
+  check('B4 readContentBaseline 校验 fpVersion===2',
+    idxSrc.includes('parsed.fpVersion === 2 && parsed.lastSyncAt === since'), 'index.js')
+  check('B4 writeContentBaseline 写入 fpVersion:2',
+    idxSrc.includes('complete: true, fpVersion: 2, at: Date.now()'), 'index.js')
+
+  // --- B5：node --check 四项 + clientcheck ---
+  const root = hereSelf2()
+  const four = ['index.js', 'client.js', 'tools/selftest.mjs', 'tools/clientcheck.mjs']
+  for (const rel of four) {
+    const r = spawnSync(process.execPath, ['--check', join(root, '..', rel)], { encoding: 'utf8' })
+    check(`B5 node --check ${rel}`, r.status === 0, (r.stderr || '').trim().slice(0, 200))
+  }
+  const cc = spawnSync(process.execPath, [join(root, 'clientcheck.mjs')], { encoding: 'utf8' })
+  check('B5 tools/clientcheck.mjs EXIT=0', cc.status === 0,
+    `${cc.status} ${(cc.stdout || '').trim().slice(-200)} ${(cc.stderr || '').trim().slice(0, 200)}`)
 }
 
 cleanupIsolatedHome()

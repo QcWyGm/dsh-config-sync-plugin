@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.59** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.60** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -432,6 +432,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.60 修复推送完成后徽标误报「会话有修改未推送」（本次更新）
+
+推送完成后，会话日志文件本身的 mtime 会变化（宿主重写时间戳或写入 tool/call/step/start 等宿主事件），旧判据按文件 mtime 判断是否有未推送改动，因此即使刚刚成功推送，配置同步徽标仍误报「有修改未推送」。本版从两处根治：
+
+1. **会话文件改用语义指纹**：新增 `sessionSubstantiveFingerprint`，只统计 `user` / `message` 等真实消息事件的内容，忽略 `tool` / `call` / `step` / `start` 等宿主事件。宿主重写时间戳、补写工具/步骤事件都不再改变语义指纹，判定「会话是否有实质修改」不再依赖 mtime。
+2. **同步状态记录快照时刻**：同步状态里记录 `capturedAt`，与 `capture` 采集快照时刻对齐，使「快照之后是否有新改动」的判定窗口与采集本身一致，避免窗口错位造成的误报。
+
+实测：`node --check` index/client/selftest/clientcheck 四项语法 OK；`selftest`（含新增断言）与 `clientcheck` 全绿；runtime 全部 ps1 的 BOM 与注释起始符复验通过。
 
 ### 0.4.59 「加载失败修复 / 会话重复与工作区健康」收进右上角扳手弹窗（本次更新）
 

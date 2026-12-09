@@ -1,12 +1,12 @@
 {
-  "version": "0.4.59",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.59/dsh-config-sync-plugin-0.4.59.tgz",
-  "releasedAt": "2026-12-05",
-  "notes": "0.4.59 把「同步后加载失败修复」（RepairDepsCard）与「会话重复与工作区健康」（SessionHealthCard）两张低频修复卡从概览区平铺改为收进页头右上角工具栏的扳手图标：点击扳手打开复用 cs-tb-modal 样式的「修复与健康」弹窗，两张卡纵向排列，诊断/检测/一键修复/隔离的按钮、API（/config-sync/repair-deps、/config-sync/session-health）、输出与确认框完全不变；弹窗仅打开时挂载，未打开不发诊断请求，点遮罩或 × 关闭。概览区不再平铺这两张卡，首屏更紧凑；本次仅前端 client.js 变更，无新增开关、无 runtime/脚本改动，TOGGLES 不变。clientcheck 新增扳手入口与弹窗挂载契约，selftest 全量 + clientcheck 全绿。",
-  "notesEn": "0.4.59 moves the two low-frequency repair cards — Post-sync load-failure repair (RepairDepsCard) and Session duplicates & workspace health (SessionHealthCard) — out of the Overview grid and into a wrench icon in the top-right header toolbar: clicking the wrench opens a 'Repair & health' modal (reusing the cs-tb-modal style) with the two cards stacked vertically; all buttons, APIs (/config-sync/repair-deps, /config-sync/session-health), outputs and confirmations are unchanged. The modal mounts only when opened (no diagnostic requests while closed) and closes on backdrop click or ×. The Overview no longer tiles the two cards, making the first screen denser. Frontend client.js only; no new toggles and no runtime/script changes, so TOGGLES are unchanged. clientcheck adds wrench-entry and modal-mount contracts; full selftest + clientcheck green.",
+  "version": "0.4.60",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.60/dsh-config-sync-plugin-0.4.60.tgz",
+  "releasedAt": "2026-12-09",
+  "notes": "0.4.60 修复推送完成后配置同步徽标仍误报「会话有修改未推送」的问题。会话文件改用语义指纹（sessionSubstantiveFingerprint），只统计真实的用户/消息变更，宿主重写时间戳或写入工具/步骤事件不再误报；同步状态记录 capturedAt 对齐采集快照时刻，使判定窗口与快照采集一致。selftest 新增对应断言，全量自检与 clientcheck 全绿。",
+  "notesEn": "0.4.60 fixes a false 'unpushed conversation changes' badge that lingered after a successful push. Conversation files now use a semantic fingerprint (sessionSubstantiveFingerprint) that counts only real user/message changes, so host rewrites of mtime or tool/step events no longer trigger a false positive; the sync state records capturedAt to align the decision window with the capture snapshot. selftest gains matching assertions; full selftest and clientcheck are green.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 608180,
-  "sha256": "01f5a8df1b98397b7a49c5484d8338f0334751b1f19e48d9c022f1488d87f6f2",
+  "tgzBytes": 676895,
+  "sha256": "d82c185f3f1583283e2d29f6fe31c46712e0f3b6243863a5947e920deace8bf4",
   "npmSha256": "01f5a8df1b98397b7a49c5484d8338f0334751b1f19e48d9c022f1488d87f6f2",
   "npmBytes": 608180
 }

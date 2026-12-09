@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.59** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.60** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -434,6 +434,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.60 Fix false 'unpushed conversation changes' badge after a successful push (this update)
+
+After a push completes, conversation log files get their mtime changed (the host rewrites timestamps or appends tool/call/step/start host events). The old check used file mtime to decide whether unpushed changes existed, so the Config Sync badge kept reporting "unpushed changes" even right after a successful push. This release fixes it in two places:
+
+1. **Semantic fingerprint for conversation files**: adds `sessionSubstantiveFingerprint`, which counts only real message events (`user` / `message`) and ignores host events (`tool` / `call` / `step` / `start`). Host timestamp rewrites and appended tool/step events no longer change the fingerprint, so deciding "is there a substantive conversation change" no longer depends on mtime.
+2. **Sync state records the snapshot time**: the sync state records `capturedAt`, aligned with the `capture` snapshot time, so the "any new changes after the snapshot?" decision window matches the capture itself and avoids window-mismatch false positives.
+
+Tested: `node --check` on index/client/selftest/clientcheck all OK; `selftest` (with new assertions) and `clientcheck` green; BOM and comment openers of every runtime ps1 re-verified.
 
 ### 0.4.59 "Load-failure repair / Session duplicates & workspace health" moved into a wrench modal in the top-right toolbar (this update)
 

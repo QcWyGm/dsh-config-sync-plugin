@@ -19,6 +19,7 @@ import { execFile, execFileSync } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { zstdDecompressSync } from 'node:zlib'
 import { createRequire } from 'node:module'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
@@ -1234,7 +1235,7 @@ async function inspect(config) {
   const versionMatch = Boolean(localVersion && contractVersion && localVersion === contractVersion)
   // 本机数据（会话/资料）有没有比"上次同步"更新：git 干净也可能有新会话没 capture
   const syncState = readSyncState(dshHome)
-  const local = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot })
+  const local = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot }, syncState.capturedAt || syncState.lastSyncAt)
 
   const advice = []
   // 本机仓库处在哪个阶段：空白目录 = 等首次拉取，是正常状态，不该报异常
@@ -2037,6 +2038,8 @@ function readSyncState(dshHome) {
   const s = readJson(join(dshHome, STATE_NAME)) || {}
   return {
     lastSyncAt: typeof s.lastSyncAt === 'string' ? s.lastSyncAt : '',
+    // 0.4.59-badge-fix A：capture 完成时刻（push 时序对齐）。没有时用 lastSyncAt 回落。
+    capturedAt: typeof s.capturedAt === 'string' ? s.capturedAt : '',
     mode: typeof s.mode === 'string' ? s.mode : '',
     head: typeof s.head === 'string' ? s.head : '',
   }
@@ -2106,8 +2109,13 @@ function sessionTitleOf(dshHome, sessionId) {
  * 只看 mtime 就会出现「明明什么都没改，面板却一直建议推送」。所以对这几个有仓库对应物的
  * 单文件，mtime 更新后再把内容归一（占位符还原、换行统一）比一次，相同就不计入。
  */
-function localPending(dshHome, lastSyncAt, profileName, ctx = {}) {
-  const since = lastSyncAt ? Date.parse(lastSyncAt) : NaN
+// 0.4.59-badge-fix A（时序对齐）：新增可选第 5 参 capturedAt（capture 完成时刻）。
+// push 的 lastSyncAt 是 git push 成功时刻，晚于 capture；用户在这段窗口里点开会话会产生
+// mtime 晚于 lastSyncAt 但已被 capture 收录的事件，用 lastSyncAt 当分水岭会误报 pending。
+// 用 capturedAt 当 since，让「上次同步真正抓取内容的时刻」成为唯一分水岭。
+// 传空/旧版不传时回落 lastSyncAt，向后兼容。readContentBaseline/writeContentBaseline 共用这个 since。
+function localPending(dshHome, lastSyncAt, profileName, ctx = {}, capturedAt = null) {
+  const since = capturedAt ? Date.parse(capturedAt) : (lastSyncAt ? Date.parse(lastSyncAt) : NaN)
   if (!Number.isFinite(since)) return { known: false, pending: 0, newestAt: '', sample: [], groups: [] }
   const skip = new Set(['node_modules', '.git', 'models', '_tmp', 'staging', 'logs', 'attachments'])
   const profile = join(dshHome, 'profiles', profileName || 'desktop')
@@ -2178,8 +2186,15 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}) {
     const twin = mirrored.get(cur)
     let fp = null
     // 基线有效时只为 mtime>since 的文件算指纹（判定内容是否真变）；重建时为所有扫描到的文件算。
+    // 0.4.59-badge-fix B（会话语义指纹）：会话日志走语义 fp（只看实质事件），
+    // 纯宿主事件（session/title、step/start、model/selection…）变化不再误报 pending；
+    // 非会话文件仍用 contentFingerprint。语义 fp 异常时回落 contentFingerprint。
     if (rebuild || st.mtimeMs > since) {
-      try { fp = contentFingerprint(cur, ctx.appRoot) } catch { }
+      try {
+        fp = basename(cur) === 'session.v4.jsonl.zstd'
+          ? sessionSubstantiveFingerprint(cur, ctx.appRoot)
+          : contentFingerprint(cur, ctx.appRoot)
+      } catch { fp = contentFingerprint(cur, ctx.appRoot) }
     }
     if (rebuild && fp) rebuild[key] = fp
     if (st.mtimeMs > since) {
@@ -2189,10 +2204,15 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}) {
           if (mirrorText(cur, ctx.appRoot) === mirrorText(twin, ctx.appRoot)) continue
         } catch { }
       }
-      // 非镜像文件：mtime 更新后再跟「上次同步时刻的指纹」比，真正变了才算待推送。
-      // DSH 宿主会重写会话 projcache / session-index 等文件的时间戳，字节没变时指纹相同 → 不报。
+      // 0.4.59-badge-fix B：会话日志只有宿主事件（无 user/message、assistant/message）时，
+      // 没有需要推送的真实沟通内容。"点开会话"会让 DSH 写 session/title、step/start 等宿主事件，
+      // 这些一律不算新沟通；一旦追加 user/message，语义 fp 立即变化，正常计入 pending。
+      const isSessionLog = basename(cur) === SESSION_LOG_BASENAME
+      if (isSessionLog && fp === EMPTY_SUBSTANTIVE_FP) continue
+      // mtime 更新后再跟「上次同步时刻的指纹」比，无论是否镜像文件，真正变了才算待推送。
+      // DSH 宿主会重写会话 projcache / session-index 等文件的时间戳，字节没变时指纹一致 → 不计 pending。
       // 但建基线时已经 pending 的文件（pendingKeys）不能靠「指纹==基线」洗白，必须持续计入。
-      if (!twin && baselineValid && fp && contentBaseline.files[key] === fp && !baselinePendingKeys.has(key)) continue
+      if (baselineValid && fp && contentBaseline.files[key] === fp && !baselinePendingKeys.has(key)) continue
       if (rebuild && !twin) rebuildPendingKeys.add(key)
       pending++
       if (st.mtimeMs > newest) newest = st.mtimeMs
@@ -2375,6 +2395,68 @@ function contentFingerprint(file, appRoot) {
   return h.digest('hex')
 }
 
+// ---- 0.4.59-badge-fix B：会话日志语义指纹 ----
+// 问题：用户推送后只是"点开会话"，DSH 就往 session.v4.jsonl.zstd 追加 session/title、
+// step/start、model/selection 等纯宿主事件；mtime 变新、字节也变了，但没有任何新沟通。
+// 现有内容指纹（含全文 sha256）会把这些宿主事件当成真改动，面板一直提示有待推送。
+// 语义指纹只认"沟通事件"白名单：user/message、assistant/message。
+// 事件里的 seq/time/turn/step 是重放序号，取稳定字段（type + data.content）序列化后哈希；
+// 纯宿主事件变化不改变 fp，追加 user/message 立刻改变 fp。
+// 帧数上限 20000、解压失败、魔数异常 → 回落 contentFingerprint，保证功能不降级。
+const SESSION_LOG_BASENAME = 'session.v4.jsonl.zstd'
+const SESSION_SUBSTANTIVE_TYPES = new Set(['user/message', 'assistant/message'])
+// 真实 26MB 会话日志实测有 19202 帧，20000 太低会误触发回落；用 bytesWritten 推进后单帧开销极低，放宽到 20 万。
+const SESSION_MAX_FRAMES = 200000
+const SESSION_FP_PREFIX = 'session-substantive-v1:'
+const EMPTY_SUBSTANTIVE_FP = createHash('sha256').update(SESSION_FP_PREFIX).digest('hex')
+
+function sessionSubstantiveFingerprint(file, appRoot) {
+  const buf = readFileSync(file)
+  const h = createHash('sha256')
+  h.update(SESSION_FP_PREFIX)
+  const isMagic = (p) => p + 4 <= buf.length
+    && buf[p] === 0x28 && buf[p + 1] === 0xb5 && buf[p + 2] === 0x2f && buf[p + 3] === 0xfd
+  let off = 0
+  let frames = 0
+  let sawMagic = false
+  while (off + 4 <= buf.length) {
+    if (!isMagic(off)) { off++; continue }
+    sawMagic = true
+    // node 的 zstdDecompressSync(buf.subarray(off), {info:true}) 只解第一帧，
+    // engine.bytesWritten 给出该帧压缩字节数——直接推进，避免逐帧二分造成 O(n·帧数) 重复解压。
+    let rr, consumed
+    try {
+      rr = zstdDecompressSync(buf.subarray(off), { info: true })
+      consumed = rr.engine && rr.engine.bytesWritten
+      if (!consumed || consumed <= 0 || off + consumed > buf.length) return contentFingerprint(file, appRoot)
+    } catch {
+      return contentFingerprint(file, appRoot)
+    }
+    let text
+    try {
+      text = rr.buffer.toString('utf8')
+    } catch {
+      return contentFingerprint(file, appRoot)
+    }
+    for (const line of text.split('\n')) {
+      const s = line.trim()
+      if (!s) continue
+      let ev
+      try { ev = JSON.parse(s) } catch { continue } // 非 JSON 行跳过（帧尾可能残留半行）
+      if (!ev || typeof ev !== 'object') continue
+      if (!SESSION_SUBSTANTIVE_TYPES.has(ev.type)) continue
+      const data = ev.data && typeof ev.data === 'object' ? ev.data : {}
+      // 固定字段顺序：seq/time/turn/step 等宿主序号不进哈希，只取真实沟通内容
+      h.update(JSON.stringify({ type: ev.type, content: data.content === undefined ? null : data.content }) + '\n')
+    }
+    frames++
+    if (frames > SESSION_MAX_FRAMES) return contentFingerprint(file, appRoot)
+    off += consumed
+  }
+  if (!sawMagic) return contentFingerprint(file, appRoot)
+  return h.digest('hex')
+}
+
 /**
  * 读取本机内容基线：{ lastSyncAt, files: { "<本机绝对路径(正斜杠)>": "<sha256>" }, pendingKeys: [...] }。
  * 只有记录的 lastSyncAt 与当前一致才有效；lastSyncAt 变化（完成一次同步）后视为过期，
@@ -2386,8 +2468,9 @@ function readContentBaseline(dshHome, since) {
   try {
     const parsed = JSON.parse(readFileSync(p, 'utf8'))
     // complete 必须是上一次完整扫描写出的；超时/超限的半截基线不采纳，下次重建。
-    if (parsed && parsed.complete === true && parsed.lastSyncAt === since && parsed.files && typeof parsed.files === 'object' && !Array.isArray(parsed.files)) {
-      return { path: p, lastSyncAt: parsed.lastSyncAt, complete: true, files: parsed.files, pendingKeys: Array.isArray(parsed.pendingKeys) ? parsed.pendingKeys : [] }
+    // 0.4.59-badge-fix B：fpVersion 不符（旧版内容指纹基线）视为失效并重建，避免语义 fp 与采样 fp 混用。
+    if (parsed && parsed.complete === true && parsed.fpVersion === 2 && parsed.lastSyncAt === since && parsed.files && typeof parsed.files === 'object' && !Array.isArray(parsed.files)) {
+      return { path: p, lastSyncAt: parsed.lastSyncAt, complete: true, fpVersion: 2, files: parsed.files, pendingKeys: Array.isArray(parsed.pendingKeys) ? parsed.pendingKeys : [] }
     }
   } catch { }
   return { path: p, lastSyncAt: '', complete: false, files: {}, pendingKeys: [] }
@@ -2396,7 +2479,7 @@ function readContentBaseline(dshHome, since) {
 /** 把本次完整扫描到的指纹写回基线（含扫描到的所有文件，不只 mtime 变的那批）。 */
 function writeContentBaseline(baseline, since) {
   try {
-    writeFileSync(baseline.path, JSON.stringify({ lastSyncAt: since, complete: true, at: Date.now(), files: baseline.files, pendingKeys: Array.isArray(baseline.pendingKeys) ? baseline.pendingKeys : [] }, null, 2) + '\n', 'utf8')
+    writeFileSync(baseline.path, JSON.stringify({ lastSyncAt: since, complete: true, fpVersion: 2, at: Date.now(), files: baseline.files, pendingKeys: Array.isArray(baseline.pendingKeys) ? baseline.pendingKeys : [] }, null, 2) + '\n', 'utf8')
   } catch { /* 写不了就下次全量重建，功能不降级 */ }
 }
 
@@ -4653,7 +4736,7 @@ async function checkAndQueueAutoSync(dshHome, config, settings, repo, appRoot, o
     const raw = await git(repo, ['status', '--porcelain'])
     if (raw) dirty = raw.split('\n').filter((l) => l.trim()).length
     const syncState = readSyncState(dshHome)
-    const lp = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot })
+    const lp = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot }, syncState.capturedAt || syncState.lastSyncAt)
     const reasonZh = drift.ahead > 0 ? `领先 ${drift.ahead} 个提交`
       : dirty > 0 ? `未提交 ${dirty} 项`
         : (lp.known && lp.pending > 0) ? `本机 ${lp.pending} 个文件比上次同步新` : ''
@@ -4789,7 +4872,7 @@ async function triggerAutoSyncOnClose(config, options = {}) {
       const raw = await git(repo, ['status', '--porcelain'])
       if (raw) dirty = raw.split('\n').filter((l) => l.trim()).length
       const syncState = readSyncState(dshHome)
-      const lp = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot })
+      const lp = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot }, syncState.capturedAt || syncState.lastSyncAt)
       const shouldPush = drift.ahead > 0 || dirty > 0 || (lp.known && lp.pending > 0)
       if (shouldPush) {
         const restart = settings.autoRestart !== false
@@ -5872,4 +5955,7 @@ function installQuitWhenAllWindowsClosed(ctx, config) {
   } catch { }
 }
 
+// 0.4.59-badge-fix B：导出内部函数供 tools/selftest.mjs 运行时夹具直接验证语义指纹与
+// 时序对齐行为；不改 default 导出，DSH 加载路径不变。
+export { sessionSubstantiveFingerprint, contentFingerprint, localPending }
 export default { name: PACKAGE_ID, apply }

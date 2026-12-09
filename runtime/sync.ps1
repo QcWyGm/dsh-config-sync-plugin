@@ -43,6 +43,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
+# 0.4.59-badge-fix A：本轮动作与 capture 完成时刻（供 Write-SyncState 落 capturedAt）
+$script:SyncMode = $Action
+$script:CapturedAt = ''
 . (Join-Path $PSScriptRoot 'dsh-sync-common.ps1')
 
 # ---------- 高级开关（0.4.28） ----------
@@ -196,8 +199,14 @@ function Write-SyncState([string]$Mode) {
     if (-not (Test-Path -LiteralPath $DshHome)) { New-Item -ItemType Directory -Path $DshHome -Force | Out-Null }
     $head = ''
     try { $head = ((& $git -C $RepoRoot log -1 --format='%h' 2>$null) | Out-String).Trim() } catch {}
+    # 0.4.59-badge-fix A（时序对齐）：push 时把本轮 capture 完成时刻一并落盘，作为面板
+    # localPending 的分水岭；pull（或旧 state 无此字段）时清空，避免上一轮 push 的旧值污染。
+    # $script:CapturedAt 由 capture.ps1 成功后写入，$script:SyncMode 在入口按 $Action 赋值。
+    $capturedAt = ''
+    if ($script:SyncMode -eq 'push' -and $script:CapturedAt) { $capturedAt = $script:CapturedAt }
     $state = [ordered]@{
       lastSyncAt = (Get-Date).ToString('o')
+      capturedAt = $capturedAt
       mode       = $Mode
       repo       = $RepoRoot
       head       = $head
@@ -697,7 +706,7 @@ function Initialize-EmptyRepo([string]$RemoteUrl) {
   if ($LASTEXITCODE -ne 0) { Die "给仓库加 origin 失败：$RemoteUrl" }
 
   $copied = 0
-  foreach ($n in @('apply.ps1', 'capture.ps1', 'sync.ps1', 'restore.ps1', 'post-exit.ps1', 'dsh-sync-common.ps1')) {
+  foreach ($n in @('apply.ps1', 'capture.ps1', 'sync.ps1', 'restore.ps1', 'post-exit.ps1', 'dsh-sync-common.ps1', 'dsh-bundle.ps1')) {
     $src = Join-Path $PSScriptRoot $n
     if (Test-Path -LiteralPath $src) {
       Copy-Item -LiteralPath $src -Destination (Join-Path $RepoRoot $n) -Force
@@ -886,6 +895,28 @@ if ($Action -eq 'push') {
   if ($DeepVerify -or (Test-SyncToggle $T 'compare.deepVerify')) { $captureArgs['DeepVerify'] = $true }
   & (Join-Path $PSScriptRoot 'capture.ps1') @captureArgs
   if ($LASTEXITCODE -ne 0) { Die "capture.ps1 未正常结束，已停止（未提交）。" }
+  # 0.4.59-badge-fix A：capture 成功完成时刻即"本轮真正抓到内容的时刻"，
+  # 写进 state.capturedAt 供 index.js localPending 当分水岭（push 之后点开会话不再误报）。
+  $script:CapturedAt = (Get-Date).ToString('o')
+  Say ("capture 完成，记录 capturedAt={0}" -f $script:CapturedAt)
+
+  # 0.4.53：推送前把插件 runtime 的执行体骨架刷新进仓库根。0.4.40 加了 dsh-bundle.ps1（静态大目录
+  # 分包核心）但骨架清单没跟上：仓库里的 bundle.ps1 停在旧版，另一台机器 reset/pull 后 apply.ps1 点源
+  # 它再调 Expand-BundlePartition 直接炸（真实故障 2026-12-04 PC-202506211140）。这里每次推送都对齐一次。
+  $skelNames = @('apply.ps1', 'capture.ps1', 'sync.ps1', 'restore.ps1', 'post-exit.ps1', 'dsh-sync-common.ps1', 'dsh-bundle.ps1')
+  $skelFresh = 0
+  foreach ($sn in $skelNames) {
+    $ss = Join-Path $PSScriptRoot $sn
+    $dd = Join-Path $RepoRoot $sn
+    if (-not (Test-Path -LiteralPath $ss)) { continue }
+    $needCopy = $false
+    if (-not (Test-Path -LiteralPath $dd)) { $needCopy = $true }
+    else {
+      try { $needCopy = ((Get-FileHash -LiteralPath $ss -Algorithm SHA256).Hash -ne (Get-FileHash -LiteralPath $dd -Algorithm SHA256).Hash) } catch { $needCopy = $true }
+    }
+    if ($needCopy) { Copy-Item -LiteralPath $ss -Destination $dd -Force; $skelFresh++ }
+  }
+  if ($skelFresh -gt 0) { Ok ("已把仓库骨架对齐到插件版本：{0} 个执行体（{1}）" -f $skelFresh, ($skelNames -join ' ')) }
 
   Say ""
   Say "== 提交 =="
