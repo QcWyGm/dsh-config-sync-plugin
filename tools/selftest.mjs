@@ -753,6 +753,23 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && bundleSrc.includes('return $null')
     && !bundleSrc.includes('& $tar -czf $pkg . 2>&1 | Out-Null'),
     'dsh-bundle.ps1')
+  // 0.4.62（issue #4 二次复现）：建硬链接不读文件数据，被独占锁住的文件建链照样成功，
+  // 0.4.61 的 Copy-Item 降级分支永远进不去，tar 读内容时才 Permission denied 打死整包。
+  // 必须在建链之前做可读性探测；并且整组全被占用时不能打空包（空包会被 manifest 当已同步）。
+  check('bundle 打包：建链前可读性探测 + 全占用跳过 + Files 只计真正入包数（issue #4 复现）',
+    bundleSrc.includes('function Test-BundleFileReadable')
+    && bundleSrc.includes('if (-not (Test-BundleFileReadable $it.Full))')
+    && bundleSrc.indexOf('Test-BundleFileReadable $it.Full') < bundleSrc.indexOf('New-Item -ItemType HardLink -Path $dst')
+    && bundleSrc.includes('if ($staged -eq 0)')
+    && bundleSrc.includes('Files = [int]$staged'),
+    'dsh-bundle.ps1')
+  // 0.4.62（issue #4 第三处）：指纹计算也会撞同一把锁 —— Get-FileHash / ReadAllBytes 在
+  // FileShare.None 下会往错误流写 "文件正由另一进程使用"，EAP=Stop 时就是终止错误。
+  // 必须先探测可读性并返回固定哨兵，保证「锁住→解锁」必然改变指纹。
+  check('bundle 指纹：不可读文件走哨兵值，不触发 Get-FileHash 报错（issue #4 复现）',
+    bundleSrc.includes('if (-not (Test-BundleFileReadable $path)) { return \'unreadable\' }')
+    && bundleSrc.indexOf("return 'unreadable'") < bundleSrc.indexOf('Get-FileHash -LiteralPath $path -Algorithm SHA256'),
+    'dsh-bundle.ps1')
 
   // apply 的非零退出码等同于「拉取失败」，post-exit 会据此回滚；
   // 所以「没有 pnpm」这种环境差异不能让整次拉取失败 —— 只要 node_modules 在，依赖就是好的。

@@ -104,6 +104,10 @@ function Get-BundleBinaryExts([hashtable]$T) {
 }
 
 function Get-BundleNormalizedHash([string]$path, [string[]]$binaryExts) {
+  # 0.4.62（issue #4 复现）：被 FileShare.None 独占的文件在这里也会炸 —— Get-FileHash 与
+  # ReadAllBytes 都会往错误流写一条 "文件正由另一进程使用"，在 EAP=Stop 下就是终止错误。
+  # 先探测可读性：读不到直接给固定哨兵值，既不出噪声，又保证「锁住→解锁」会改变指纹。
+  if (-not (Test-BundleFileReadable $path)) { return 'unreadable' }
   # 文本 CRLF→LF 用字面 Replace；二进制按原始字节（复用同一个 SHA256 实例）。
   $ext = ([IO.Path]::GetExtension($path)).ToLowerInvariant()
   if ($binaryExts -contains $ext) {
@@ -241,6 +245,21 @@ function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T, [s
   }
 }
 
+# 3.9) 文件能否被本进程读到（用于打包前筛掉被独占占用的文件）
+# 为什么不能用「建硬链接会不会抛」来判：New-Item -ItemType HardLink 只建目录项，
+# 不打开文件数据，被 FileShare.None 独占的文件照样建链成功，等到 tar 读内容才 Permission denied。
+# 唯一可靠的判据是真去开一个只读句柄：读得到才算能打包。
+function Test-BundleFileReadable([string]$Path) {
+  if (-not $Path) { return $false }
+  try {
+    $fs = [IO.File]::Open($Path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { } finally { $fs.Dispose() }
+    return $true
+  } catch {
+    return $false
+  }
+}
+
 # 4) 按目录相对路径排序贪心分包 + tar -czf 打包
 function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [string]$Fingerprint, [int]$TargetMB = 80, [int]$HardMB = 90) {
   $ErrorActionPreference = 'Stop'
@@ -299,17 +318,25 @@ function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [s
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
     try {
       $mtimes = [ordered]@{}
-      $rels = @()
+      $staged = 0
+      $skipped = 0
       foreach ($it in $g.Items) {
-        $mtimes[$it.Rel] = [long]$it.Ticks
-        $rels += $it.Rel.Replace('\', '/')
         $dst = Get-BundleSafeJoin $stage $it.Rel
         if (-not $dst) { continue }
+        # 0.4.62（issue #4 二次复现）：建硬链接不读文件内容，被独占锁住的文件（正在写的日志、
+        # 正在下载的 .part、SQLite 的 -wal/-shm 等）建链照样成功，等到 tar 去读才报
+        # "Couldn't open ./x: Permission denied"，整个包 exit=1 → 整个槽退回逐文件。
+        # 0.4.61 只在建链/复制抛异常时降级，而建链根本不抛，所以降级分支永远进不去。
+        # 正确做法：建链之前先做可读性探测，读不到就跳过这个文件（记 skipped 通知）。
+        if (-not (Test-BundleFileReadable $it.Full)) {
+          $skipped++
+          Add-SyncNotice -Kind 'skipped' -Path $it.Full -Reason '文件被独占占用（无法读取），本次打包跳过'
+          continue
+        }
+        $mtimes[$it.Rel] = [long]$it.Ticks
         $dstDir = Split-Path -Parent $dst
         if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
         # 硬链接暂存：不复制 208MB 内容；tar 从 stage 读到的仍是原文件字节。
-        # 0.4.61（issue #4）：被独占锁住的文件（正在写日志、正在下载的 .part 等）建链与复制都会抛，
-        # 以前这一下会把整次 push 打死。现在单文件降级：记一条 skipped 通知，跳过它继续打包。
         $linked = $false
         try { New-Item -ItemType HardLink -Path $dst -Target $it.Full -Force -ErrorAction Stop | Out-Null; $linked = $true }
         catch { $linked = $false }
@@ -317,10 +344,18 @@ function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [s
           try { Copy-Item -LiteralPath $it.Full -Destination $dst -Force -ErrorAction Stop }
           catch {
             Remove-Item -LiteralPath $dst -Force -ErrorAction SilentlyContinue
+            $skipped++
             Add-SyncNotice -Kind 'skipped' -Path $it.Full -Reason ('文件被占用，本次打包跳过：' + [string]$_.Exception.Message)
             continue
           }
         }
+        $staged++
+      }
+      # 整包文件全被占用时不要打空包：空包会被 manifest 记住并当成"已同步"，
+      # 下次 pull 解出空目录、数据直接丢。这里直接跳过该组，交回逐文件同步。
+      if ($staged -eq 0) {
+        Add-SyncNotice -Kind 'skipped' -Path $Slot -Reason ('该分组 ' + $g.Items.Count + ' 个文件全部被占用，跳过打包')
+        continue
       }
       $mtimeFile = Join-Path $stage '__bundle_mtimes.json'
       [IO.File]::WriteAllText($mtimeFile, (($mtimes | ConvertTo-Json -Depth 8 -Compress)), (New-Object Text.UTF8Encoding($false)))
@@ -355,14 +390,20 @@ function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [s
       }
       if (-not (Test-Path -LiteralPath $pkg)) { throw ('tar 退出码为 0 但没有产出包：' + $name) }
       $fi = [IO.FileInfo]::new($pkg)
+      # Files 必须是真正进包的数量：以前写的是分组里的候选数，被占用跳过的文件也计入，
+      # manifest 与包内容就对不上（pull 侧按 Files 判断完整性会误判）。
+      if ($skipped -gt 0) {
+        Add-SyncNotice -Kind 'skipped' -Path $Slot -Reason ('包 ' + $name + ' 有 ' + $skipped + ' 个文件被占用未入包，其余 ' + $staged + ' 个已打包')
+      }
       [void]$results.Add([pscustomobject]@{
         Name = $name
         Sha256 = ((Get-FileHash -LiteralPath $pkg -Algorithm SHA256).Hash)
         Bytes = [long]$fi.Length
-        Files = @($g.Items).Count
+        Files = [int]$staged
         Fingerprint = $Fingerprint
         Oversize = [bool]$g.Oversize
         UncompressedBytes = [long]$g.Bytes
+        Skipped = [int]$skipped
       })
     } finally {
       Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue

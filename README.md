@@ -438,7 +438,19 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.61 修复四个 GitHub issue（本次更新）
+### 0.4.62 补齐 #4 的真根因：建链不读内容，可读性探测必须前置（本次更新）
+
+0.4.61 给 #4 加的「单文件降级」其实进不去：`New-Item -ItemType HardLink` 只建目录项、**不打开文件数据**，被 `FileShare.None` 独占的文件（正在写的日志、正在下载的 `.part`、SQLite 的 `-wal` / `-shm`）建链照样成功，所以 `catch` 分支永远不触发，等 `tar` 去读内容才报 `Couldn't open ...: Permission denied`，整个包 `exit=1`，整槽退回逐文件同步——现象与 0.4.61 之前一样。
+
+1. **可读性探测前置**（`runtime\dsh-bundle.ps1`）：新增 `Test-BundleFileReadable`，用 `[IO.File]::Open(..., Read, ReadWrite)` 真开一个只读句柄；`New-BundlePackages` 在**建链之前**先探测，读不到就 `skipped++` 并记一条 `skipped` 通知，跳过该文件继续打包其余文件。
+2. **整组全占用不打空包**：`$staged -eq 0` 时记一条 `skipped` 通知后 `continue`，交回逐文件同步。空包会被 manifest 记成「已同步」，下次 pull 解出空目录，数据直接丢。
+3. **`Files` 只计真正入包数**：包记录里 `Files` 原来写的是分组候选数（被跳过的也计入），pull 侧按 `Files` 判完整性会误判；现在改成 `Files = [int]$staged`，并新增 `Skipped` 字段。
+4. **`selftest` 锁定顺序**：新增断言要求 `Test-BundleFileReadable $it.Full` 的位置在 `New-Item -ItemType HardLink` 之前，并覆盖 `if ($staged -eq 0)` 与 `Files = [int]$staged`。
+5. **指纹计算同样要躲开这把锁**：`Get-BundleNormalizedHash` 里 `Get-FileHash` 与 `ReadAllBytes` 在 `FileShare.None` 下会往错误流写「文件正由另一进程使用」，`EAP=Stop` 时就是终止错误。现在先探测可读性，读不到返回固定哨兵 `unreadable`，既不产生噪声，又保证「锁住 → 解锁」必然改变指纹。
+
+实测：`node --check` index/client/selftest 三项 OK；runtime 全部 ps1 的 BOM 与注释起始符、`Parser::ParseFile` 全为 0 错误；`selftest` 全绿（含 2 条新增断言）；`clientcheck` 全绿；隔离复现 7+10 条断言全过 —— 被独占的文件现在被跳过而非打死整包，全占用分组不产出空包，`Sync-BundleSlot` 全占用时返回 `$null` 交回逐文件同步。
+
+### 0.4.61 修复四个 GitHub issue
 
 1. **#4 分包 tar 把整次 push 打死**（`runtime\dsh-bundle.ps1`）：Windows 的 `tar.exe` 只要处理带盘符的路径就必然往 stderr 写一行 `tar.exe: Removing leading drive letter from member names`。脚本开头是 `$ErrorActionPreference='Stop'`，旧写法 `& $tar -czf $pkg . 2>&1 | Out-Null` 会把这一行提升成 `RemoteException` 终止错误，于是「tar 明明成功」的地方整次 push 崩掉，还留下半截 `.tgz`（下次被当成可用旧包复用，解出损坏内容）。现在 tar 调用段临时把 EAP 放回 `Continue`、自己收集 stderr、成败一律看 `$LASTEXITCODE`；失败时先删半截包再抛错。`Expand-BundlePackage` 里的 `tar -tf` / `tar -xzf` 与 `apply.ps1` 的两处 tar 调用同样处理。硬链接/复制被独占锁挡住时改为单文件降级：写一条 `skipped` 通知并跳过，不再打死整包。
 2. **#5 插件数据默认排除漏了 cache 与历史快照目录**：`cache` 是插件槽名，槽根那一层不参与相对路径匹配，只能靠 `skipDirs` 挡，已加入默认；`snapshots` / `rewind-snapshots` / `*-snapshots` / `checkpoints` / `versions` / `backups` 加入默认 `exclude`。`dsh-sync-common.ps1` 与 `index.js` 两处默认值同步改。
