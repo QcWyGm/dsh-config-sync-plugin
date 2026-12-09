@@ -7,6 +7,6 @@
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 646531,
   "sha256": "2f4c2c2ce2a8b5f7040cada68a71970bfeefbf35c068a602e10ad53e5f641f44",
-  "npmSha256": "",
-  "npmBytes": 0
+  "npmSha256": "cc5e18ab1d5f2c355ff8ca5899b4f75476159490bdfa40aa3763e96208b1da90",
+  "npmBytes": 637042
 }
