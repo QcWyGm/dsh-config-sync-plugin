@@ -1,12 +1,12 @@
 {
-  "version": "0.4.64",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.64/dsh-config-sync-plugin-0.4.64.tgz",
+  "version": "0.4.65",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.65/dsh-config-sync-plugin-0.4.65.tgz",
   "releasedAt": "2026-12-11",
-  "notes": "0.4.64 面板加载提速：①首帧 localStorage 快照秒显——上次 status 结果（10 分钟内）落 localStorage，打开配置同步页先显示最近一份完整数据，后台再拉实时覆盖；徽标/待办/自动队列等时效性字段仍以实时结果为准，且走独立 /config-sync/auto 接口，不受快照影响。②后端 git 只读命令并发——inspect 里 remote/status/log/branch/ahead-behind 5 条 git 命令由串行改 Promise.all 并发，首帧 status 从累计 0.8~1.5s 压到最慢一条。快照超 10 分钟自动弃用，隐私模式/配额满静默跳过，无快照时行为与旧版一致。",
-  "notesEn": "0.4.64 faster panel load. (1) Instant first paint from a localStorage snapshot: the last status result (within 10 minutes) is stored in localStorage, so opening the config-sync panel shows the most recent full data immediately while live data loads in the background and overwrites it; time-sensitive fields (badge, to-dos, auto queue) still come from the live result and use the separate /config-sync/auto endpoint, unaffected by the snapshot. (2) Concurrent backend git reads: the five read-only git commands in inspect (remote/status/log/branch/ahead-behind) changed from serial awaits to Promise.all, cutting first-paint status from a cumulative 0.8-1.5s down to the slowest single command. Snapshots older than 10 minutes are discarded automatically; private mode or a full quota is skipped silently; without a snapshot behaviour is identical to the previous version.",
+  "notes": "0.4.65 快照提示浮层化：把「正在获取实时状态…」提示从占用页面布局的内联行改成 position:fixed 视口浮层（顶部居中、不随滚动、不占空间），并展示快照写入时刻（下方为 HH:MM:SS 的缓存数据）。实时数据到位后自动消失；无快照时间时回退原文案。其余功能与 0.4.64 一致。",
+  "notesEn": "0.4.65 snapshot hint as floating toast: the \"Fetching live status…\" hint changed from an inline row that occupied layout space into a position:fixed viewport toast (top-centre, does not scroll or take layout space), and now shows the snapshot write time (\"cached at HH:MM:SS\"). It disappears automatically once live data arrives; falls back to the original wording when no snapshot time is available. All other behaviour matches 0.4.64.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 628372,
-  "sha256": "d188085253dba7c8d540218c5f25d80faa0c7ac97b384f8d5b0c32596f5ae884",
+  "tgzBytes": 629288,
+  "sha256": "8a3658d912f70ed6e02c7c9ab5cf6e84f815924b8c6e8ce6c5c9372671f0ff8e",
   "npmSha256": "dbeab59262bb77ef8be78a28ffd069ffb740b32c962fe6bc1a561cf03e705e4f",
   "npmBytes": 716305
 }

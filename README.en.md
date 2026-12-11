@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.64** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.65** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.64 Faster panel load (this update)
+### 0.4.65 Snapshot hint as viewport toast (this update)
+
+1. **Snapshot hint becomes a viewport toast**: the 0.4.64 "Fetching live status… (data below is the last cached snapshot)" hint used to be an inline row that occupied layout space and pushed content down. It is now a `position: fixed` viewport toast (top-centre), out of the document flow, taking no layout space and staying put while the page scrolls.
+2. **Shows the cache time**: the wording is now "Fetching live status… (cached at HH:MM:SS)", with the time taken from when the snapshot was written to localStorage (local 24-hour clock). The toast disappears automatically when live data arrives; when no snapshot time is available it falls back to the original wording instead of showing a blank.
+
+### 0.4.64 Faster panel load
 
 1. **Instant first paint from a localStorage snapshot**: the last status result (within 10 minutes) is written to localStorage, so opening the config-sync panel shows the most recent full data immediately instead of waiting on a skeleton page for the backend; live data overwrites it as soon as it arrives. The snapshot is timestamped and discarded automatically after 10 minutes to avoid stale data; private mode or a full storage quota is skipped silently without affecting the panel.
 2. **Time-sensitive fields stay live**: the badge, to-dos, and auto-sync queue always come from the live result, and those actions use the separate `/config-sync/auto` endpoint, unaffected by the snapshot. With no snapshot, load behaviour is identical to the previous version (blank → live).

@@ -585,7 +585,7 @@ window.__ModuleLoader__.load({
     // 不受快照影响。快照超过 10 分钟就不再当"最近状态"用，避免拿陈旧数据误导。
     const STATUS_SNAP_KEY = 'dsh-config-sync:status-snap:v1'
     const STATUS_SNAP_MAX_AGE = 10 * 60 * 1000
-    function readStatusSnap() {
+    function readStatusSnapInfo() {
       try {
         if (typeof window === 'undefined' || !window.localStorage) return null
         const raw = window.localStorage.getItem(STATUS_SNAP_KEY)
@@ -593,8 +593,19 @@ window.__ModuleLoader__.load({
         const o = JSON.parse(raw)
         if (!o || !o.data || o.data.ok !== true || !Number.isFinite(o.at)) return null
         if (Date.now() - o.at > STATUS_SNAP_MAX_AGE) return null
-        return o.data
+        return o
       } catch { return null }
+    }
+    function readStatusSnap() {
+      const info = readStatusSnapInfo()
+      return info ? info.data : null
+    }
+    /** 把快照写入时刻格式化成本地时间（HH:MM:SS），用于提示里显示"缓存数据时间"。 */
+    function formatSnapTime(at) {
+      try {
+        if (!Number.isFinite(at)) return ''
+        return new Date(at).toLocaleTimeString('zh-CN', { hour12: false })
+      } catch { return '' }
     }
     function writeStatusSnap(data) {
       try {
@@ -944,9 +955,11 @@ window.__ModuleLoader__.load({
     function useSync() {
       // 0.4.64 提速：首帧先用 localStorage 快照秒显（stale=true 表示"这是上次的缓存，正在取实时"），
       // 后台 callStatus() 拉到实时数据后立即覆盖并把 stale 置 false。没有快照时行为与以前一致（空白到实时）。
-      const cached = readStatusSnap()
+      const cachedInfo = readStatusSnapInfo()
+      const cached = cachedInfo ? cachedInfo.data : null
       const [data, setData] = react.useState(cached)
       const [stale, setStale] = react.useState(Boolean(cached))
+      const [snapTime, setSnapTime] = react.useState(cachedInfo ? formatSnapTime(cachedInfo.at) : '')
       const [err, setErr] = react.useState('')
       const [busy, setBusy] = react.useState(false)
 
@@ -973,7 +986,7 @@ window.__ModuleLoader__.load({
         return () => { alive = false }
       }, [])
 
-      return { data, err, busy, stale, refresh }
+      return { data, err, busy, stale, snapTime, refresh }
     }
 
     function Kv(props) {
@@ -3303,7 +3316,7 @@ window.__ModuleLoader__.load({
       // 定时器放 ref 里：数据每刷新一次 effect 就会重跑，若在 effect 里 return 清理函数，
       // 会把还没到点的"5 秒后消失"定时器一起清掉，提示就一直挂在屏幕上。
       const toastTimer = react.useRef(null)
-      const { data, err, busy, stale, refresh } = useSync()
+      const { data, err, busy, stale, snapTime, refresh } = useSync()
       const summary = summarize(data)
 
       // 插件版本：打开面板查一次，之后每 30 分钟复查（服务端自己也缓存，网络开销≈0）。
@@ -4202,21 +4215,6 @@ window.__ModuleLoader__.load({
             }, toast)
             : null,
           err ? h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } }, M(`读取失败：${err}`, `Read failed: ${err}`)) : null,
-          // 0.4.64：快照秒显时给一行轻提示，明确"这是上次缓存、正在取实时"，避免误读陈旧数据
-          stale && !err
-            ? h('div', {
-              style: {
-                display: 'inline-flex', alignItems: 'center', gap: '6px',
-                padding: '4px 10px', marginBottom: '8px', borderRadius: '4px',
-                fontSize: '11px', lineHeight: 1.5,
-                color: 'var(--dsw-alias-label-secondary)',
-                background: 'var(--dsw-alias-settings-card-fill)',
-                border: '1px solid var(--dsw-alias-border-l1)',
-              },
-            },
-              h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: 'var(--dsw-alias-state-warning-primary)', flex: '0 0 auto' } }),
-              M('正在获取实时状态…（下方为上次缓存，仅供参考）', 'Fetching live status… (data below is the last cached snapshot)'))
-            : null,
           // 按内容分区：状态在上、配置居中、动作在下；每区内部网格并排（宽屏两列）
           Section(M('概览', 'Overview'), M('版本、依赖、快照与待办一眼看完', 'Versions, dependencies, snapshots and to-do at a glance'), [overview], 'overview'),
           conflictCard
@@ -4238,6 +4236,27 @@ window.__ModuleLoader__.load({
         updateModal,
         rootsModal,
         repairModal,
+        // 0.4.65：快照秒显提示挂在滚动区外、相对视口 fixed，页面滚动时位置不变。
+        // 顶部 48px 居中，与顶部操作 toast（top:24px）上下错开；stale=false 即消失。
+        stale && !err
+          ? h('div', {
+            className: 'cs-toast',
+            style: {
+              position: 'fixed', left: '50%', top: '78px', transform: 'translateX(-50%)', zIndex: 9998,
+              display: 'inline-flex', alignItems: 'center', gap: '7px',
+              padding: '5px 14px', borderRadius: '999px', fontSize: '11px', lineHeight: 1.5,
+              whiteSpace: 'nowrap', pointerEvents: 'none',
+              color: 'var(--dsw-alias-label-secondary)',
+              background: 'var(--dsw-alias-settings-card-fill)',
+              border: '1px solid var(--dsw-alias-border-l1)',
+              boxShadow: '0 2px 8px var(--dsw-alias-border-l2)',
+            },
+          },
+            h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: 'var(--dsw-alias-state-warning-primary)', flex: '0 0 auto', animation: 'cs-breathe 1.4s ease-in-out infinite' } }),
+            snapTime
+              ? M(`正在获取实时状态…（下方为 ${snapTime} 的缓存数据）`, `Fetching live status… (cached at ${snapTime})`)
+              : M('正在获取实时状态…（下方为上次缓存）', 'Fetching live status… (cached below)'))
+          : null,
       )
     }
 
