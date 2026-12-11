@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.63** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.64** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.63 False badge, cleanup-history on push failure, sync sizes, faster panel (this update)
+### 0.4.64 Faster panel load (this update)
+
+1. **Instant first paint from a localStorage snapshot**: the last status result (within 10 minutes) is written to localStorage, so opening the config-sync panel shows the most recent full data immediately instead of waiting on a skeleton page for the backend; live data overwrites it as soon as it arrives. The snapshot is timestamped and discarded automatically after 10 minutes to avoid stale data; private mode or a full storage quota is skipped silently without affecting the panel.
+2. **Time-sensitive fields stay live**: the badge, to-dos, and auto-sync queue always come from the live result, and those actions use the separate `/config-sync/auto` endpoint, unaffected by the snapshot. With no snapshot, load behaviour is identical to the previous version (blank → live).
+3. **Concurrent backend git reads**: the five independent read-only git commands in `inspect()` (remote / status / log / branch / ahead-behind) changed from serial `await` to `Promise.all`, cutting first-paint status from a cumulative 0.8-1.5s down to the slowest single command. The git-failure fallback semantics are unchanged (returns null).
+
+### 0.4.63 False badge, cleanup-history on push failure, sync sizes, faster panel
 
 1. **Fixes the false 'unpushed conversation changes' badge after a push**: the pending scan used to skip the "fingerprint equals baseline" exemption for mirror files (twin), while DSH rewrites the timestamps of session projcache / session-index **and mirror files**; with unchanged bytes they were counted as pending because the fingerprint check was skipped, needing a second push to look consistent. Now the exemption applies whether or not a file is a mirror, as long as its current fingerprint matches the last-sync baseline — one push shows a consistent state.
 2. **Git-history cleanup: advanced toggle on by default, only after a failed push**: new advanced toggle `safety.cleanupGitHistoryOnPushFailure` (on by default, synced). Normal pushes run first for speed; only when a push fails due to quota/size limits, pre-receive rejection, or oversized history does it automatically `checkout --orphan` a snapshot → clean history → `gc --aggressive` → force-push a retry. Network failures and non-fast-forward never trigger it.

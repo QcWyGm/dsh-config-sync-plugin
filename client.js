@@ -578,6 +578,32 @@ window.__ModuleLoader__.load({
     // refresh() 仍走裸 callStatus() 强制刷新，不受缓存影响，保证点按钮后的数据是最新的。
     let statusSnap = { at: 0, data: null }
 
+    // 0.4.64 提速：把 status 快照落到 localStorage。配置同步面板冷启动时后端 inspect 要跑
+    // git 状态 + 目录扫描（实测稳态 ~1s，冷启动更久），首帧同步等它返回之前整页都是骨架。
+    // 现在首帧直接读上次快照秒显，后台 callStatus() 拉实时数据覆盖；时效性字段（徽标、
+    // 待办、自动队列）一律以实时结果为准，且这些动作本身走独立的 /config-sync/auto 接口，
+    // 不受快照影响。快照超过 10 分钟就不再当"最近状态"用，避免拿陈旧数据误导。
+    const STATUS_SNAP_KEY = 'dsh-config-sync:status-snap:v1'
+    const STATUS_SNAP_MAX_AGE = 10 * 60 * 1000
+    function readStatusSnap() {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return null
+        const raw = window.localStorage.getItem(STATUS_SNAP_KEY)
+        if (!raw) return null
+        const o = JSON.parse(raw)
+        if (!o || !o.data || o.data.ok !== true || !Number.isFinite(o.at)) return null
+        if (Date.now() - o.at > STATUS_SNAP_MAX_AGE) return null
+        return o.data
+      } catch { return null }
+    }
+    function writeStatusSnap(data) {
+      try {
+        if (typeof window === 'undefined' || !window.localStorage) return
+        if (!data || data.ok !== true) return
+        window.localStorage.setItem(STATUS_SNAP_KEY, JSON.stringify({ at: Date.now(), data }))
+      } catch { /* 隐私模式 / 配额满：静默跳过，不影响面板 */ }
+    }
+
     /** 单次 status 请求：15 秒超时（后端正常应在 2 秒内答完，超时基本就是后端卡住了）。 */
     async function statusOnce() {
       const controller = typeof AbortController === 'function' ? new AbortController() : null
@@ -595,6 +621,8 @@ window.__ModuleLoader__.load({
         if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
         // 0.4.63：写 5 秒短缓存，供启动 toast 复用（见 callStatusCached）；refresh 强制刷新不受影响。
         statusSnap = { at: Date.now(), data: body }
+        // 0.4.64：把实时结果落 localStorage，供下次冷启动首帧秒显。
+        writeStatusSnap(body)
         return body
       } finally {
         if (timer) clearTimeout(timer)
@@ -914,7 +942,11 @@ window.__ModuleLoader__.load({
       return body
     }
     function useSync() {
-      const [data, setData] = react.useState(null)
+      // 0.4.64 提速：首帧先用 localStorage 快照秒显（stale=true 表示"这是上次的缓存，正在取实时"），
+      // 后台 callStatus() 拉到实时数据后立即覆盖并把 stale 置 false。没有快照时行为与以前一致（空白到实时）。
+      const cached = readStatusSnap()
+      const [data, setData] = react.useState(cached)
+      const [stale, setStale] = react.useState(Boolean(cached))
       const [err, setErr] = react.useState('')
       const [busy, setBusy] = react.useState(false)
 
@@ -924,6 +956,7 @@ window.__ModuleLoader__.load({
         try {
           const d = await callStatus()
           setData(d)
+          setStale(false)
           if (typeof done === 'function') done(null, d)
         } catch (e) {
           const msg = String((e && e.message) || e)
@@ -935,12 +968,12 @@ window.__ModuleLoader__.load({
       react.useEffect(() => {
         let alive = true
         callStatus()
-          .then((d) => { if (alive) setData(d) })
+          .then((d) => { if (alive) { setData(d); setStale(false) } })
           .catch((e) => { if (alive) setErr(String((e && e.message) || e)) })
         return () => { alive = false }
       }, [])
 
-      return { data, err, busy, refresh }
+      return { data, err, busy, stale, refresh }
     }
 
     function Kv(props) {
@@ -3270,7 +3303,7 @@ window.__ModuleLoader__.load({
       // 定时器放 ref 里：数据每刷新一次 effect 就会重跑，若在 effect 里 return 清理函数，
       // 会把还没到点的"5 秒后消失"定时器一起清掉，提示就一直挂在屏幕上。
       const toastTimer = react.useRef(null)
-      const { data, err, busy, refresh } = useSync()
+      const { data, err, busy, stale, refresh } = useSync()
       const summary = summarize(data)
 
       // 插件版本：打开面板查一次，之后每 30 分钟复查（服务端自己也缓存，网络开销≈0）。
@@ -4169,6 +4202,21 @@ window.__ModuleLoader__.load({
             }, toast)
             : null,
           err ? h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } }, M(`读取失败：${err}`, `Read failed: ${err}`)) : null,
+          // 0.4.64：快照秒显时给一行轻提示，明确"这是上次缓存、正在取实时"，避免误读陈旧数据
+          stale && !err
+            ? h('div', {
+              style: {
+                display: 'inline-flex', alignItems: 'center', gap: '6px',
+                padding: '4px 10px', marginBottom: '8px', borderRadius: '4px',
+                fontSize: '11px', lineHeight: 1.5,
+                color: 'var(--dsw-alias-label-secondary)',
+                background: 'var(--dsw-alias-settings-card-fill)',
+                border: '1px solid var(--dsw-alias-border-l1)',
+              },
+            },
+              h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: 'var(--dsw-alias-state-warning-primary)', flex: '0 0 auto' } }),
+              M('正在获取实时状态…（下方为上次缓存，仅供参考）', 'Fetching live status… (data below is the last cached snapshot)'))
+            : null,
           // 按内容分区：状态在上、配置居中、动作在下；每区内部网格并排（宽屏两列）
           Section(M('概览', 'Overview'), M('版本、依赖、快照与待办一眼看完', 'Versions, dependencies, snapshots and to-do at a glance'), [overview], 'overview'),
           conflictCard

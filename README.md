@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.63** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.64** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.63 徽标误报、推送失败后清史、同步大小显示、面板提速（本次更新）
+### 0.4.64 面板加载提速（本次更新）
+
+1. **首帧 localStorage 快照秒显**：上次 status 结果（10 分钟内）写入 localStorage，打开配置同步页先显示最近一份完整数据，不再停在骨架页等待后端；后台拉到实时结果后立即覆盖。快照带时间戳，超过 10 分钟自动弃用，避免陈旧数据误导；隐私模式或存储配额满时静默跳过，不影响面板。
+2. **时效性字段仍以实时为准**：徽标、待办、自动同步队列等会变的字段一律取后台实时结果，且这些动作本身走独立的 `/config-sync/auto` 接口，不受快照影响。没有快照时，加载行为与旧版完全一致（空白 → 实时）。
+3. **后端 git 只读命令并发**：`inspect()` 里 remote / status / log / branch / ahead-behind 这 5 条无依赖的 git 命令由串行 `await` 改成 `Promise.all` 并发，首帧 status 从累计 0.8~1.5 秒压到最慢一条命令的耗时。git 失败的兜底语义不变（返回 null）。
+
+### 0.4.63 徽标误报、推送失败后清史、同步大小显示、面板提速
 
 1. **修复推送后徽标仍误报「有会话修改未推送」**：待推送扫描原来对镜像文件（twin）跳过了「指纹与基线一致」的豁免，而 DSH 宿主会重写会话 projcache / session-index **以及镜像文件**的时间戳；字节没变时因没走指纹比对被误判为待推送，需要二次推送才显示一致。现在无论是否镜像文件，只要当前指纹与上次同步基线一致就豁免，一次推送即显示一致。
 2. **清理 git 历史：高级开关默认开，推送失败后才清史**：新增高级开关 `safety.cleanupGitHistoryOnPushFailure`（默认开、随同步）。日常先正常推送保证速度；仅当配额超限 / 文件超限 / pre-receive 拒收 / 历史大文件导致推送失败时，才自动 `checkout --orphan` 快照 → 清历史 → `gc --aggressive` → force push 重试。网络失败与远端领先（non-fast-forward）不触发。

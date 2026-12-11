@@ -1212,15 +1212,18 @@ async function inspect(config) {
   const missing = missingDeps(deps, profileDir)
 
   const settings = readSettings(dshHome)
-  const gitRemoteUrl = repo && isDir(join(repo, '.git')) ? await git(repo, ['remote', 'get-url', 'origin']) : null
+  // 0.4.64 提速：这 5 条 git 只读命令原本串行 await，每条一次进程 spawn（Windows 上每次 ~150-300ms，
+  // 5 条累计 0.8-1.5s，正是首帧 status 的大头）。它们彼此无依赖，改成 Promise.all 并发，
+  // 总耗时压到最慢那一条。git() 内部对失败返回 null，并发后语义不变。
+  const hasGitDir = Boolean(repo && isDir(join(repo, '.git')))
+  const [gitRemoteUrl, gitStatus, head, branch, counts] = await Promise.all([
+    hasGitDir ? git(repo, ['remote', 'get-url', 'origin']) : null,
+    hasGitDir ? git(repo, ['status', '--porcelain']) : null,
+    repo ? git(repo, ['log', '-1', '--pretty=%h %s']) : null,
+    repo ? git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']) : null,
+    repo ? git(repo, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']) : null,
+  ])
   const sshKey = settings.sshKey || defaultSshKey()
-
-  const gitStatus = repo && isDir(join(repo, '.git'))
-    ? (await git(repo, ['status', '--porcelain'])) ?? null
-    : null
-  const head = repo ? await git(repo, ['log', '-1', '--pretty=%h %s']) : null
-  const branch = repo ? await git(repo, ['rev-parse', '--abbrev-ref', 'HEAD']) : null
-  const counts = repo ? await git(repo, ['rev-list', '--left-right', '--count', 'HEAD...@{upstream}']) : null
   let ahead = null
   let behind = null
   if (counts) {

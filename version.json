@@ -1,12 +1,12 @@
 {
-  "version": "0.4.63",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.63/dsh-config-sync-plugin-0.4.63.tgz",
+  "version": "0.4.64",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.64/dsh-config-sync-plugin-0.4.64.tgz",
   "releasedAt": "2026-12-11",
-  "notes": "0.4.63 四项改进：①修复推送完成后徽标仍误报「有会话修改未推送」——待推送扫描对镜像文件（twin）也走指纹比对，DSH 宿主重写镜像文件时间戳但字节没变时不再误判，一次推送即显示一致。②新增高级开关 safety.cleanupGitHistoryOnPushFailure（默认开、随同步）：先正常推送保证速度，仅当配额超限/文件超限/pre-receive 拒收/历史大文件导致推送失败时，才自动 orphan 快照清理 git 历史并 force push 重试；网络失败、远端领先不触发。③「同步内容」卡显示每组每项大小与顶部总大小，改用 robocopy 原生 /BYTES 统计拿到完整体积（不再是 199MB+ 截断），套用同步排除规则只显示实际会同步的体积，并修正会话记录与工作区资料大小交叉重复的问题。④面板加载提速：工作区范围检测与问题反馈（GitHub API）改浏览器空闲后再拉，status 加 5 秒短缓存去重，首屏不再被 4~5 秒的同步阻塞卡住。另按方案A 给发行包瘦身：去掉 runtime\\tools\\ 下 4 个重复 mjs 与 .bak 垃圾，缩小 tgz。",
-  "notesEn": "0.4.63 brings four improvements. (1) Fixes the false 'unpushed conversation changes' badge after a successful push: the pending scan now applies fingerprint comparison to mirror files (twin) too, so DSH rewriting a mirror file's timestamp without changing bytes no longer counts as pending — one push shows a consistent state. (2) New advanced toggle safety.cleanupGitHistoryOnPushFailure (on by default, synced): push normally first for speed; only when a push fails due to quota/size limits, pre-receive rejection, or oversized history does it create an orphan snapshot, clean git history, and force-push a retry; network failures and non-fast-forward never trigger it. (3) The Sync Content card shows per-group and per-item sizes plus a total at the top, using native robocopy /BYTES for complete volumes (no more 199MB+ truncation), applying the sync exclude rules so only the volume that would actually sync is shown, and fixing the overlap where conversations and workspace materials reported identical sizes. (4) Faster panel load: workspace scope scan and issue feedback (GitHub API) now load on browser idle, and status uses a 5-second short cache to dedupe requests, so the first paint is no longer blocked by 4-5s synchronous scans. The release tarball is also slimmed (plan A): four duplicated mjs files under runtime\\tools\\ and .bak junk are dropped.",
+  "notes": "0.4.64 面板加载提速：①首帧 localStorage 快照秒显——上次 status 结果（10 分钟内）落 localStorage，打开配置同步页先显示最近一份完整数据，后台再拉实时覆盖；徽标/待办/自动队列等时效性字段仍以实时结果为准，且走独立 /config-sync/auto 接口，不受快照影响。②后端 git 只读命令并发——inspect 里 remote/status/log/branch/ahead-behind 5 条 git 命令由串行改 Promise.all 并发，首帧 status 从累计 0.8~1.5s 压到最慢一条。快照超 10 分钟自动弃用，隐私模式/配额满静默跳过，无快照时行为与旧版一致。",
+  "notesEn": "0.4.64 faster panel load. (1) Instant first paint from a localStorage snapshot: the last status result (within 10 minutes) is stored in localStorage, so opening the config-sync panel shows the most recent full data immediately while live data loads in the background and overwrites it; time-sensitive fields (badge, to-dos, auto queue) still come from the live result and use the separate /config-sync/auto endpoint, unaffected by the snapshot. (2) Concurrent backend git reads: the five read-only git commands in inspect (remote/status/log/branch/ahead-behind) changed from serial awaits to Promise.all, cutting first-paint status from a cumulative 0.8-1.5s down to the slowest single command. Snapshots older than 10 minutes are discarded automatically; private mode or a full quota is skipped silently; without a snapshot behaviour is identical to the previous version.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 693859,
-  "sha256": "0863f818e8ded92ad199dbc881df347593e66de0db12736c657f7828d7e74b49",
-  "npmSha256": "c27c3f1c87dfe16a7281f2cc3f2495ce1ebed762bdf8af0b4097b478489a2ae1",
-  "npmBytes": 714236
+  "tgzBytes": 628372,
+  "sha256": "d188085253dba7c8d540218c5f25d80faa0c7ac97b384f8d5b0c32596f5ae884",
+  "npmSha256": "",
+  "npmBytes": 0
 }
