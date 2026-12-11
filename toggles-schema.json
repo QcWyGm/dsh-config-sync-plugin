@@ -1015,6 +1015,19 @@
           "riskZh": "打开会让「点×」的待推送判定变慢（大工作区可能几十秒），但不会再因为扫不完而报出偏少的待推送数。",
           "riskEn": "On makes the pending count slower on big workspaces but stops it from under-reporting when the scan is cut short.",
           "wired": "index.js localPending"
+        },
+        {
+          "id": "safety.cleanupGitHistoryOnPushFailure",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "推送失败后清理 git 历史重试",
+          "labelEn": "Clean git history and retry on push failure",
+          "descZh": "正常推送优先保证速度；只有当 push 被远端拒收（仓库总量超限 / 文件超限 / pre-receive 拒绝）时，才自动重建 orphan 单根快照、强制推送并瘦身。网络失败与远端领先不会触发。",
+          "descEn": "Normal push runs first for speed. Only when push is rejected by the remote (quota / oversized file / pre-receive) does sync rebuild an orphan single-commit snapshot, force-push it and garbage-collect. Network errors and non-fast-forward do not trigger it.",
+          "riskZh": "清史会改写远端历史，只保留当前快照，旧提交不可恢复；Gitee 极端情况下 pre-receive 仍可能拒收，需到仓库设置页触发 GC 或清空重推。",
+          "riskEn": "Cleanup rewrites remote history and keeps only the current snapshot; old commits are unrecoverable. In rare Gitee cases pre-receive still rejects and needs a web-side GC or repo reset.",
+          "wired": "sync.ps1 Invoke-GitHistoryCleanup"
         }
       ]
     },

@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.61** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.63** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.62 Closes the real root cause behind #4: a hardlink does not read data, so the readability probe must come first (this update)
+### 0.4.63 False badge, cleanup-history on push failure, sync sizes, faster panel (this update)
+
+1. **Fixes the false 'unpushed conversation changes' badge after a push**: the pending scan used to skip the "fingerprint equals baseline" exemption for mirror files (twin), while DSH rewrites the timestamps of session projcache / session-index **and mirror files**; with unchanged bytes they were counted as pending because the fingerprint check was skipped, needing a second push to look consistent. Now the exemption applies whether or not a file is a mirror, as long as its current fingerprint matches the last-sync baseline — one push shows a consistent state.
+2. **Git-history cleanup: advanced toggle on by default, only after a failed push**: new advanced toggle `safety.cleanupGitHistoryOnPushFailure` (on by default, synced). Normal pushes run first for speed; only when a push fails due to quota/size limits, pre-receive rejection, or oversized history does it automatically `checkout --orphan` a snapshot → clean history → `gc --aggressive` → force-push a retry. Network failures and non-fast-forward never trigger it.
+3. **Sync Content card shows per-item sizes and a top total**: every group/item and the card top show volume; native robocopy `/BYTES` gives complete sizes (no more `199MB+` truncation), with sync exclude rules applied so only the volume that would actually sync is shown; also fixes conversations and workspace materials reporting overlapping sizes.
+4. **Faster panel load**: workspace scope scan and issue feedback (GitHub API) now load on browser idle, and status gets a 5-second short cache to dedupe requests, so first paint is no longer blocked by synchronous scans.
+5. **Slimmer release tarball (plan A)**: drops the four duplicated mjs files under `runtime\tools\` and `.bak` junk; smaller tgz, zero runtime impact.
+
+### 0.4.62 Closes the real root cause behind #4: a hardlink does not read data, so the readability probe must come first
 
 The per-file degradation 0.4.61 added for #4 could never fire: `New-Item -ItemType HardLink` only creates a directory entry and **never opens the file data**, so a file held with `FileShare.None` (a log being written, a `.part` download, SQLite `-wal` / `-shm`) still links successfully. The `catch` branch was unreachable and `tar` only failed later with `Couldn't open ...: Permission denied`, aborting the whole package with `exit=1` and dropping the slot back to per-file sync — exactly the behaviour seen before 0.4.61.
 

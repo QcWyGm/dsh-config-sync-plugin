@@ -15,12 +15,12 @@
  * - 只 inject 一定存在的服务（webServer），否则 fiber 会一直 PENDING 拖住整棵插件树。
  * - 零第三方依赖：只用 node:* 内建（第三方插件不能 import @deepseek-ai/*，它们在 app.asar 里）。
  */
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { zstdDecompressSync } from 'node:zlib'
 import { createRequire } from 'node:module'
+import { TextDecoder } from 'node:util'
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { homedir, hostname, tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
@@ -3621,6 +3621,22 @@ const EXTRA_DEFAULT_EXCLUDE = [
   'node_modules', '.git', '.cache', '__pycache__', '.venv',
 ]
 
+// 面板体积统计口径：robocopy /XF /XD 的排除清单，语义与 EXTRA_DEFAULT_EXCLUDE / 同步脚本对齐。
+// 目的：显示「实际会同步的体积」，而不是裸磁盘占用（node_modules / toolchain / 密钥 / 大文件不同步）。
+const ROBO_EXCLUDE_FILES = [
+  '*.exe', '*.dll', '*.node', '*.asar', '*.pak', '*.bin', '*.iso', '*.img',
+  '*.zip', '*.7z', '*.rar', '*.tar', '*.gz', '*.tgz', '*.mp4', '*.mkv', '*.avi',
+  '*.log', '*.log.*', '*.tmp', '*.bak', '*.bak-*', '*.old', '*.orig', '*.swp',
+  '*.db', '*.db-*', '*.db3', '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.db-shm', '*.db-wal',
+  '*.pem', '*.key', '*.p12', '*.pfx', '*.crt',
+  '*cache*', '*token*', '*secret*', '*credential*', '*password*', '*vault*',
+]
+const ROBO_EXCLUDE_DIRS = [
+  'node_modules', '.git', '.cache', '__pycache__', '.venv',
+  'snapshots', 'rewind-snapshots', 'checkpoints', 'versions', 'backups',
+  'toolchain', 'site-packages',
+]
+
 function extraConfigPath(dshHome) { return join(dshHome, EXTRA_CONFIG_NAME) }
 
 function readExtraConfig(dshHome) {
@@ -3713,23 +3729,31 @@ function listPluginDataSlots(dshHome, cfg) {
     if (!e.isDirectory()) continue
     if (skip.has(e.name)) continue
     if (e.name.startsWith('.')) continue
-    const stat = countSlotFiles(join(dshHome, e.name), cfg, 0, 4000)
+    let stat = countSlotFiles(join(dshHome, e.name), cfg, 0)
+    // 小槽位沿用 countSlotFiles（含排除规则）；超大槽位命中文件数/深度封顶时改用
+    // robocopy 精确统计，避免面板出现误导性的「+」。robocopy 实测毫秒级，不会卡死。
+    if (stat.capped) {
+      const fast = measurePathBytesFast(join(dshHome, e.name))
+      stat = { ...stat, files: fast.files, bytes: fast.bytes, capped: fast.capped }
+    }
     out.push({ id: e.name, src: join(dshHome, e.name), files: stat.files, bytes: stat.bytes, capped: stat.capped, skipped: stat.skipped })
   }
   return out
 }
 
-function countSlotFiles(dir, cfg, depth, limit) {
+function countSlotFiles(dir, cfg, depth, limit = 4000) {
   const acc = { files: 0, bytes: 0, skipped: 0, capped: false }
-  if (depth > 8) return acc
+  // 插件数据槽是 ~/.dsh 下的一级小目录；恢复合理封顶，避免异常目录把面板卡死。
+  if (depth > 6) { acc.capped = true; return acc }
+  const maxFiles = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 4000
   let entries = []
   try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return acc }
   const rules = dirHasRules(cfg)
   for (const e of entries) {
-    if (acc.files >= limit) { acc.capped = true; break }
+    if (acc.files >= maxFiles) { acc.capped = true; break }
     if (e.isDirectory()) {
       if (rules.some((re) => re.test(e.name))) { acc.skipped++; continue }
-      const sub = countSlotFiles(join(dir, e.name), cfg, depth + 1, limit - acc.files)
+      const sub = countSlotFiles(join(dir, e.name), cfg, depth + 1, maxFiles - acc.files)
       acc.files += sub.files; acc.bytes += sub.bytes; acc.skipped += sub.skipped; acc.capped = acc.capped || sub.capped
       continue
     }
@@ -3742,11 +3766,161 @@ function countSlotFiles(dir, cfg, depth, limit) {
   return acc
 }
 
+// 0.4.62 scope-size：面板「同步内容」显示每项实际磁盘大小。
+// 模块级缓存：同一个路径 60 秒内重复请求（面板刷新 / POST 的 collectScopeGroups）不重扫。
+const scopeBytesCache = new Map()
+const SCOPE_BYTES_CACHE_TTL = 60 * 1000
+const SCOPE_BYTES_CACHE_MAX = 200
+
+function scopeBytesCacheGet(key) {
+  try {
+    const hit = scopeBytesCache.get(key)
+    if (!hit) return null
+    if (Date.now() - hit.t > SCOPE_BYTES_CACHE_TTL) { scopeBytesCache.delete(key); return null }
+    // LRU：命中后删掉再插回，让最久未用的沉到队首
+    scopeBytesCache.delete(key)
+    scopeBytesCache.set(key, hit)
+    return hit.r
+  } catch { return null }
+}
+
+function scopeBytesCacheSet(key, result) {
+  try {
+    scopeBytesCache.set(key, { t: Date.now(), r: result })
+    while (scopeBytesCache.size > SCOPE_BYTES_CACHE_MAX) {
+      const oldest = scopeBytesCache.keys().next().value
+      if (oldest === undefined) break
+      scopeBytesCache.delete(oldest)
+    }
+  } catch { }
+}
+
+/**
+ * 量一个路径的真实磁盘占用（Node 递归兜底版）。Windows 上优先用 measurePathBytesFast。
+ * 文件直接 stat.size；目录递归累加，跳过 symlink 与 node_modules/.git。
+ * 防御性上限：文件数 5000、深度 6、单路径 3 秒，触发即 capped=true，避免病态目录卡死面板。
+ * 返回 { bytes, files, capped }。
+ */
+function measurePathBytes(p, limit = 5000) {
+  const empty = { bytes: 0, files: 0, capped: false }
+  if (!p || typeof p !== 'string') return empty
+  const maxFiles = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 5000
+  let st = null
+  try { st = statSync(p) } catch { return empty }
+  const isDir = st.isDirectory()
+  if (!isDir && !st.isFile()) return empty
+  // 文件带 mtimeMs+size 做 key（内容变了就重算），目录只按路径缓存
+  const key = isDir ? ('dir|' + p) : ('file|' + p + '|' + st.mtimeMs + '|' + st.size)
+  const cached = scopeBytesCacheGet(key)
+  if (cached) return cached
+  const result = { bytes: 0, files: 0, capped: false }
+  if (!isDir) {
+    result.bytes = st.size
+    result.files = 1
+  } else {
+    const started = Date.now()
+    const SKIP_DIRS = new Set(['node_modules', '.git'])
+    const walk = (dir, d) => {
+      if (result.capped) return
+      if (d > 6) { result.capped = true; return }
+      let entries = []
+      try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+      for (const e of entries) {
+        if (result.capped) break
+        if (result.files >= maxFiles) { result.capped = true; break }
+        // 3 秒防御性上限（每 256 个文件查一次时钟）；兜底路径宁可显示估算值也不卡死面板。
+        if ((result.files & 255) === 0 && Date.now() - started > 3000) { result.capped = true; break }
+        if (e.isSymbolicLink()) continue
+        const full = join(dir, e.name)
+        if (e.isDirectory()) {
+          if (SKIP_DIRS.has(e.name)) continue
+          walk(full, d + 1)
+          continue
+        }
+        if (!e.isFile()) continue
+        try { result.bytes += statSync(full).size; result.files++ } catch { }
+      }
+    }
+    walk(p, 0)
+  }
+  scopeBytesCacheSet(key, result)
+  return result
+}
+
+/**
+ * Windows 原生 robocopy /L 精确统计：robocopy 只列表不复制，汇总行的第二个数字是 Total。
+ * 目标目录用固定的不存在路径；/L 不会创建它。robocopy 退出码 0/1 成功，>=8 失败。
+ * 解析不到汇总行或 robocopy 不可用时回退到 Node 递归版。
+ */
+function measurePathBytesFast(p) {
+  const empty = { bytes: 0, files: 0, capped: false }
+  if (!p || typeof p !== 'string' || process.platform !== 'win32') return measurePathBytes(p)
+  try {
+    const st = statSync(p)
+    if (!st.isDirectory() && !st.isFile()) return empty
+    if (st.isFile()) {
+      // 单文件也要套同步排除口径：>100MB 或命中 EXTRA_DEFAULT_EXCLUDE 通配 → 实际不会同步，算 0。
+      if (st.size > EXTRA_HARD_MAX_BYTES) return empty
+      const name = basename(p)
+      for (const pat of EXTRA_DEFAULT_EXCLUDE) {
+        if (wildcardToRegex(pat).test(name)) return empty
+      }
+      return { bytes: st.size, files: 1, capped: false }
+    }
+  } catch { return empty }
+  // 口径后缀 |filtr：避免混入上一版「裸体积」的缓存结果。
+  const key = 'fast|filtr|' + p
+  const cached = scopeBytesCacheGet(key)
+  if (cached) return cached
+  const args = [
+    p, 'C:\\__dsh_size_probe_none__', '/L', '/E', '/BYTES', '/NJH', '/NFL', '/NDL', '/NP', '/XJ', '/R:0', '/W:0',
+    '/MAX:' + EXTRA_HARD_MAX_BYTES,
+    '/XF', ...ROBO_EXCLUDE_FILES,
+    '/XD', ...ROBO_EXCLUDE_DIRS,
+  ]
+  let r
+  try {
+    r = spawnSync('robocopy', args, { encoding: 'buffer', maxBuffer: 4 * 1024 * 1024, windowsHide: true })
+  } catch {
+    return measurePathBytes(p)
+  }
+  let text = ''
+  try {
+    text = new TextDecoder('gbk').decode(r.stdout || Buffer.alloc(0)) + '\n' + new TextDecoder('gbk').decode(r.stderr || Buffer.alloc(0))
+  } catch {
+    text = `${(r.stdout || Buffer.alloc(0)).toString('utf8')}\n${(r.stderr || Buffer.alloc(0)).toString('utf8')}`
+  }
+  const status = typeof r.status === 'number' ? r.status : -1
+  // robocopy 汇总行跟随系统区域语言：英文 Bytes/Files，中文 字节/文件；第二个数字是 Total。
+  const mBytes = text.match(/^\s*(?:Bytes|字节)\s*:\s+(\d+)\s+(\d+)/m)
+  const mFiles = text.match(/^\s*(?:Files|文件)\s*:\s+(\d+)\s+(\d+)/m)
+  if (status >= 8 || !mBytes || !mFiles) return measurePathBytes(p)
+  const result = { bytes: Number(mBytes[2]) || 0, files: Number(mFiles[2]) || 0, capped: false }
+  scopeBytesCacheSet(key, result)
+  return result
+}
+
 function humanBytes(n) {
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`
   if (n < 1024 * 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} MB`
   return `${(n / 1024 / 1024 / 1024).toFixed(2)} GB`
+}
+
+/**
+ * 与 runtime/capture.ps1 的 Get-SessionDirName 保持一致：把工作区绝对路径编码成 sessions 一级目录名。
+ * 规则：前缀 --，':' 丢弃，'\'/'/' -> '-'，ASCII 原样，非 ASCII -> '~'+4 位大写十六进制码点，后缀 --。
+ */
+function sessionDirName(path) {
+  let out = '--'
+  for (const ch of String(path)) {
+    const c = ch.charCodeAt(0)
+    if (c === 58) continue
+    if (c === 92 || c === 47) { out += '-'; continue }
+    if (c < 128) out += ch
+    else out += '~' + c.toString(16).toUpperCase().padStart(4, '0')
+  }
+  return out + '--'
 }
 
 function collectScopeGroups(dshHome, appRoot) {
@@ -3759,22 +3933,22 @@ function collectScopeGroups(dshHome, appRoot) {
     descZh: 'package.json / lock / cordis 等宿主启动要读的配置', descEn: 'package.json, lockfiles and cordis config the host loads at startup',
     // 这几个文件互相咬合（lock 与 package.json 的 specifier 必须一致），只做整体开关
     required: true,
-    items: profileFiles.map((f) => ({ id: f, label: f, excludable: false })) })
+    items: profileFiles.map((f) => ({ id: f, label: f, excludable: false, _src: join(profileDir, f) })) })
 
   const promptFiles = ['AGENTS.md', 'prompt-inject.md'].filter((f) => existsSync(join(dshHome, f)))
   groups.push({ id: 'prompt', titleZh: '全局提示', titleEn: 'Global prompts',
     descZh: 'AGENTS.md 与 prompt-inject.md，所有会话共用的提示词', descEn: 'AGENTS.md and prompt-inject.md — prompts shared by every session',
-    items: promptFiles.map((f) => ({ id: f, label: f })) })
+    items: promptFiles.map((f) => ({ id: f, label: f, _src: join(dshHome, f) })) })
 
   const skills = listSubDirs(join(dshHome, 'skills'))
   groups.push({ id: 'skills', titleZh: 'Skills', titleEn: 'Skills',
     descZh: '整个 skills 目录镜像到云端，另一台机器直接铺回来', descEn: 'The whole skills folder mirrored to the cloud and restored on the other machine',
-    items: skills.map((n) => ({ id: n, label: n })) })
+    items: skills.map((n) => ({ id: n, label: n, _src: join(dshHome, 'skills', n) })) })
 
   const presets = listSubDirs(join(dshHome, '.agent-presets'))
   groups.push({ id: 'presets', titleZh: 'Agent 预设', titleEn: 'Agent presets',
     descZh: 'Agent 预设目录（新建/编辑过的预设）', descEn: 'Agent preset folders',
-    items: presets.map((n) => ({ id: n, label: n })) })
+    items: presets.map((n) => ({ id: n, label: n, _src: join(dshHome, '.agent-presets', n) })) })
 
   const ledgerDir = join(dshHome, 'storages', '@montersy123', 'dsh-skill-market', 'data')
   const ledger = [
@@ -3783,7 +3957,7 @@ function collectScopeGroups(dshHome, appRoot) {
   ].filter((x) => existsSync(x.src))
   groups.push({ id: 'storages-record', titleZh: '技能市场台账', titleEn: 'Skill market ledger',
     descZh: '技能市场的安装台账与面板状态', descEn: 'Skill-market install ledger and panel state',
-    items: ledger.map((f) => ({ id: f.id, label: f.id })) })
+    items: ledger.map((f) => ({ id: f.id, label: f.id })).map((it, idx) => ({ ...it, _src: ledger[idx].src })) })
 
   const settingsFiles = [
     { id: 'our-free-model.json', src: join(dshHome, 'our-free-model', 'settings.json') },
@@ -3796,14 +3970,14 @@ function collectScopeGroups(dshHome, appRoot) {
   ].filter((x) => existsSync(x.src))
   groups.push({ id: 'settings', titleZh: '插件设置与工作流', titleEn: 'Plugin settings & workflows',
     descZh: '免付费模型设置、ComfyUI 工作流库、桌宠配置、插件市场状态', descEn: 'Free-model settings, ComfyUI workflows, desktop-pet config, market state',
-    items: settingsFiles.map((x) => ({ id: x.id, label: x.id })) })
+    items: settingsFiles.map((x) => ({ id: x.id, label: x.id, _src: x.src })) })
 
   // MCP 连接器配置
   const mcpConnectorFile = join(dshHome, 'storages', 'mcp_connector.json')
   if (existsSync(mcpConnectorFile)) {
     groups.push({ id: 'mcp-connectors', titleZh: 'MCP 连接器', titleEn: 'MCP Connectors',
       descZh: '已连接的 MCP 连接器配置（含 OAuth 授权、API Key 等）', descEn: 'Connected MCP connector configurations (OAuth grants, API keys, etc.)',
-      items: [{ id: 'mcp_connector.json', label: 'mcp_connector.json', excludable: false }] })
+      items: [{ id: 'mcp_connector.json', label: 'mcp_connector.json', excludable: false, _src: mcpConnectorFile }] })
   }
 
   // 0.4.51 连接器账号凭据：文件存在才显示；含明文 token，只同步到用户自己的私有配置仓库。
@@ -3823,8 +3997,8 @@ function collectScopeGroups(dshHome, appRoot) {
     }
   }
   const connectorAccountItems = [
-    ...traeFiles.map((n) => ({ id: n, label: n, excludable: false })),
-    ...workbuddyFiles.map((n) => ({ id: join('workbuddy-vault', n), label: join('workbuddy-vault', n), excludable: false })),
+    ...traeFiles.map((n) => ({ id: n, label: n, excludable: false, _src: join(dshHome, n) })),
+    ...workbuddyFiles.map((n) => ({ id: join('workbuddy-vault', n), label: join('workbuddy-vault', n), excludable: false, _src: join(workbuddyVault, n) })),
   ]
   if (connectorAccountItems.length > 0) {
     groups.push({ id: 'connector-accounts', titleZh: '连接器账号', titleEn: 'Connector accounts',
@@ -3837,12 +4011,23 @@ function collectScopeGroups(dshHome, appRoot) {
   const mnemonCount = mnemonDir && existsSync(mnemonDir) ? countEntries(mnemonDir) : 0
   groups.push({ id: 'mnemon', titleZh: '记忆数据', titleEn: 'Memory data',
     descZh: '记忆插件的数据目录（mnemon）。同步时路径按占位符替换，跨机路径会自动换成本机路径，内容不缺。', descEn: 'Memory-plugin data folder (mnemon). Paths are synced by placeholder replacement; cross-machine paths are automatically rewritten to local machine paths, with no missing content.',
-    items: mnemonDir && existsSync(mnemonDir) ? [{ id: 'mnemon', label: `mnemon（${mnemonCount} 项）`, excludable: true }] : [] })
+    items: mnemonDir && existsSync(mnemonDir) ? [{ id: 'mnemon', label: `mnemon（${mnemonCount} 项）`, excludable: true, _src: mnemonDir }] : [] })
 
   const localPlugins = listLocalPlugins(dshHome)
+  // link: 依赖的目录名 → 本机绝对路径（量大小要用真实目标，不是 zip）
+  const localPluginSrc = {}
+  try {
+    const pkg = readJson(join(resolveProfileDir(dshHome), 'package.json'))
+    for (const [name, spec] of Object.entries((pkg && pkg.dependencies) || {})) {
+      if (typeof spec !== 'string' || !spec.startsWith('link:')) continue
+      const target = spec.slice(5).replace(/\//g, '\\').replace(/\\+$/, '')
+      const leaf = target.split('\\').filter(Boolean).pop() || name
+      localPluginSrc[leaf] = target
+    }
+  } catch { }
   groups.push({ id: 'local-plugins', titleZh: '本地源码插件包', titleEn: 'Local plugin packages',
     descZh: 'link 进 profile 的本地插件，打包成 zip 随配置走', descEn: 'link:-mounted local plugins, packaged as zip and carried with the config',
-    items: localPlugins.map((n) => ({ id: n, label: n })) })
+    items: localPlugins.map((n) => ({ id: n, label: n, _src: localPluginSrc[n] || '' })) })
 
   // 0.3.51 起：插件自己写的配置/数据（<DshHome> 一级目录）与用户自选的额外路径
   // 规则在 config-sync-extra.json 里，默认全勾；已被上面几组覆盖的目录不进这一组（避免仓库出现两份）
@@ -3855,23 +4040,37 @@ function collectScopeGroups(dshHome, appRoot) {
       const size = humanBytes(s.bytes)
       const label = s.files === 0
         ? `${s.id} · 0 files`
-        : `${s.id} · ${s.capped ? '4000+' : s.files} files · ${size}`
-      return { id: s.id, label, files: s.files, bytes: s.bytes, skipped: s.skipped }
+        : `${s.id} · ${s.files} files · ${size}`
+      return { id: s.id, label, files: s.files, bytes: s.bytes, skipped: s.skipped, capped: s.capped === true }
     }) })
 
   groups.push({ id: 'extra', titleZh: '额外路径', titleEn: 'Extra paths',
     descZh: '你自己指定要跟着配置走的文件或目录（存在 config-sync-extra.json）', descEn: 'Files or folders you add yourself (kept in config-sync-extra.json)',
     enabledOff: extraCfg.extra.enabled === false,
-    items: (extraCfg.extra.paths || []).map((p) => ({ id: p.id, label: `${p.label || p.id}  ${p.src}` })) })
+    items: (extraCfg.extra.paths || []).map((p) => ({ id: p.id, label: `${p.label || p.id}  ${p.src}`, _src: p.src })) })
 
   const workspaces = listWorkspaceEntries(dshHome)
   groups.push({ id: 'workspace', titleZh: '工作区资料', titleEn: 'Workspace files',
     descZh: '登记过的工作区里的资料（>100MB 与模型权重本来就不同步）', descEn: 'Files inside registered workspaces (big files and model weights are never synced)', required: true,
-    items: workspaces.map((w) => ({ id: w.id, label: w.title })) })
+    items: workspaces.map((w) => ({ id: w.id, label: w.title, _src: w.path })) })
 
   groups.push({ id: 'conversations', titleZh: '会话记录', titleEn: 'Conversations',
     descZh: '每个工作区的对话、附件与缓存（按工作区勾选）', descEn: 'Chats, attachments and caches per workspace', required: true,
-    items: workspaces.map((w) => ({ id: w.id, label: w.title })) })
+    items: workspaces.map((w) => ({ id: w.id, label: w.title, _src: join(dshHome, 'sessions', sessionDirName(w.path)) })) })
+
+  // 统计每个 item / group 的真实磁盘大小。plugin-data 已有 bytes（countSlotFiles 算过），跳过重算。
+  for (const g of groups) {
+    for (const it of g.items) {
+      if (typeof it.bytes === 'number' && it.bytes >= 0) continue
+      const m = it._src ? measurePathBytesFast(it._src) : { bytes: 0, files: 0, capped: false }
+      it.bytes = m.bytes
+      it.files = m.files
+      it.capped = m.capped === true
+    }
+    g.bytes = g.items.reduce((s, it) => s + (it.bytes || 0), 0)
+    g.files = g.items.reduce((s, it) => s + (it.files || 0), 0)
+    g.capped = g.items.some((it) => it.capped === true)
+  }
 
   const scope = readScope(dshHome)
   for (const g of groups) {
@@ -3889,17 +4088,23 @@ async function handleScope(req, res, config) {
     if (req.method === 'GET') {
       const appRoot = resolveAppRoot(config?.appRoot) || ''
       const { scope, groups } = collectScopeGroups(dshHome, appRoot)
+      const totalBytes = groups.reduce((s, g) => s + (g.bytes || 0), 0)
       sendJson(res, 200, {
         ok: true,
         deleteCloud: scope.deleteCloud === true,
         path: scopePath(dshHome),
+        totalBytes,
         groups: groups.map((g) => ({
           id: g.id,
           title: t(g.titleZh, g.titleEn),
           desc: t(g.descZh, g.descEn),
           enabled: g.enabled,
           required: g.required === true,
-          items: g.items.map((it) => ({ id: it.id, label: it.label, enabled: it.enabled, excludable: it.excludable !== false })),
+          bytes: g.bytes || 0,
+          files: g.files || 0,
+          capped: g.capped === true,
+          items: g.items.map((it) => ({ id: it.id, label: it.label, enabled: it.enabled, excludable: it.excludable !== false,
+            bytes: it.bytes || 0, files: it.files || 0, capped: it.capped === true })),
         })),
       })
       return

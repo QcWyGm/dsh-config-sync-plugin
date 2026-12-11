@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.61** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.63** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.62 补齐 #4 的真根因：建链不读内容，可读性探测必须前置（本次更新）
+### 0.4.63 徽标误报、推送失败后清史、同步大小显示、面板提速（本次更新）
+
+1. **修复推送后徽标仍误报「有会话修改未推送」**：待推送扫描原来对镜像文件（twin）跳过了「指纹与基线一致」的豁免，而 DSH 宿主会重写会话 projcache / session-index **以及镜像文件**的时间戳；字节没变时因没走指纹比对被误判为待推送，需要二次推送才显示一致。现在无论是否镜像文件，只要当前指纹与上次同步基线一致就豁免，一次推送即显示一致。
+2. **清理 git 历史：高级开关默认开，推送失败后才清史**：新增高级开关 `safety.cleanupGitHistoryOnPushFailure`（默认开、随同步）。日常先正常推送保证速度；仅当配额超限 / 文件超限 / pre-receive 拒收 / 历史大文件导致推送失败时，才自动 `checkout --orphan` 快照 → 清历史 → `gc --aggressive` → force push 重试。网络失败与远端领先（non-fast-forward）不触发。
+3. **「同步内容」卡显示各项大小与顶部总量**：每组每项、卡片顶部都显示体积；改用 robocopy 原生 `/BYTES` 统计拿到完整体积（不再是 `199MB+` 截断），并套用同步排除规则，只显示实际会同步的体积；同时修正会话记录与工作区资料体积交叉重复的问题。
+4. **面板加载提速**：工作区范围检测、问题反馈（GitHub API）改为浏览器空闲后再拉，status 增加 5 秒短缓存去重，首屏不再被同步阻塞卡住。
+5. **发行包瘦身（方案A）**：去掉 `runtime\tools\` 下 4 个与 `tools\` 重复的 mjs 与 `.bak` 垃圾，tgz 更小，运行时零影响。
+
+### 0.4.62 补齐 #4 的真根因：建链不读内容，可读性探测必须前置
 
 0.4.61 给 #4 加的「单文件降级」其实进不去：`New-Item -ItemType HardLink` 只建目录项、**不打开文件数据**，被 `FileShare.None` 独占的文件（正在写的日志、正在下载的 `.part`、SQLite 的 `-wal` / `-shm`）建链照样成功，所以 `catch` 分支永远不触发，等 `tar` 去读内容才报 `Couldn't open ...: Permission denied`，整个包 `exit=1`，整槽退回逐文件同步——现象与 0.4.61 之前一样。
 

@@ -191,6 +191,56 @@ function Get-BranchUpstream {
   return [pscustomobject]@{ Branch = $b; Upstream = $up }
 }
 
+# 0.4.62：清史链专用——和 Get-GitText 一样经 cmd 转发避开 EAP=Stop 的 stderr 中断，
+# 但保留 2>&1 输出（Gitee 的配额/拒绝文本走 stderr，丢掉就定位不到失败原因）。
+function Invoke-GitCapture([string]$ArgLine) {
+  $cmdLine = '"' + $git + '" -C "' + $RepoRoot + '" ' + $ArgLine + ' 2>&1'
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  $raw = & "$env:ComSpec" /c $cmdLine 2>&1
+  $code = $LASTEXITCODE
+  $ErrorActionPreference = $eap
+  return [pscustomobject]@{ Text = (@($raw) -join "`n"); Code = $code }
+}
+
+# 0.4.62：推送被远端拒收后，重建 orphan 单根快照并强制推送，把历史压到 HEAD-only 体积。
+# 只在开关 safety.cleanupGitHistoryOnPushFailure 打开时由 push 失败分支调用。
+# 返回 $true/$false，不在这里 Die——失败时交调用方按原始原因继续报告。
+function Invoke-GitHistoryCleanup([string]$BranchName) {
+  Say ""
+  Say "== 推送被拒：清理 git 历史后重试（仅保留当前快照）=="
+  $b = $BranchName
+  if (-not $b -or $b -eq 'HEAD') { $b = 'main' }
+  $tmpBranch = 'dsh-cleanup-' + (Get-Date -Format 'yyyyMMddHHmmss')
+  try {
+    $c1 = Invoke-GitCapture ('checkout --orphan ' + $tmpBranch)
+    if ($c1.Code -ne 0) { Warn ('建立 orphan 分支失败：' + $c1.Text.Trim()); return $false }
+    $c2 = Invoke-GitCapture 'add -A'
+    if ($c2.Code -ne 0) { Warn ('暂存快照失败：' + $c2.Text.Trim()); return $false }
+    $c3 = Invoke-GitCapture 'commit -m "chore: reset history to current snapshot"'
+    if ($c3.Code -ne 0) { Warn ('提交快照失败：' + $c3.Text.Trim()); return $false }
+    $c4 = Invoke-GitCapture ('branch -M ' + $b)
+    if ($c4.Code -ne 0) { Warn ('重置分支名失败：' + $c4.Text.Trim()); return $false }
+    $null = Invoke-GitCapture 'reflog expire --expire=now --all'
+    $null = Invoke-GitCapture 'gc --aggressive --prune=now'
+    $co = Invoke-GitCapture 'count-objects -vH'
+    $sp = @($co.Text -split "`n" | Where-Object { $_ -match 'size-pack' })
+    if ($sp.Count -gt 0) { Say ('  本地 ' + $sp[0].Trim()) }
+    $c7 = Invoke-GitCapture ('push --force origin ' + $b)
+    if ($c7.Code -ne 0) {
+      Warn ('清理历史后强制推送仍失败：' + $c7.Text.Trim())
+      Warn '  远端可能仍有旧对象占用配额（Gitee pre-receive 死锁），需到仓库设置页触发 GC 或清空重推。'
+      return $false
+    }
+    $newHead = (Get-GitText 'rev-parse --short HEAD').Text
+    Ok ("历史已清理并强制推送（新根提交 {0}）" -f $newHead)
+    return $true
+  } catch {
+    Warn ('清理 git 历史时出错：' + $_.Exception.Message + '。本地可能已切到 orphan 分支，请用 git 检查后重试。')
+    return $false
+  }
+}
+
 # 记下「上次与本仓库同步成功」的时刻，只写本机、不入库。
 # 面板的「本机待推送」靠它当分水岭：会话/工作区资料写了新东西、但还没 capture 进仓库时，
 # git status 是干净的，只看 git 会显示"一致"，把"本机有新内容没推"这件事藏起来。
@@ -1112,6 +1162,21 @@ if ($Action -eq 'push') {
     # 0.4.19：普通推送被拒（远端领先/分支保护）单独分类——双机竞态下最常见的失败，
     # 旧版落进兜底「既不是文件超限也不是已知网络特征」，排查体验差。
     $nonFastForwardHit = [bool]($pushOut -match 'non-fast-forward|fetch first|\[rejected\]')
+
+    # 0.4.62：推送失败后再清史（保速）。仅当失败原因是「远端拒收」类（配额超限 / 文件超限 /
+    # pre-receive 拒绝）时，且高级开关 safety.cleanupGitHistoryOnPushFailure 打开，才重建 orphan
+    # 单根快照并 force push 重试。网络失败、远端领先（竞态）不触发——改写历史对它们无意义。
+    # 清史成功即正常收尾；失败则不在这里 Die，继续走下面针对原始失败原因的详细报告。
+    $cleanupWorthTrying = ($quotaHit -or $rejectedHit -or $remoteOversized.Count -gt 0 -or $histTooLarge.Count -gt 0) -and (-not $networkHit) -and (-not $nonFastForwardHit)
+    if ($cleanupWorthTrying -and (Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure')) {
+      if (Invoke-GitHistoryCleanup $branch) {
+        Ok "已推送：$(& $git -C $RepoRoot log -1 --oneline)"
+        Write-SyncState 'push'
+        Say "另一台机器执行：pwsh -File sync.ps1 pull"
+        return
+      }
+      Warn '清史重试未成功，下面按推送失败的原始原因继续报告。'
+    }
 
     if ($remoteOversized.Count -gt 0 -or $histTooLarge.Count -gt 0) {
       # 有具体文件名（远端报的）或历史预检命中：这是「文件超限」，不是网络

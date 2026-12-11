@@ -1059,6 +1059,14 @@ console.log('== selftest.mnemonGuard：坏 JSON 不扩散 / repair 备份恢复 
     check('0.4.57 schema mnemon.validateJson 默认开', !!tMn && tMn.default === true, tMn && String(tMn.default))
     check('0.4.57 schema sessions.autoHideCapture 默认开', !!tAh && tAh.default === true, tAh && String(tAh.default))
     check('0.4.57 schema sessions.smArchiveAlign 默认关', !!tSm && tSm.default === false, tSm && String(tSm.default))
+    // 0.4.62：清史开关契约——schema 默认开且跨机同步；common 默认值表 $true；sync.ps1 失败分支接入
+    const tCl = findToggle(schema, 'safety.cleanupGitHistoryOnPushFailure')
+    check('0.4.62 schema 含清史开关且默认开', !!tCl && tCl.default === true, tCl && String(tCl.default))
+    check('0.4.62 清史开关 sync=true（随同步到另一台机器）', !!tCl && tCl.sync === true, tCl && String(tCl.sync))
+    check('0.4.62 common 默认值表含清史开关且默认开', /'safety\.cleanupGitHistoryOnPushFailure'\s*=\s*\$true/.test(commonSrc))
+    const sync62 = readSrc('runtime/sync.ps1')
+    check('0.4.62 sync.ps1 含清史函数与开关判据', sync62.includes('Invoke-GitHistoryCleanup') && sync62.includes("Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure'"))
+    check('0.4.62 清史仅在推送失败分支触发', sync62.includes('$cleanupWorthTrying') && sync62.indexOf('$cleanupWorthTrying') > sync62.indexOf('if ($pushCode -ne 0)'))
   }
 
   // --- 运行时夹具：repair-mnemon-ledger.mjs 临时目录 dry-run / apply / restore ---

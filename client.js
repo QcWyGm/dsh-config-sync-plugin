@@ -573,6 +573,11 @@ window.__ModuleLoader__.load({
 
     function badJson(res) { return new Error(M(`${res.status} 返回非 JSON`, `${res.status} returned non-JSON`)) }
 
+    // 0.4.63 提速：status 首屏会被 useSync / auto-check / 启动 toast 各拉一次（每次约 1.1s）。
+    // 这里做一个 5 秒短缓存，让「启动 toast」直接复用面板首帧已经拿到的结果，少一次重复往返。
+    // refresh() 仍走裸 callStatus() 强制刷新，不受缓存影响，保证点按钮后的数据是最新的。
+    let statusSnap = { at: 0, data: null }
+
     /** 单次 status 请求：15 秒超时（后端正常应在 2 秒内答完，超时基本就是后端卡住了）。 */
     async function statusOnce() {
       const controller = typeof AbortController === 'function' ? new AbortController() : null
@@ -588,6 +593,8 @@ window.__ModuleLoader__.load({
         let body
         try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
         if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
+        // 0.4.63：写 5 秒短缓存，供启动 toast 复用（见 callStatusCached）；refresh 强制刷新不受影响。
+        statusSnap = { at: Date.now(), data: body }
         return body
       } finally {
         if (timer) clearTimeout(timer)
@@ -2391,13 +2398,22 @@ window.__ModuleLoader__.load({
         setBusy(true)
         try {
           const r = await callScope()
-          setState({ deleteCloud: r.deleteCloud === true, path: r.path || '', groups: r.groups || [] })
+          setState({ deleteCloud: r.deleteCloud === true, path: r.path || '', totalBytes: r.totalBytes, groups: r.groups || [] })
           setErr('')
         } catch (e) {
           setErr(String((e && e.message) || e))
         } finally { setBusy(false) }
       }
-      react.useEffect(() => { load() }, [])
+      // 0.4.63 提速：scope 走 robocopy 全盘统计（冷启动 4.2~4.6s），且是服务端同步阻塞，
+      // 首屏立即拉会拖慢整页可见时间。改为浏览器空闲后再拉，让状态行/工具栏/开关先出现；
+      // 用户若手动点卡片内的重新检测，仍走 load() 立即刷新。
+      react.useEffect(() => {
+        let alive = true
+        const run = () => { if (alive) load() }
+        const ric = typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback : null
+        const id = ric ? ric(run, { timeout: 2000 }) : setTimeout(run, 1200)
+        return () => { alive = false; if (ric && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(id); else clearTimeout(id) }
+      }, [])
 
       const save = async (next) => {
         setBusy(true); setErr(''); setMsg('')
@@ -2462,12 +2478,26 @@ window.__ModuleLoader__.load({
         )
       }
 
+      const fmtSize = (n) => {
+        const v = Number(n) || 0
+        if (v >= 1073741824) return `${(v / 1073741824).toFixed(2)} GB`
+        if (v >= 1048576) return `${(v / 1048576).toFixed(1)} MB`
+        if (v >= 1024) return `${(v / 1024).toFixed(1)} KB`
+        return `${v} B`
+      }
       const total = state.groups.reduce((n, g) => n + (g.items || []).length, 0)
       const checked = state.groups.reduce((n, g) => (g.enabled === false ? n : n + (g.items || []).filter((i) => i.enabled !== false).length), 0)
+      // 后端可能已给 totalBytes；兼容旧后端时前端自己 sum
+      const totalBytes = typeof state.totalBytes === 'number'
+        ? state.totalBytes
+        : state.groups.reduce((n, g) => n + (g.bytes || 0), 0)
 
       return h('div', { className: 'cs-card', style: S.card },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
           h('div', { style: S.cardTitle }, M('同步内容', 'Sync content')),
+          totalBytes > 0
+            ? h('span', { style: S.chip }, M(`共 ${fmtSize(totalBytes)}`, `Total ${fmtSize(totalBytes)}`))
+            : null,
           h('div', { style: { ...S.hint, flex: 1, minWidth: '160px' } },
             editing
               ? M(`改完点「保存」才生效（当前 ${checked}/${total} 项参与同步）`, `Click Save to apply (${checked}/${total} items currently active)`)
@@ -2541,7 +2571,9 @@ window.__ModuleLoader__.load({
                         : g.desc)
                     : null,
                 ),
-                h('span', { style: S.hint }, items.length ? `${items.length - excluded}/${items.length}` : M('无明细', 'no items')),
+                h('span', { style: { ...S.hint, flexShrink: 0, whiteSpace: 'nowrap' } },
+                  (items.length ? `${items.length - excluded}/${items.length}` : M('无明细', 'no items'))
+                  + ((g.bytes || 0) > 0 ? ` · ${fmtSize(g.bytes)}${g.capped ? '+' : ''}` : '')),
               ),
               expanded
                 ? h('div', {
@@ -2564,7 +2596,16 @@ window.__ModuleLoader__.load({
                         : (editing ? '' : M('只读：先点「修改」', 'Read-only: click Edit first')),
                       onChange: () => toggleItem(g.id, i.id), style: { flexShrink: 0 },
                     }),
-                    h('span', { style: { wordBreak: 'break-all' } }, i.label),
+                    h('span', { style: { wordBreak: 'break-all', flex: 1, minWidth: 0 } }, i.label),
+                    (i.bytes || 0) > 0
+                      ? h('span', {
+                        style: {
+                          flexShrink: 0, whiteSpace: 'nowrap', marginLeft: 'auto',
+                          fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)',
+                        },
+                        title: i.capped ? M('文件数过多，大小为估算值', 'Estimated: too many files') : undefined,
+                      }, `${fmtSize(i.bytes)}${i.capped ? '+' : ''}`)
+                      : null,
                   )),
                 )
                 : null,
@@ -4391,7 +4432,15 @@ window.__ModuleLoader__.load({
           setErr(String((e && e.message) || e))
         } finally { setBusy(false) }
       }
-      react.useEffect(() => { load() }, [])
+      // 0.4.63 提速：问题反馈首屏就打 GitHub API（实测冷 1.4~3.7s），卡片在页面最底部，
+      // 改为浏览器空闲后再拉，让首屏状态/开关先出来；用户手动操作仍走 load() 立即刷新。
+      react.useEffect(() => {
+        let alive = true
+        const run = () => { if (alive) load() }
+        const ric = typeof window.requestIdleCallback === 'function' ? window.requestIdleCallback : null
+        const id = ric ? ric(run, { timeout: 3000 }) : setTimeout(run, 1800)
+        return () => { alive = false; if (ric && typeof window.cancelIdleCallback === 'function') window.cancelIdleCallback(id); else clearTimeout(id) }
+      }, [])
 
       const submit = async () => {
         setBusy(true); setErr(''); setMsg('')
@@ -4772,9 +4821,15 @@ window.__ModuleLoader__.load({
 
     async function announceLastResult() {
       try {
-        const res = await fetch('/config-sync/status', { cache: 'no-store', credentials: 'same-origin' })
-        if (!res.ok) return
-        const data = await res.json()
+        // 0.4.63：面板首帧已拉过 status 并写进 5 秒缓存，直接复用，省一次约 1.1s 往返；
+        // 只有缓存不新鲜（面板没挂载/路由刚起）时才自己拉一次。
+        let data = null
+        if (statusSnap.data && Date.now() - statusSnap.at < 5000) data = statusSnap.data
+        else {
+          const res = await fetch('/config-sync/status', { cache: 'no-store', credentials: 'same-origin' })
+          if (!res.ok) return
+          data = await res.json()
+        }
         const text = takeFreshResult(data && data.auto && data.auto.lastResult)
         if (text) showResultToast(text)
       } catch { /* 插件路由还没起好就静默跳过，面板里仍会显示同一结果 */ }

@@ -1275,6 +1275,8 @@ $SyncToggleDefaults = [ordered]@{
   'safety.conflictBackupHash'     = $true
   'safety.fingerprintFull'        = $true
   'safety.localPendingFullScan'   = $true
+  # 0.4.62：推送被远端拒收（配额/文件超限/pre-receive）后才清 history 重试；默认开，正常推送不受影响
+  'safety.cleanupGitHistoryOnPushFailure' = $true
   'selftest.endToEnd'             = $true
   'selftest.isolatedHome'         = $true
   'selftest.repoAutoDetect'       = $true
