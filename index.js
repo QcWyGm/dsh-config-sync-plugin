@@ -4183,6 +4183,52 @@ function writeConflicts(dshHome, obj) {
 }
 
 /**
+ * 分叉处理辅助（面板「同步冲突」卡的处理按钮）：只动 git 引用与冲突清单 JSON，
+ * 不排队 watcher、不关 DSH。处理前把 HEAD 与 .git 关键引用复制到 <DshHome>\backups\divergence-<stamp>。
+ */
+function divergenceStamp() {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`
+}
+
+function safeDivergenceBranch(raw) {
+  const b = String(raw || '').trim()
+  if (!/^[A-Za-z0-9._\/-]+$/.test(b) || b.includes('..') || b.startsWith('/') || b.includes('//')) {
+    throw new Error(t('分支名不合法（只允许字母数字与 . _ / -）', 'Invalid branch name (letters, digits, . _ / - only)'))
+  }
+  return b
+}
+
+async function backupDivergenceState(dshHome, repo, branch, env) {
+  const dir = join(dshHome, 'backups', `divergence-${divergenceStamp()}`)
+  mkdirSync(dir, { recursive: true })
+  const head = await runGit(['-C', repo, 'rev-parse', 'HEAD'], env, 10000)
+  const headText = head.ok ? head.out.trim() : '(rev-parse HEAD 失败)'
+  writeFileSync(join(dir, 'head-before.txt'), headText + '\n', 'utf8')
+  writeFileSync(join(dir, '说明.txt'), [
+    '分叉处理前的本机 git 状态备份。',
+    `仓库：${repo}`,
+    `分支：${branch}`,
+    `HEAD：${headText}`,
+    'head-before.txt 记录处理前的 HEAD；如需回滚，用 git reset --hard <HEAD>。',
+    '同目录复制了 .git 的 HEAD / config / packed-refs / refs/heads/<branch>（存在时）。',
+  ].join('\n') + '\n', 'utf8')
+  const gitDir = join(repo, '.git')
+  for (const rel of ['HEAD', 'config', 'packed-refs', join('refs', 'heads', branch)]) {
+    const src = join(gitDir, rel)
+    try {
+      if (isFile(src)) writeFileSync(join(dir, rel.replace(/[\\/]/g, '__')), readFileSync(src))
+    } catch { }
+  }
+  return dir
+}
+
+function clearConflictList(dshHome) {
+  try { unlinkSync(conflictPath(dshHome)) } catch { }
+}
+
+/**
  * 「插件数据 / 额外路径」规则：<DshHome>\config-sync-extra.json。
  * GET 返回当前规则 + 默认名单（面板用来做「恢复默认」）；
  * POST 覆盖保存：排除名单要可改（用户删一条就真不排除），单文件上限卡在 100MB（GitHub 硬限）。
@@ -4862,6 +4908,64 @@ async function handleAuto(req, res, config) {
       return
     }
 
+    /**
+     * 0.4.59-hotfix：分叉处理按钮（面板「同步冲突」卡）。
+     * POST /config-sync/auto { action:'divergence-log', repo?, branch? } → { ok:true, log }
+     * 直接在仓库跑 git log --graph（只读），不走 watcher、不关 DSH。
+     */
+    if (action === 'divergence-log') {
+      const logRepo = String(body.repo || '').trim() || repo
+      if (!logRepo) throw new Error(t('没有可查看的仓库目录', 'No repo directory to inspect'))
+      const r = await runGit(['-C', logRepo, 'log', '--oneline', '--graph', '--decorate', '--all', '-20'], gitProbeEnv(settings), 20000)
+      if (!r.ok) throw new Error(t(`读取分叉日志失败：${r.out || 'git log 返回非零'}`, `Failed to read divergence log: ${r.out || 'git log returned non-zero'}`))
+      sendJson(res, 200, { ok: true, action, repo: logRepo, log: r.out })
+      return
+    }
+
+    /**
+     * 0.4.59-hotfix：rebase+push / reset+pull 两个处理按钮。
+     * POST /config-sync/auto { action:'resolve-divergence', strategy:'rebase-push'|'reset-pull', repo?, branch? }
+     * 成功后清掉 sync-conflicts.json，返回 next:'pull-now'；前端按钮再触发 actNow('pull-now') 排队拉取，
+     * 后端不在这里关 DSH。失败（rebase 冲突 / push 被拒）返回 400 + conflict:true（仅 rebase 冲突）。
+     */
+    if (action === 'resolve-divergence') {
+      const strategy = String(body.strategy || '')
+      if (strategy !== 'rebase-push' && strategy !== 'reset-pull') {
+        throw new Error(t('strategy 只能是 rebase-push / reset-pull', 'strategy must be rebase-push or reset-pull'))
+      }
+      const targetRepo = String(body.repo || '').trim() || repo
+      if (!targetRepo) throw new Error(t('还没有配置仓库目录', 'Repo directory is not configured'))
+      const saved = readConflicts(dshHome)
+      const branch = safeDivergenceBranch(body.branch || (saved && saved.divergence && saved.divergence.branch) || 'main')
+      const env = gitProbeEnv(settings)
+      const backupDir = await backupDivergenceState(dshHome, targetRepo, branch, env)
+
+      const fetch = await runGit(['-C', targetRepo, 'fetch', 'origin', '--prune'], env, 30000)
+      if (!fetch.ok) throw new Error(t(`git fetch 失败：${fetch.out || '非零退出'}（备份留在 ${backupDir}）`, `git fetch failed: ${fetch.out || 'non-zero exit'} (backup: ${backupDir})`))
+
+      if (strategy === 'rebase-push') {
+        const rebase = await runGit(['-C', targetRepo, 'rebase', `origin/${branch}`], env, 30000)
+        if (!rebase.ok) {
+          await runGit(['-C', targetRepo, 'rebase', '--abort'], env, 10000)
+          sendJson(res, 400, {
+            ok: false,
+            conflict: true,
+            error: t(`rebase 有冲突，请手动解决（备份：${backupDir}）。已执行 git rebase --abort，本机未进入 rebase 状态。`, `Rebase conflicts; resolve manually (backup: ${backupDir}). git rebase --abort was run; no rebase is in progress.`),
+          })
+          return
+        }
+        const push = await runGit(['-C', targetRepo, 'push', 'origin', branch], env, 30000)
+        if (!push.ok) throw new Error(t(`rebase 后推送被拒：${push.out || '非零退出'}（备份：${backupDir}）`, `Push after rebase rejected: ${push.out || 'non-zero exit'} (backup: ${backupDir})`))
+      } else {
+        const reset = await runGit(['-C', targetRepo, 'reset', '--hard', `origin/${branch}`], env, 30000)
+        if (!reset.ok) throw new Error(t(`git reset --hard 失败：${reset.out || '非零退出'}（备份：${backupDir}）`, `git reset --hard failed: ${reset.out || 'non-zero exit'} (backup: ${backupDir})`))
+      }
+
+      clearConflictList(dshHome)
+      sendJson(res, 200, { ok: true, action, strategy, branch, repo: targetRepo, backupDir, conflictsCleared: true, next: 'pull-now' })
+      return
+    }
+
     if (action === 'pull-now' || action === 'push-now') {
       const mode = action === 'pull-now' ? 'pull' : 'push'
       // 推送的门禁：真仓库直接推；本机还是空的，只有「云端确实没有文件」才能推 —— 那次推送就是初始化推送。
@@ -4898,7 +5002,7 @@ async function handleAuto(req, res, config) {
       return
     }
 
-    throw new Error(t('action 只能是 check / pull-now / push-now / restore-preview / restore-now / cancel', 'action must be check / pull-now / push-now / restore-preview / restore-now / cancel'))
+    throw new Error(t('action 只能是 check / pull-now / push-now / restore-preview / restore-now / divergence-log / resolve-divergence / cancel', 'action must be check / pull-now / push-now / restore-preview / restore-now / divergence-log / resolve-divergence / cancel'))
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }

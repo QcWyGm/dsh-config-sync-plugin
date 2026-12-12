@@ -681,7 +681,7 @@ window.__ModuleLoader__.load({
       return body
     }
 
-    /** 自动同步接口：check / pull-now / push-now / cancel。 */
+    /** 自动同步接口：check / pull-now / push-now / divergence-log / resolve-divergence / cancel。 */
     async function callAuto(payload) {
       const res = await fetch('/config-sync/auto', {
         method: 'POST',
@@ -1579,6 +1579,8 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = react.useState(false)
       const [err, setErr] = react.useState('')
       const [msg, setMsg] = react.useState('')
+      const [divLog, setDivLog] = react.useState('')
+      const [divLogOpen, setDivLogOpen] = react.useState(false)
 
       const load = async () => {
         setBusy(true); setErr('')
@@ -1639,6 +1641,37 @@ window.__ModuleLoader__.load({
         try {
           await callConflict({ action: 'reset' })
           setState({ exists: false })
+          if (typeof props.onSaved === 'function') props.onSaved()
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
+      }
+
+      const divergenceBranch = () => String((state.divergence && state.divergence.branch) || 'main')
+      const divergenceRepo = () => String(state.repo || '')
+
+      const showDivergenceLog = async () => {
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          const r = await callAuto({ action: 'divergence-log', repo: divergenceRepo() })
+          setDivLog(String(r.log || ''))
+          setDivLogOpen(true)
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
+      }
+
+      const resolveDivergence = async (strategy) => {
+        const confirmText = strategy === 'rebase-push'
+          ? M('确认保留本机提交？\n\n会把本机分叉提交 rebase 到云端分支之上，再推送到云端；云端历史以 rebase 后的结果为准。处理前会把当前 HEAD 与 .git 关键引用备份到 divergence-* 目录。', 'Keep local commits?\n\nYour forked commits will be rebased onto the cloud branch, then pushed; the cloud history becomes the rebased result. Current HEAD and key git refs are backed up to a divergence-* folder first.')
+          : M('确认丢弃本机提交？\n\n会执行 git reset --hard origin/<branch>，本机分叉提交将被丢弃（处理前已备份 HEAD 与 .git 关键引用到 divergence-* 目录）。此操作不可撤销。', 'Discard local commits?\n\nThis runs git reset --hard origin/<branch>; your forked commits will be dropped (HEAD and key git refs are backed up to a divergence-* folder first). This cannot be undone.')
+        const ok = (typeof window.confirm === 'function') ? window.confirm(confirmText) : true
+        if (!ok) return
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          const r = await callAuto({ action: 'resolve-divergence', strategy, branch: divergenceBranch(), repo: divergenceRepo() })
+          setMsg(M(
+            `分叉已处理（${strategy}），备份：${r.backupDir || '?'}。正在排队「立即拉取」…`,
+            `Divergence resolved (${strategy}), backup: ${r.backupDir || '?'}. Queueing "Pull now"…`,
+          ))
+          setState({ ...state, exists: false })
+          try { await callAuto({ action: 'pull-now' }) } catch (pullErr) { setErr(String((pullErr && pullErr.message) || pullErr)) }
           if (typeof props.onSaved === 'function') props.onSaved()
         } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
       }
@@ -1733,13 +1766,28 @@ window.__ModuleLoader__.load({
           h('div', { style: { flex: 1 } }, null),
           h('button', { type: 'button', style: S.btn, disabled: busy, onClick: load }, busy ? M('刷新中…', 'Refreshing…') : M('刷新', 'Refresh')),
         ),
-        state.divergence ? h(
-          'div',
-          { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)', whiteSpace: 'pre-wrap' } },
-          M(
-            '⚠ 本地有提交导致分支分叉（本地领先 ' + state.divergence.localAhead + '、云端领先 ' + state.divergence.remoteAhead + '），无法快进。逐项选「用本机/用云端」解决不了分叉，请先执行下面任一条处理方式，再点「立即拉取」：\n' + String(state.divergence.steps || '').split('<repo>').join(state.repo || '仓库路径'),
-            '⚠ Branches diverged by local commits (local ahead ' + state.divergence.localAhead + ', cloud ahead ' + state.divergence.remoteAhead + '); fast-forward blocked. Per-file choices cannot fix this. Run one step below, then click Pull now:\n' + String(state.divergence.steps || '').split('<repo>').join(state.repo || 'repo path')
-          )
+        state.divergence ? h('div', { style: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' } },
+          h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)', whiteSpace: 'pre-wrap' } },
+            M(
+              '⚠ 本地有提交导致分支分叉（本地领先 ' + state.divergence.localAhead + '、云端领先 ' + state.divergence.remoteAhead + '），无法快进。逐项选「用本机/用云端」解决不了分叉，请选下面一种处理方式；处理完会自动排队「立即拉取」：',
+              '⚠ Branches diverged by local commits (local ahead ' + state.divergence.localAhead + ', cloud ahead ' + state.divergence.remoteAhead + '); fast-forward blocked. Per-file choices cannot fix this. Pick one handling option below; "Pull now" is queued automatically afterwards:',
+            )),
+          h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: showDivergenceLog }, busy ? M('读取中…', 'Loading…') : M('① 查看分叉 git log', '① View divergence git log')),
+            h('button', { type: 'button', style: S.btnPrimary, disabled: busy, onClick: () => resolveDivergence('rebase-push') }, M('② 保留本机提交（rebase→推送）', '② Keep local commits (rebase → push)')),
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => resolveDivergence('reset-pull') }, M('③ 丢弃本机提交（reset→拉取）', '③ Discard local commits (reset → pull)')),
+          ),
+          divLogOpen ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px' } },
+              h('span', { style: S.hint }, M('最近 20 条提交图：', 'Last 20 commits (graph):')),
+              h('button', { type: 'button', style: S.btn, onClick: () => setDivLogOpen(false) }, M('收起', 'Collapse')),
+            ),
+            preview(M('git log', 'git log'), divLog, M('（日志为空）', '(empty log)')),
+          ) : null,
+          h('div', { style: S.footnote }, M(
+            '固定一台推送、另一台只拉取：选定一台作为唯一写入端，另一台关闭自动推送、只保留自动拉取，可避免再次分叉。',
+            'Keep one machine as the only writer and set the other to pull-only (disable auto push, keep auto pull) to avoid future divergence.',
+          )),
         ) : null,
         h('div', { style: S.hint },
           M(

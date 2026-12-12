@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.65** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.66** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,17 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.65 Snapshot hint as viewport toast (this update)
+### 0.4.66 One-click divergence resolution in the Sync Conflict card (this update)
+
+The Sync Conflict card used to show only a block of manual git commands when local and cloud branches had diverged (fast-forward impossible). It now offers three buttons that act directly:
+
+1. **View the divergence git log** (read-only): runs `git log --oneline --graph --decorate --all -20` to show the recent commit graph, so you can see both sides before deciding.
+2. **Keep local commits (rebase → push)**: `fetch origin --prune` → `rebase origin/<branch>` → `push origin <branch>`. If the rebase conflicts, it runs `git rebase --abort` automatically, leaves the state untouched and keeps the conflict list; no reset, so you can choose another route.
+3. **Discard local commits (reset → pull)**: `fetch origin --prune` → `git reset --hard origin/<branch>`; destructive, with a confirmation that makes the irreversibility explicit.
+
+Before either rewrite strategy runs, HEAD and key `.git` refs (HEAD / config / packed-refs / refs/heads/<branch>) are backed up to `<DshHome>\backups\divergence-<timestamp>` with a `head-before.txt` for manual rollback. On success, `sync-conflicts.json` is cleared and the front end automatically queues one "pull now" — no extra click needed. Both rewrite strategies run on `POST /config-sync/auto` with same-origin checks; `body.repo` can target a repo and defaults to the one detected by the health check. Note: the working tree must be clean; uncommitted changes may make git refuse, in which case the backup above is your rollback point.
+
+### 0.4.65 Snapshot hint as viewport toast
 
 1. **Snapshot hint becomes a viewport toast**: the 0.4.64 "Fetching live status… (data below is the last cached snapshot)" hint used to be an inline row that occupied layout space and pushed content down. It is now a `position: fixed` viewport toast (top-centre), out of the document flow, taking no layout space and staying put while the page scrolls.
 2. **Shows the cache time**: the wording is now "Fetching live status… (cached at HH:MM:SS)", with the time taken from when the snapshot was written to localStorage (local 24-hour clock). The toast disappears automatically when live data arrives; when no snapshot time is available it falls back to the original wording instead of showing a blank.

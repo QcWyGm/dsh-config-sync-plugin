@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.65** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.66** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,17 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.65 快照提示浮层化（本次更新）
+### 0.4.66 「同步冲突」卡：分支分叉一键处理（本次更新）
+
+「同步冲突」卡原来对「本地与云端分支分叉、无法快进」只显示一段手工 git 命令说明，现在改成三个按钮，点选后直接处理：
+
+1. **查看分叉 git log**（只读）：跑 `git log --oneline --graph --decorate --all -20` 展示最近提交图，先看清两边各有哪些提交再决定。
+2. **保留本机提交（rebase → 推送）**：`fetch origin --prune` → `rebase origin/<branch>` → `push origin <branch>`。rebase 出现冲突时自动 `git rebase --abort`，不 reset、不清冲突清单，本机状态不变，可改用其它方式处理。
+3. **丢弃本机提交（reset → 拉取）**：`fetch origin --prune` → `git reset --hard origin/<branch>`，破坏性操作，有二次确认，明确不可撤销。
+
+执行前会把 HEAD 与 `.git` 关键引用（HEAD / config / packed-refs / refs/heads/<branch>）备份到 `<DshHome>\backups\divergence-<时间戳>`，并写 `head-before.txt` 便于手动回滚。任一策略成功后清掉 `sync-conflicts.json`，前端自动排队一次「立即拉取」，不用再手动点。两个改写策略都在 `POST /config-sync/auto` 上做同源校验；`body.repo` 可指定仓库，默认取体检出的仓库路径。注意：执行时工作区需干净，若有未提交改动 git 可能拒绝，依赖上面的备份。
+
+### 0.4.65 快照提示浮层化
 
 1. **快照提示改为视口浮层**：0.4.64 的「正在获取实时状态…（下方为上次缓存）」原本是一行内联提示，会占页面布局空间、把下方内容顶下去。现在改成 `position: fixed` 的视口浮层（顶部居中），脱离文档流、不占空间，页面滚动时位置保持不变。
 2. **显示缓存数据时间**：提示文案改为「正在获取实时状态…（下方为 HH:MM:SS 的缓存数据）」，时间取自快照写入 localStorage 的时刻（本地 24 小时制）。实时结果到位后浮层自动消失；没有快照时间时回退到原文案，不显示空白。

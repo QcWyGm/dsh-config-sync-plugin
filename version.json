@@ -1,12 +1,12 @@
 {
-  "version": "0.4.65",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.65/dsh-config-sync-plugin-0.4.65.tgz",
-  "releasedAt": "2026-12-11",
-  "notes": "0.4.65 快照提示浮层化：把「正在获取实时状态…」提示从占用页面布局的内联行改成 position:fixed 视口浮层（顶部居中、不随滚动、不占空间），并展示快照写入时刻（下方为 HH:MM:SS 的缓存数据）。实时数据到位后自动消失；无快照时间时回退原文案。其余功能与 0.4.64 一致。",
-  "notesEn": "0.4.65 snapshot hint as floating toast: the \"Fetching live status…\" hint changed from an inline row that occupied layout space into a position:fixed viewport toast (top-centre, does not scroll or take layout space), and now shows the snapshot write time (\"cached at HH:MM:SS\"). It disappears automatically once live data arrives; falls back to the original wording when no snapshot time is available. All other behaviour matches 0.4.64.",
+  "version": "0.4.66",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.66/dsh-config-sync-plugin-0.4.66.tgz",
+  "releasedAt": "2026-12-12",
+  "notes": "0.4.66 「同步冲突」卡分支分叉一键处理：本地与云端分支分叉（无法快进）时，原来只有一段手工 git 命令说明，现在提供三个按钮——①查看分叉 git log（只读）；②保留本机提交（fetch → rebase → push，rebase 冲突自动 abort 且不清冲突清单）；③丢弃本机提交（fetch → reset --hard，破坏性、有二次确认）。执行前自动备份 HEAD 与 .git 关键引用到 <DshHome>\\backups\\divergence-<时间戳>，成功后清 sync-conflicts.json 并自动排队拉取。其余功能与 0.4.65 一致。",
+  "notesEn": "0.4.66 One-click divergence resolution in the Sync Conflict card: when local and cloud branches have diverged (fast-forward impossible), the panel used to show only a block of manual git commands. It now offers three buttons — ① view the divergence git log (read-only); ② keep local commits (fetch → rebase → push; a rebase conflict aborts automatically and leaves the conflict list untouched); ③ discard local commits (fetch → reset --hard, destructive with a confirmation). Before running, HEAD and key .git refs are backed up to <DshHome>\\backups\\divergence-<timestamp>; on success sync-conflicts.json is cleared and a pull is queued automatically. All other behaviour matches 0.4.65.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 629288,
-  "sha256": "8a3658d912f70ed6e02c7c9ab5cf6e84f815924b8c6e8ce6c5c9372671f0ff8e",
+  "tgzBytes": 633222,
+  "sha256": "543f0f4bb82426bfb8152711db2cb2b474420cc3578f5ad7fed9b9b6f1ac4841",
   "npmSha256": "596a0e714b92251913db5f751de87b8458f8c4c5d1f6d4a9353a08b3ed0aa925",
   "npmBytes": 717198
 }
