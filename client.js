@@ -3284,6 +3284,36 @@ window.__ModuleLoader__.load({
      * 升级说明与版本回退共用这一份，保证两处口径一致。
      */
     const VERSION_NOTES = {
+      '0.4.67': ['修复路径归一化正则吞掉 JSON 合法转义反斜杠', 'Fix path regex eating valid JSON escapes'],
+      '0.4.66': ['同步冲突卡：分支分叉一键 rebase / reset', 'Conflict card: one-click rebase / reset on divergence'],
+      '0.4.65': ['快照提示改为固定浮层并显示缓存时刻', 'Snapshot toast becomes fixed overlay with cache time'],
+      '0.4.64': ['面板加载提速：localStorage 快照秒显', 'Faster panel: instant localStorage snapshot'],
+      '0.4.63': ['修复推送徽标误报 + 推送失败后清史开关 + 内容大小显示', 'Fix push badge false alarm + cleanup-on-failure toggle + size display'],
+      '0.4.62': ['修复被独占文件导致 tar 中断', 'Fix tar abort on exclusively locked files'],
+      '0.4.61': ['修复四个 GitHub issue', 'Fix four GitHub issues'],
+      '0.4.60': ['会话语义指纹修复推送后徽标误报', 'Session semantic fingerprint fixes badge false alarm'],
+      '0.4.59': ['低频修复卡收进「修复与健康」弹窗', 'Low-frequency repair cards into one dialog'],
+      '0.4.58': ['技能进化「原文件缺失」黄条自动降级', 'Skill evolution missing-source warning auto-degrade'],
+      '0.4.57': ['记忆台账防扩散 + 后台会话隐藏跨机同步', 'Memory ledger guard + background session hide sync'],
+      '0.4.56': ['会话 ID 重复检测/备份隔离 + 采集去重', 'Session ID duplicate detection & capture dedup'],
+      '0.4.55': ['pull 落地核对提速 + 插件 API 运行时探测', 'Faster pull verification + plugin API probing'],
+      '0.4.54': ['修复跨机构建/工作区 JSON 加载失败', 'Fix cross-machine config JSON load failure'],
+      '0.4.53': ['restore 校验上限 + 骨架自检', 'Restore verify cap + skeleton check'],
+      '0.4.52': ['会话日志护栏备份落点移出仓库', 'Session-log guard backup moved out of repo'],
+      '0.4.51': ['连接器账号凭据跨机同步', 'Connector account credentials sync'],
+      '0.4.50': ['分包卡片信息降噪', 'Bundle card decluttering'],
+      '0.4.49': ['分包卡片优化 + 主动探测加开关', 'Bundle card UX + probe toggle'],
+      '0.4.48': ['分包目录用户自选并与高级开关联动', 'User-picked bundle dirs + toggle linkage'],
+      '0.4.47': ['分包卡片新增主动探测', 'Bundle card active probing'],
+      '0.4.46': ['静态大目录分包泛化到所有分区', 'Large-dir bundling across all partitions'],
+      '0.4.45': ['修复 bundle 重打包字符串格式化崩溃', 'Fix bundle repack format-string crash'],
+      '0.4.44': ['中文路径打包修复重发', 'Chinese-path packaging fix re-release'],
+      '0.4.43': ['修复中文路径导致推送失败', 'Fix push failure on Chinese paths'],
+      '0.4.42': ['面板状态加载提速', 'Faster panel status loading'],
+      '0.4.41': ['修复跨机会话隐藏状态不一致', 'Fix cross-machine session-hide mismatch'],
+      '0.4.40': ['静态大目录分包 + 推送哈希提速', 'Large-dir bundling + faster push hashing'],
+      '0.4.39': ['页头工具栏纵向三块布局', 'Header toolbar three-row layout'],
+      '0.4.38': ['更新说明增加跨版本展示', 'Cross-version update notes'],
       '0.4.37': ['本机路径弹窗化 + 弹窗去掉卡片特效', 'Local paths dialog + card effects removed'],
       '0.4.36': ['插件更新说明排版（列表分行）', 'Readable update notes (list layout)'],
       '0.4.35': ['顶部一体化工具栏 + 版本回退交互重做', 'Header toolbar + version rollback rework'],
@@ -3308,9 +3338,15 @@ window.__ModuleLoader__.load({
       '0.4.16': ['修复跨机拉取后 bundle 解析失败', 'Fix bundle resolution after cross-machine pull'],
       '0.4.15': ['MCP 连接器同步修复', 'MCP connector sync fix'],
     }
-    const noteOf = (ver) => {
+    const noteOf = (ver, cloudNote) => {
       const pair = VERSION_NOTES[String(ver || '')]
-      return pair ? (langIsZh() ? pair[0] : pair[1]) : M('历史版本', 'Historical version')
+      // 中文优先用云端实时概括（更详细），英文云端多为占位符则回退本地字典
+      if (langIsZh()) {
+        if (cloudNote && cloudNote.zh && cloudNote.zh !== '历史版本') return cloudNote.zh
+        return pair ? pair[0] : M('历史版本', 'Historical version')
+      }
+      if (cloudNote && cloudNote.en && !/^See release notes/i.test(cloudNote.en)) return cloudNote.en
+      return pair ? pair[1] : M('Historical version', '历史版本')
     }
     // 版本号比较：按数字段逐位比，返回 1 / 0 / -1。用于列出 (current, target] 区间的版本。
     function verCmp(a, b) {
@@ -3716,7 +3752,13 @@ window.__ModuleLoader__.load({
         // 发布说明（notesText），这里只列严格在中间的版本，按新→旧排。
         const curVer = (u.local && u.local.version) || ''
         const tgtVer = (u.remote && u.remote.version) || ''
-        const crossVersions = Object.keys(VERSION_NOTES)
+        const rbNotes = (rbList && rbList.ok && Array.isArray(rbList.versions))
+          ? Object.fromEntries(rbList.versions
+            .filter((x) => x && x.version && x.notes)
+            .map((x) => [x.version, x.notes]))
+          : {}
+        const crossVersionKeys = new Set([...Object.keys(VERSION_NOTES), ...Object.keys(rbNotes)])
+        const crossVersions = Array.from(crossVersionKeys)
           .filter((v) => verCmp(v, curVer) > 0 && verCmp(v, tgtVer) < 0)
           .sort((a, b) => verCmp(b, a))
         const renderCross = crossVersions.length
@@ -3726,7 +3768,7 @@ window.__ModuleLoader__.load({
               `${crossVersions.length} version(s) in between`)),
             crossVersions.map((v) => h('div', { key: v, className: 'cs-tb-cross-row' },
               h('span', { className: 'cs-tb-cross-ver' }, v),
-              h('span', { className: 'cs-tb-cross-note' }, noteOf(v)))))
+              h('span', { className: 'cs-tb-cross-note' }, noteOf(v, rbNotes[v])))))
           : null
         const renderNotes = (renderCross || noteLines.length)
           ? h('div', { className: 'cs-tb-notes' },
@@ -3927,7 +3969,7 @@ window.__ModuleLoader__.load({
                   title: M('点选此版本', 'Select this version'),
                 },
                   h('span', { className: 'cs-tb-rb-ver' }, v.version),
-                  h('span', { className: 'cs-tb-rb-note-text' }, noteOf(v.version)),
+                  h('span', { className: 'cs-tb-rb-note-text' }, noteOf(v.version, v.notes)),
                   h('span', { className: 'cs-tb-rb-meta' }, [
                     v.at ? String(v.at).slice(0, 10) : null,
                     v.unpackedSize ? (v.unpackedSize / 1048576).toFixed(1) + ' MB' : null,

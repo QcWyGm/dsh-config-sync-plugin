@@ -112,6 +112,11 @@ const UPDATE_MANIFEST_URL = RAW_MANIFEST_URL
 const UPDATE_FETCH_TIMEOUT = 30 * 1000
 const UPDATE_CHECK_TTL = 30 * 60 * 1000
 
+// 版本回退卡片更新说明：GitHub Releases 实时拉取 + 6 小时进程内缓存。
+// 成功才写缓存；网络失败时旧缓存继续可用，绝不因为 GitHub 抖动影响回退列表本身。
+const RELEASE_NOTES_CACHE_TTL = 6 * 3600 * 1000
+let releaseNotesCache = { at: 0, notes: null, source: '' }
+
 /**
  * 定位客户端根目录（AppRoot）。
  * 首选 config.appRoot；其次由插件自身位置反推（插件被 apply 部署在 <AppRoot>\dsh-config-sync-plugin-<ver>\，
@@ -2806,6 +2811,167 @@ async function fetchPackument() {
   return { ok: false, error: t(`两个 npm 源都读不到版本清单（${detail}）`, `Neither npm registry could return the version list (${detail})`), tried }
 }
 
+function stripReleaseMarkdown(text) {
+  return String(text || '')
+    .replace(/\[([^\]]+)\]\((?:https?:)?\/\/[^)]+\)/g, '$1')
+    .replace(/!?\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\u0060[^\u0060]*\u0060/g, '')
+    .replace(/\*\*|__|~~|\*|_|\u0060/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function releaseBodyLines(body) {
+  const out = []
+  const rawLines = String(body || '').replace(/\r\n?/g, '\n').split('\n')
+  for (let line of rawLines) {
+    let x = line.trim()
+    if (!x) continue
+    if (/^#{1,6}\s/.test(x)) continue
+    if (/^>\s?/.test(x)) x = x.replace(/^>\s?/, '').trim()
+    if (x === '---' || x === '***' || x === '___') continue
+    if (/^\|.*\|$/.test(x)) continue
+    if (/^\u0060\u0060\u0060/.test(x)) continue
+    // 版本号行（如 0.4.67 修复…）不能被当成编号列表，否则 "0." 会被吃掉
+    if (!/^\d+\.\d+\.\d+/.test(x)) x = x.replace(/^([-*•]\s+|\d+[.)]\s*|\d+\s*、\s*)/, '').trim()
+    x = x.replace(/\*\*|__|~~|\u0060/g, '')
+    if (!x) continue
+    if (/^[\p{P}\p{S}]+$/u.test(x)) continue
+    out.push(x)
+  }
+  return out
+}
+
+function clipCnText(text, max = 40) {
+  const s = stripReleaseMarkdown(text)
+  const cn = Array.from(s).filter((ch) => /[\u3400-\u9fff]/.test(ch)).length
+  if (!cn) return ''
+  return Array.from(s).slice(0, max).join('') + (Array.from(s).length > max ? '…' : '')
+}
+
+function clipEnText(text, max = 160) {
+  let s = stripReleaseMarkdown(text)
+  s = s.replace(/https?:\/\/[^\s)]+/gi, '').replace(/\b[\w.-]+@[\w.-]+\b/g, '').trim()
+  if (!/(?:[A-Za-z][A-Za-z'’-]*\s+){3,}[A-Za-z][A-Za-z'’-]*/u.test(s)) return ''
+  if (/[\u3400-\u9fff]/.test(s) && (s.match(/[A-Za-z]+/g) || []).length < 4) return ''
+  return s.length > max ? s.slice(0, max).replace(/\s+\S*$/, '') + '…' : s
+}
+
+export function summarizeReleaseNotes(body, version) {
+  const lines = releaseBodyLines(body)
+  if (!lines.length) return { zh: '历史版本', en: 'Historical version' }
+  const zhLines = lines.filter((x) => /[\u3400-\u9fff]/.test(x))
+  let zh = ''
+  if (zhLines.length) {
+    const merged = zhLines.join('；')
+    zh = clipCnText(merged, 40)
+  }
+  if (!zh) zh = '历史版本'
+  let en = ''
+  for (const line of lines) {
+    if (/[\u3400-\u9fff]/.test(line)) continue
+    en = clipEnText(line)
+    if (en) break
+  }
+  if (!en) en = `See release notes for v${String(version || '').replace(/^v/, '') || 'this version'}`
+  return { zh, en }
+}
+
+function releaseNotesTimeoutSignal() {
+  if (typeof AbortController !== 'function') return { signal: undefined, cancel() {} }
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => { try { ctrl.abort() } catch { } }, 15 * 1000)
+  return { signal: ctrl.signal, cancel() { clearTimeout(timer) } }
+}
+
+async function fetchReleaseNotesPage(url, token) {
+  const headers = {
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': PACKAGE_ID,
+  }
+  if (token) headers.Authorization = `Bearer ${token}`
+  const ctl = releaseNotesTimeoutSignal()
+  try {
+    const res = await fetch(url, { headers, cache: 'no-store', signal: ctl.signal })
+    const text = await res.text()
+    let json = null
+    try { json = text ? JSON.parse(text) : null } catch { json = null }
+    return { ok: res.ok, status: res.status, json, text }
+  } finally {
+    ctl.cancel()
+  }
+}
+
+export async function fetchReleaseNotesMap(options = {}) {
+  if (typeof fetch !== 'function') return { ok: false, notes: null, error: 'fetch is unavailable', tried: [] }
+  if (options.force !== true && releaseNotesCache.notes && (Date.now() - releaseNotesCache.at) < RELEASE_NOTES_CACHE_TTL) {
+    return { ok: true, notes: releaseNotesCache.notes, source: releaseNotesCache.source, cached: true }
+  }
+
+  let token = ''
+  try {
+    if (Object.prototype.hasOwnProperty.call(options, 'token')) token = String(options.token || '')
+    else token = (await ghToken(null, options.dshHome || '')).token || ''
+  } catch { token = '' }
+
+  const repoPath = '/repos/QcWyGm/dsh-config-sync-plugin/releases'
+  const endpoints = [
+    { name: 'github-releases', base: `https://api.github.com${repoPath}` },
+    { name: 'github-releases-proxy', base: `https://gh-proxy.com/https://api.github.com${repoPath}` },
+  ]
+  const notesMap = {}
+  const tried = []
+  let source = ''
+  let lastError = ''
+  let directStatus = 0
+
+  for (const ep of endpoints) {
+    if (ep.name === 'github-releases-proxy' && directStatus === 401) continue
+    let gotAny = false
+    for (const page of [1, 2]) {
+      const url = `${ep.base}?per_page=100&page=${page}`
+      try {
+        const r = await fetchReleaseNotesPage(url, token)
+        if (ep.name === 'github-releases') directStatus = r.status
+        tried.push({ url, ok: r.ok, status: r.status })
+        if (!r.ok) {
+          lastError = `HTTP ${r.status}`
+          break
+        }
+        if (!Array.isArray(r.json)) {
+          lastError = 'release response is not an array'
+          break
+        }
+        if (!r.json.length) break
+        gotAny = true
+        for (const rel of r.json) {
+          const ver = String((rel && (rel.tag_name || rel.name)) || '').replace(/^v/, '').trim()
+          if (!ver) continue
+          notesMap[ver] = summarizeReleaseNotes(rel && rel.body, ver)
+        }
+        source = ep.name
+        if (r.json.length < 100) break
+      } catch (error) {
+        lastError = String((error && error.message) || error)
+        tried.push({ url, ok: false, error: lastError })
+        break
+      }
+    }
+    if (gotAny) break
+  }
+
+  if (!Object.keys(notesMap).length) {
+    return { ok: false, notes: null, error: lastError || 'could not read GitHub releases', tried }
+  }
+  releaseNotesCache = { at: Date.now(), notes: notesMap, source }
+  return { ok: true, notes: notesMap, source, cached: false }
+}
+
 /**
  * 可回退的版本列表：严格低于当前版本的，按版本号从新到旧。
  *
@@ -2813,9 +2979,12 @@ async function fetchPackument() {
  * 这里只解决"新版本有问题，想退回上一版"这一个诉求，列混了反而容易点错方向。
  * 每项带上 tarball 与 integrity —— 回退同样要校验，不能"因为是旧版就免检"。
  */
-async function listRollbackVersions(currentVersion, limit = 40) {
+async function listRollbackVersions(currentVersion, limit = 40, dshHome = '') {
+  const notesPromise = fetchReleaseNotesMap({ dshHome })
   const got = await fetchPackument()
+  const notesResult = await notesPromise
   if (!got.ok) return { ok: false, error: got.error, tried: got.tried, versions: [] }
+  const notesMap = (notesResult && notesResult.ok && notesResult.notes) || {}
   const all = got.json.versions || {}
   const out = []
   for (const key of Object.keys(all)) {
@@ -2833,6 +3002,7 @@ async function listRollbackVersions(currentVersion, limit = 40) {
       shasum: String(dist.shasum || ''),
       fileCount: Number(dist.fileCount) || 0,
       unpackedSize: Number(dist.unpackedSize) || 0,
+      notes: notesMap[version] || null,
     })
   }
   out.sort((a, b) => compareVersion(b.version, a.version))
@@ -2842,6 +3012,8 @@ async function listRollbackVersions(currentVersion, limit = 40) {
     source: got.url,
     total: out.length,
     versions: out.slice(0, limit),
+    notesSource: (notesResult && notesResult.ok && notesResult.source) || '',
+    notesCached: Boolean(notesResult && notesResult.cached),
   }
 }
 
@@ -3176,7 +3348,7 @@ async function pickRollbackVersion(want) {
     ))
   }
   // 重新读清单拿这个版本的 integrity —— 不信任前端传回来的哈希
-  const list = await listRollbackVersions(PLUGIN_VERSION, 400)
+  const list = await listRollbackVersions(PLUGIN_VERSION)
   if (!list.ok) throw new Error(String(list.error || t('读不到版本清单', 'cannot read the version list')))
   const pick = (list.versions || []).find((x) => x.version === version)
   if (!pick) {
@@ -3333,7 +3505,7 @@ async function handleUpdate(req, res, config) {
     // 「目标版本必须比当前新」（compareVersion(remote.version, PLUGIN_VERSION) <= 0 就抛错），
     // 回退正好相反 —— 硬塞进去会把「已经是最新版本，无需更新」当成错误弹给用户。
     if (action === 'rollback-list') {
-      const list = await listRollbackVersions(PLUGIN_VERSION)
+      const list = await listRollbackVersions(PLUGIN_VERSION, 40, dshHome)
       sendJson(res, 200, { ok: list.ok, action, local: { version: PLUGIN_VERSION, dir: PLUGIN_DIR }, ...list })
       return
     }

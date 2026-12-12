@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.67** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.68** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,11 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.67 修复路径占位符归一化正则吞掉 JSON 转义反斜杠（本次更新）
+### 0.4.68 版本回退说明改为云端实时拉取 GitHub Releases（本次更新）
+
+0.4.68 版本回退说明改为云端实时拉取 GitHub Releases：此前回退列表每个版本只显示「历史版本」占位，更新说明硬编码在 client.js 字典里，每发一个新版都要手动补一条、旧客户端永远看不到新说明。现在回退列表拉 GitHub Releases 的 body，自动概括成中英双语随版本返回（6 小时缓存 + gh-proxy 反代兜底 + 15 秒超时 + 单条失败回退本地字典）；英文概括若为占位符则回退本地字典。同时合并线上 0.4.67 的 capture.ps1 / dsh-sync-common.ps1 路径占位符正则修复（本地此前落后一版）。其余功能与 0.4.67 一致。
+
+### 0.4.67 修复路径占位符归一化正则吞掉 JSON 转义反斜杠
 
 修复 `capture.ps1` / `dsh-sync-common.ps1` 里 `{{DSH_HOME}}`、`{{APP_ROOT}}` 等路径占位符归一化正则的一个缺陷：旧正则的字符类没有排除反斜杠，遇到 mnemon trajectories 中「路径以转义引号结尾」（如 `...pnpm.cjs\"`）这类合法 JSON 时，会把转义反斜杠连同结尾引号一起吞进捕获组，再把反斜杠替换成正斜杠，产出裸引号导致 `JSON.parse` 失败。文件随后被落地自检 `Test-JsonFileParseable` 拦下，面板表现为「本机缺少 N 个文件 / 内容核对不一致」且反复拉取始终拉不下来。新正则用否定前瞻保护引号前的转义反斜杠，路径归一后 JSON 结构保持合法。其余功能与 0.4.66 一致。
 
