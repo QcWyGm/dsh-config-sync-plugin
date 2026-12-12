@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.66** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.67** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,11 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.66 One-click divergence resolution in the Sync Conflict card (this update)
+### 0.4.67 Fix path-placeholder normalisation regex swallowing a JSON escape backslash (this update)
+
+Fixed a defect in the `{{DSH_HOME}}` / `{{APP_ROOT}}` path-placeholder normalisation regex in `capture.ps1` / `dsh-sync-common.ps1`: the old regex character class did not exclude backslash, so on legal JSON where a path ends with an escaped quote (as in mnemon trajectories, e.g. `...pnpm.cjs\"`) it consumed the escape backslash together with the closing quote, then replaced backslashes with forward slashes, leaving a bare quote and breaking `JSON.parse`. The file was then rejected by the `Test-JsonFileParseable` landing self-check and showed up as "N files missing locally / content mismatch" that could never be pulled. The new regex uses a negative lookahead to protect the escape backslash before a quote, keeping the JSON structurally valid after normalisation. All other behaviour matches 0.4.66.
+
+### 0.4.66 One-click divergence resolution in the Sync Conflict card
 
 The Sync Conflict card used to show only a block of manual git commands when local and cloud branches had diverged (fast-forward impossible). It now offers three buttons that act directly:
 

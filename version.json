@@ -1,12 +1,12 @@
 {
-  "version": "0.4.66",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.66/dsh-config-sync-plugin-0.4.66.tgz",
+  "version": "0.4.67",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.67/dsh-config-sync-plugin-0.4.67.tgz",
   "releasedAt": "2026-12-12",
-  "notes": "0.4.66 「同步冲突」卡分支分叉一键处理：本地与云端分支分叉（无法快进）时，原来只有一段手工 git 命令说明，现在提供三个按钮——①查看分叉 git log（只读）；②保留本机提交（fetch → rebase → push，rebase 冲突自动 abort 且不清冲突清单）；③丢弃本机提交（fetch → reset --hard，破坏性、有二次确认）。执行前自动备份 HEAD 与 .git 关键引用到 <DshHome>\\backups\\divergence-<时间戳>，成功后清 sync-conflicts.json 并自动排队拉取。其余功能与 0.4.65 一致。",
-  "notesEn": "0.4.66 One-click divergence resolution in the Sync Conflict card: when local and cloud branches have diverged (fast-forward impossible), the panel used to show only a block of manual git commands. It now offers three buttons — ① view the divergence git log (read-only); ② keep local commits (fetch → rebase → push; a rebase conflict aborts automatically and leaves the conflict list untouched); ③ discard local commits (fetch → reset --hard, destructive with a confirmation). Before running, HEAD and key .git refs are backed up to <DshHome>\\backups\\divergence-<timestamp>; on success sync-conflicts.json is cleared and a pull is queued automatically. All other behaviour matches 0.4.65.",
+  "notes": "0.4.67 修复 capture.ps1 / dsh-sync-common.ps1 路径占位符归一化正则吞掉 JSON 合法转义反斜杠的问题：旧正则的字符类没有排除反斜杠，遇到 mnemon trajectories 里路径以转义引号结尾（如 ...pnpm.cjs 后跟转义双引号）这类合法 JSON 时，会把转义反斜杠连同结尾引号一起吞进捕获组，再把反斜杠替换成正斜杠，产出裸引号导致 JSON.parse 失败；文件被落地自检 Test-JsonFileParseable 拦下，表现为面板显示「本机缺少 N 个文件 / 内容核对不一致」且反复拉取始终拉不下来。新正则用否定前瞻保护引号前的转义反斜杠，路径归一后 JSON 结构保持合法。其余功能与 0.4.66 一致。",
+  "notesEn": "0.4.67 Fix path-placeholder normalisation regex in capture.ps1 / dsh-sync-common.ps1 swallowing a legal JSON escape backslash: the old regex character class did not exclude backslash, so on legal JSON where a path ends with an escaped quote (as in mnemon trajectories) it consumed the escape backslash together with the closing quote, then replaced backslashes with forward slashes, leaving a bare quote and breaking JSON.parse. The file was rejected by the Test-JsonFileParseable landing self-check and showed up as \"N files missing locally / content mismatch\" that could never be pulled. The new regex uses a negative lookahead to protect the escape backslash before a quote, keeping the JSON structurally valid after normalisation. All other behaviour matches 0.4.66.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 633222,
-  "sha256": "543f0f4bb82426bfb8152711db2cb2b474420cc3578f5ad7fed9b9b6f1ac4841",
+  "tgzBytes":812453,
+  "sha256":"74b0a231bba640e9477fc46bbc816b25a79fb8bc2083edcb74100d020666bbc9",
   "npmSha256": "057453891fca05cd095a8ecd7d5c06eb604a6e3a4ccb6ae6144871f01b71a83d",
   "npmBytes": 721018
 }

@@ -791,7 +791,7 @@ function Set-AppRootToken([string]$text) {
   # 换机后仍指向旧机 Administrator 路径、桥接 exe 失效。补一条 DSH_HOME → {{DSH_HOME}}。
   if ($text -and $DshHome -and $DshHome.Length -ge 5) {
     foreach ($v in (Get-PathVariants $DshHome)) { $text = $text.Replace($v, $DshHomeToken) }
-    $text = [regex]::Replace($text, '(\{\{DSH_HOME\}\})((?:\\\\|\\|/)[^"\s,;:}{\[\]]*)', { param($m) $m.Groups[1].Value + ($m.Groups[2].Value.Replace('\\', '/').Replace('\', '/')) })
+    $text = [regex]::Replace($text, '(\{\{DSH_HOME\}\})((?:\\\\|\\(?!")|/)(?:\\(?!")|[^\\"\s,;:}{\[\]])*)', { param($m) $m.Groups[1].Value + ($m.Groups[2].Value.Replace('\\', '/').Replace('\', '/')) })
   }
   return (Restore-LiteralTokens $text)
 }

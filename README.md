@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.66** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.67** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,11 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.66 「同步冲突」卡：分支分叉一键处理（本次更新）
+### 0.4.67 修复路径占位符归一化正则吞掉 JSON 转义反斜杠（本次更新）
+
+修复 `capture.ps1` / `dsh-sync-common.ps1` 里 `{{DSH_HOME}}`、`{{APP_ROOT}}` 等路径占位符归一化正则的一个缺陷：旧正则的字符类没有排除反斜杠，遇到 mnemon trajectories 中「路径以转义引号结尾」（如 `...pnpm.cjs\"`）这类合法 JSON 时，会把转义反斜杠连同结尾引号一起吞进捕获组，再把反斜杠替换成正斜杠，产出裸引号导致 `JSON.parse` 失败。文件随后被落地自检 `Test-JsonFileParseable` 拦下，面板表现为「本机缺少 N 个文件 / 内容核对不一致」且反复拉取始终拉不下来。新正则用否定前瞻保护引号前的转义反斜杠，路径归一后 JSON 结构保持合法。其余功能与 0.4.66 一致。
+
+### 0.4.66 「同步冲突」卡：分支分叉一键处理
 
 「同步冲突」卡原来对「本地与云端分支分叉、无法快进」只显示一段手工 git 命令说明，现在改成三个按钮，点选后直接处理：
 
