@@ -5,8 +5,8 @@
   "notes": "0.4.67 修复 capture.ps1 / dsh-sync-common.ps1 路径占位符归一化正则吞掉 JSON 合法转义反斜杠的问题：旧正则的字符类没有排除反斜杠，遇到 mnemon trajectories 里路径以转义引号结尾（如 ...pnpm.cjs 后跟转义双引号）这类合法 JSON 时，会把转义反斜杠连同结尾引号一起吞进捕获组，再把反斜杠替换成正斜杠，产出裸引号导致 JSON.parse 失败；文件被落地自检 Test-JsonFileParseable 拦下，表现为面板显示「本机缺少 N 个文件 / 内容核对不一致」且反复拉取始终拉不下来。新正则用否定前瞻保护引号前的转义反斜杠，路径归一后 JSON 结构保持合法。其余功能与 0.4.66 一致。",
   "notesEn": "0.4.67 Fix path-placeholder normalisation regex in capture.ps1 / dsh-sync-common.ps1 swallowing a legal JSON escape backslash: the old regex character class did not exclude backslash, so on legal JSON where a path ends with an escaped quote (as in mnemon trajectories) it consumed the escape backslash together with the closing quote, then replaced backslashes with forward slashes, leaving a bare quote and breaking JSON.parse. The file was rejected by the Test-JsonFileParseable landing self-check and showed up as \"N files missing locally / content mismatch\" that could never be pulled. The new regex uses a negative lookahead to protect the escape backslash before a quote, keeping the JSON structurally valid after normalisation. All other behaviour matches 0.4.66.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes":812453,
-  "sha256":"74b0a231bba640e9477fc46bbc816b25a79fb8bc2083edcb74100d020666bbc9",
-  "npmSha256": "057453891fca05cd095a8ecd7d5c06eb604a6e3a4ccb6ae6144871f01b71a83d",
-  "npmBytes": 721018
+  "tgzBytes": 812453,
+  "sha256": "74b0a231bba640e9477fc46bbc816b25a79fb8bc2083edcb74100d020666bbc9",
+  "npmSha256": "3378487de00d32013b25b4fee73301d0b282bb477f78cb41bba08caf2e89e045",
+  "npmBytes": 806437
 }
