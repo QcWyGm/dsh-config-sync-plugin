@@ -1,12 +1,12 @@
 {
-  "version": "0.4.70",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.70/dsh-config-sync-plugin-0.4.70.tgz",
+  "version": "0.4.71",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.71/dsh-config-sync-plugin-0.4.71.tgz",
   "releasedAt": "2026-12-14",
-  "notes": "0.4.70 修复云端徽标永久停在「检查中」：修复 0.4.69 首屏提速引入的回归——面板打开后云端徽标一直显示「云端检查中…」不再刷新。三处纵深修复：快照读写两端都净化掉 checking 瞬时字段；check 成功/失败都同步清掉 data.auto.checking 并合并最新 drift；徽标渲染时只要 drift 存在就不再让 checking 覆盖。功能与 0.4.69 一致。",
-  "notesEn": "0.4.70 Fix the cloud badge stuck at \"Checking\": repairs a regression introduced by the 0.4.69 first-paint speedup, where the cloud badge stayed at \"Checking the cloud...\" after opening the panel. Three layers of defense: snapshot reads and writes both strip the transient checking field; every check (success or failure) clears data.auto.checking and merges the latest drift; badge rendering no longer lets checking mask the badge when drift is present. Functionality matches 0.4.69.",
+  "notes": "0.4.71 配置同步面板展示对齐主界面：①工作区会话名称改为跟随 DSH 主界面——后端读取 session_projcache 的主界面标题并采用 last-event-wins（最后一条 session/title），不再按 provider/fallback 固定优先级，用户重命名不再被压掉；②版本回退更新说明过长时改为独立 fixed 浮层展示全文，鼠标悬停即可查看并可滚动，修复原生 title 在弹窗内显示不全；③工作区会话显示顺序改为按主界面 recency 规则（createdAt/lastPromptAt 降序 + pinned 置顶），与 DSH 主界面一致。纯展示改动，同步功能与 0.4.70 一致。",
+  "notesEn": "0.4.71 Config-sync panel display aligned with the main UI: (1) workspace session names now follow the DSH main UI — the backend reads the main-UI title from session_projcache with last-event-wins (last session/title), replacing the fixed provider/fallback priority so user renames are no longer overridden; (2) overlong rollback release notes now show in a standalone fixed hover layer with full text and scrolling, fixing the native title tooltip being clipped inside the modal; (3) workspace session order now follows the main-UI recency rule (createdAt/lastPromptAt descending + pinned first), matching DSH. Display-only changes; sync functionality matches 0.4.70.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 645045,
-  "sha256": "0860dd79ec9497d723b14a76923fd04a57c0b25e15f58351033f141e0593d3ab",
-  "npmSha256": "684b6e96503777f00fe7746fd5696dfd107a06b0b267bdf01ea04086fd4b7610",
-  "npmBytes": 733553
+  "tgzBytes": 648239,
+  "sha256": "28467b564b76855c4a5d5f0ce3c97e0a95ab94bb9ae6d205484549795ef656f5",
+  "npmSha256": "",
+  "npmBytes": 0
 }

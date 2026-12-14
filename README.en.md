@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.70** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.71** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,11 +440,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.70 Fix the cloud badge being stuck at "Checking"
+### 0.4.71 Config-sync panel display aligned with the main UI (this update)
 
-Fixes a regression introduced by the 0.4.69 first-paint speedup: after opening the panel, the cloud badge stays at "Checking the cloud…" and never updates, even when the real status is healthy (`drift` returned, `checking` already false). Root cause: the transient `checking` field was written into the localStorage snapshot on a successful check and restored on the next open, while 0.4.69 skipping refresh on the first call left in-memory `checking` with no way to clear. Three layers of defense: snapshot reads and writes both strip `checking`; every check, success or failure, clears `data.auto.checking` and merges `drift`; and badge rendering no longer lets `checking` mask a badge when `drift` is present. Functionality matches 0.4.69.
+1. **Workspace session names follow the main UI**: the backend now reads the title the DSH main UI shows from `session_projcache`, with last-event-wins (user renames finally take priority over stale provider titles) instead of a fixed provider/fallback priority.
+2. **Hover to read full rollback release notes**: overlong notes now render in a standalone fixed layer with full text and scrolling, fixing the native `title` tooltip being clipped inside the modal and disappearing on hover.
+3. **Workspace session order matches the main UI**: sorted by the main-UI recency rule (`createdAt`/`lastPromptAt` descending + pinned first).
 
-### 0.4.69 Faster first paint (this update)
+Display-only changes; sync functionality matches 0.4.70.
+
+### 0.4.69 Faster first paint
 
 1. **Drop the second status request on mount**: when the panel opens, `useSync()` already fetches status once (with a 5-second short cache and a localStorage snapshot); the auto-check right after it used to fire another status request. Now the first check only patches the newer `drift` field into the existing snapshot instead of replacing `data.auto` wholesale, preserving `lastResult`/`checking` so the status line does not misread; the refresh button and the 2-minute timer still force a refresh, covering external git changes.
 2. **Process-level status cache with in-flight de-duplication**: status results for the same repo config (four fields: repoPath/profileName/dshHome/appRoot) are reused within a 3-second TTL, and concurrent requests share one in-flight Promise; a forced refresh from the front end uses `?force=1` to bypass it. Every write request (POST) invalidates the cache when its response ends, so writes never read a stale snapshot.

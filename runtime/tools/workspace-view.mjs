@@ -34,6 +34,71 @@ import { zstdDecompressSync } from 'node:zlib'
 const WS_REL = ['storages', 'workspace.json']
 const ARCH_REL = ['dsh-session-manager', 'workspace-archives.v1.json']
 const SESSIONS_REL = ['sessions']
+// DSH 主界面会话标题的权威落点：会话投影缓存里 title 行的 val。
+// 用户手动 rename（session/title 事件）可能出现在日志很后面的帧，扫前 40 帧读不到；
+// 而投影缓存里存的就是主界面正在显示的最终标题，直接读它才能 100% 跟随主界面，
+// 并且只读一个小 JSON，比解压上千帧更快。
+const PROJCACHE_REL = ['storages', 'session_projcache', 'sessions']
+
+// 一次 readView 内共享的投影缓存读取结果，避免同一会话的 40KB+ JSON 被反复读。
+// 每项同时提供主界面标题与 recency 排序键，保证标题和顺序来自同一份权威数据。
+const PROJCACHE_CACHE = new Map()
+
+/**
+ * 读会话投影缓存：返回 {title, rank}。
+ * title = 主界面正在显示的最终标题（rows.title.val）；
+ * rank = 主界面会话排序键 updatedAt = max(identity.createdAt, sessionListMetadata.lastPromptAt)。
+ * 没有缓存返回 {title:'', rank:0}（这类会话在主界面也排在末尾）。
+ */
+function projcacheInfo(dshHome, sessionId) {
+  if (!sessionId) return { title: '', rank: 0 }
+  const hit = PROJCACHE_CACHE.get(sessionId)
+  if (hit) return hit
+  let info = { title: '', rank: 0 }
+  try {
+    const p = join(dshHome, ...PROJCACHE_REL, `${sessionId}.json`)
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'))
+    const rec = j && j.record
+    const rows = rec && rec.rows
+    const val = rows && rows.title && rows.title.val
+    const meta = rows && rows.sessionListMetadata && rows.sessionListMetadata.val
+    const created = rec && rec.identity && typeof rec.identity.createdAt === 'number' ? rec.identity.createdAt : 0
+    const lastPrompt = meta && typeof meta.lastPromptAt === 'number' ? meta.lastPromptAt : 0
+    info = {
+      title: typeof val === 'string' ? val : '',
+      rank: Math.max(created, lastPrompt),
+    }
+  } catch { /* no projcache */ }
+  PROJCACHE_CACHE.set(sessionId, info)
+  return info
+}
+
+/** 读会话投影缓存里主界面正在显示的标题；没有缓存返回空串。 */
+function titleFromProjcache(dshHome, sessionId) {
+  return projcacheInfo(dshHome, sessionId).title
+}
+
+/** 用主界面标题覆盖日志兜底标题；origin/blank 仍取自日志，隐藏/归档逻辑不变。 */
+function withProjcacheTitle(result, sessionId, dshHome) {
+  const mainTitle = titleFromProjcache(dshHome, sessionId)
+  return mainTitle ? { ...result, title: mainTitle } : result
+}
+
+/**
+ * 与 DSH 主界面 dsh-client-ui-workspace/tree.ts 的 orderByRecency 等价：
+ * 默认 orderBy='updated'，工作区内会话按 updatedAt 降序、id 升序 tie-break。
+ * updatedAt = max(identity.createdAt, sessionListMetadata.lastPromptAt)，
+ * 正是 projcacheInfo 的 rank。workspace.json 的 sessionIds 本身是字母序，
+ * 直接用会和主界面顺序不一致，必须在此重排。
+ */
+function orderByRecency(sessionIds, dshHome) {
+  return sessionIds.slice().sort((a, b) => {
+    const ra = projcacheInfo(dshHome, a).rank
+    const rb = projcacheInfo(dshHome, b).rank
+    if (ra !== rb) return rb - ra
+    return a < b ? -1 : (a > b ? 1 : 0)
+  })
+}
 
 const ZSTD_MAGIC = 0xfd2fb528
 const TITLE_EVENTS = ['session.v4.jsonl.zstd', 'session.v3.jsonl.zstd', 'session.v2.jsonl.zstd', 'session.jsonl.zstd', 'session.jsonl']
@@ -106,14 +171,39 @@ function scanFrameBuffers(buf, maxFrames) {
   return out
 }
 
+// 与 DSH 主界面 @deepseek-ai/dsh-session-title 的 cleanTitleText/truncateTitleUtf8 等价：
+// 去掉终端控制符/方向控制符、空白归一，再按 UTF-8 字节预算截断（maxTitleBytes=120）。
+// 原来这里按 48 个 JS 字符截断，会把中文长标题砍断，导致面板与主界面显示不一致。
+const TITLE_OSC = /(?:\u001B\]|\u009D)(?:(?!\u0007|\u001B\\)[\s\S])*(?:\u0007|\u001B\\|$)/gu
+const TITLE_CSI = /(?:\u001B\[|\u009B)[0-?]*[ -/]*[@-~]/gu
+const TITLE_ESC = /\u001B[@-_]/gu
+const TITLE_CTRL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu
+const TITLE_DIR = /[\u200B\u200E\u200F\u202A-\u202E\u2060-\u2064\u2066-\u206F\uFEFF]/gu
+const MAX_TITLE_BYTES = 120
+
 function cleanTitle(text) {
   if (typeof text !== 'string') return ''
-  let s = text.replace(/\s+/g, ' ').trim()
+  let s = text
+    .replace(TITLE_OSC, '')
+    .replace(TITLE_CSI, '')
+    .replace(TITLE_ESC, '')
+    .replace(TITLE_CTRL, '')
+    .replace(TITLE_DIR, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
   // 系统提醒 / 工具输出这类前缀不作为标题
   if (/^<system-reminder>/.test(s)) return ''
   if (/^\[MNEMON\]/.test(s)) return ''
-  if (s.length > 48) s = s.slice(0, 48) + '…'
-  return s
+  if (Buffer.byteLength(s, 'utf8') <= MAX_TITLE_BYTES) return s
+  let used = 0
+  let out = ''
+  for (const ch of s) {
+    const bytes = Buffer.byteLength(ch, 'utf8')
+    if (used + bytes > MAX_TITLE_BYTES) break
+    out += ch
+    used += bytes
+  }
+  return out.trimEnd()
 }
 
 /**
@@ -122,12 +212,12 @@ function cleanTitle(text) {
  * blank 表示从没跑过对话（没有 turn/start、没有首条用户消息）。
  * 面板「工作区显示」卡片默认把这两类都折叠掉，只留用户自己真正聊过的会话。
  */
-function titleFromFile(file) {
+function titleFromFile(file, sessionId, dshHome) {
   let mtime = 0
   try { mtime = fs.statSync(file).mtimeMs } catch { return { title: '', origin: '', blank: false } }
   const key = `${file}:${mtime}`
   const hit = TITLE_CACHE.get(key)
-  if (hit) return hit
+  if (hit) return withProjcacheTitle(hit, sessionId, dshHome)
   let result = { title: '', origin: '', blank: false }
   try {
     const buf = fs.readFileSync(file)
@@ -139,11 +229,11 @@ function titleFromFile(file) {
     } else {
       text = buf.toString('utf8', 0, 256 * 1024)
     }
-    // 会话标题会演进：先产生 fallback（首条消息截断），随后 AI 生成 provider 正式标题覆盖。
-    // DSH 面板显示的是最新/provider 标题；这里必须一致，不能像以前那样找到第一条就 break。
-    let providerTitle = ''      // source.kind === 'provider' 的 AI 标题（取最后一条）
-    let fallbackTitle = ''      // fallback 标题（取最后一条）
-    let anyTitle = ''           // 无 source 信息的兜底标题（取最后一条）
+    // 会话标题会演进（fallback → provider → 用户 rename）。DSH 主界面的权威规则是
+    // dsh-session-title/src/index.ts 的 foldSessionTitle：取最后一条 session/title 事件，
+    // 不区分 source.kind。用户手动重命名（user 源）会 pin 住标题，必须据此显示。
+    // 旧实现按 provider>fallback 分桶固定优先级，把用户的 rename 压掉，导致"名称固定不变"。
+    let lastTitle = ''          // 最后一条 session/title 的标题（last-event-wins）
     let firstUserText = ''
     let origin = ''             // 会话来源：subagent = 智能体子会话
     let sawTurn = false         // 出现过 turn/start：真正跑过对话
@@ -157,10 +247,7 @@ function titleFromFile(file) {
       }
       if (ev.type === 'turn/start') sawTurn = true
       if (ev.type === 'session/title' && ev.data && typeof ev.data.title === 'string') {
-        const kind = ev.data.source && ev.data.source.kind
-        if (kind === 'provider') providerTitle = ev.data.title
-        else if (kind === 'fallback') fallbackTitle = ev.data.title
-        else anyTitle = ev.data.title
+        lastTitle = ev.data.title
       }
       if (!firstUserText && ev.type === 'user/message' && ev.data && Array.isArray(ev.data.content)) {
         for (const part of ev.data.content) {
@@ -171,9 +258,9 @@ function titleFromFile(file) {
         }
       }
     }
-    // 优先级与 DSH 面板一致：provider 正式标题 > fallback > 无来源 title > 首条用户消息
+    // 与 DSH 面板一致：最后一条 session/title 为准；没有 title 事件才回退首条用户消息。
     result = {
-      title: cleanTitle(providerTitle) || cleanTitle(fallbackTitle) || cleanTitle(anyTitle) || cleanTitle(firstUserText),
+      title: cleanTitle(lastTitle) || cleanTitle(firstUserText),
       origin,
       // 空会话：从没跑过对话（没有 turn/start，也没有首条用户消息）。DSH 自己也算 blank，
       // 这里独立算一遍，因为面板要据此把「新建了没发消息」的会话藏起来。
@@ -184,7 +271,7 @@ function titleFromFile(file) {
   }
   if (TITLE_CACHE.size > 400) TITLE_CACHE.clear()
   TITLE_CACHE.set(key, result)
-  return result
+  return withProjcacheTitle(result, sessionId, dshHome)
 }
 
 /** 建一次 sid -> 日志文件路径 的索引（目录遍历很快，不读文件内容）。 */
@@ -232,19 +319,29 @@ export function readView(dshHome, options = {}) {
     return { ok: true, available: false, workspaces: [], includeAgents, includeBlank, agentHidden: 0, blankHidden: 0 }
   }
   const globalArchived = new Set(Array.isArray(ws.global?.archivedSessionIds) ? ws.global.archivedSessionIds : [])
+  const globalPinned = Array.isArray(ws.global?.pinnedSessionIds) ? ws.global.pinnedSessionIds : []
   const archMap = (arch && arch.workspaces && typeof arch.workspaces === 'object') ? arch.workspaces : {}
   const logIndex = buildSessionLogIndex(dshHome)
+  // 每次 readView 用一份新鲜的 projcache 快照：标题与排序键都来自它，避免文件更新后读旧值。
+  PROJCACHE_CACHE.clear()
   const workspaces = []
   let totalAgents = 0
   let totalBlank = 0
   for (const [wsId, rec] of Object.entries(ws.tables.workspaces)) {
     if (!rec || typeof rec !== 'object') continue
-    const sessionIds = Array.isArray(rec.sessionIds) ? rec.sessionIds.slice() : []
+    // 主界面默认 orderBy='updated'：工作区内会话按 updatedAt 降序；pinned 会话再置顶。
+    // workspace.json 的 sessionIds 是字母序，直接用会和主界面不一致。
+    const rawIds = Array.isArray(rec.sessionIds) ? rec.sessionIds.slice() : []
+    const recencyIds = orderByRecency(rawIds, dshHome)
+    const pinnedSet = new Set(globalPinned)
+    const pinnedIds = recencyIds.filter((sid) => pinnedSet.has(sid) && !globalArchived.has(sid))
+    const pinnedSeen = new Set(pinnedIds)
+    const sessionIds = [...pinnedIds, ...recencyIds.filter((sid) => !pinnedSeen.has(sid))]
     const archRec = archMap[wsId]
     const workspaceArchived = Boolean(archRec && archRec.archived === true)
     const all = sessionIds.map((sid) => {
       const log = logIndex.get(sid)
-      const meta = log ? titleFromFile(log) : { title: '', origin: '', blank: false }
+      const meta = log ? titleFromFile(log, sid, dshHome) : { title: titleFromProjcache(dshHome, sid), origin: '', blank: false }
       return {
         id: sid,
         title: meta.title,

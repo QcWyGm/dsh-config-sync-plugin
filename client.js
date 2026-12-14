@@ -179,7 +179,8 @@ window.__ModuleLoader__.load({
       '.cs-tb-rb-desc{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);margin-bottom:2px}',
       '.cs-tb-rb-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px}',
       '.cs-tb-rb-card{display:flex;flex-direction:column;gap:4px;align-items:flex-start;padding:11px 13px;border-radius:10px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-settings-card-fill);cursor:pointer;text-align:left;transition:border-color .15s,background .15s,transform .12s var(--cs-ease),box-shadow .15s}',
-      '.cs-tb-rb-note-text{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);font-weight:400}',
+      '.cs-tb-rb-note-text{font-size:11px;line-height:1.45;color:var(--dsw-alias-label-secondary);font-weight:400;width:100%;box-sizing:border-box;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word;cursor:help}',
+      '.cs-tb-rb-note-tip{position:fixed;z-index:10000;max-width:min(420px,84vw);max-height:min(60vh,420px);overflow-y:auto;white-space:pre-wrap;word-break:break-word;padding:9px 11px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base,var(--dsw-alias-settings-card-fill));box-shadow:0 10px 30px rgba(0,0,0,.28);font-size:12px;line-height:1.6;font-weight:400;color:var(--dsw-alias-label-primary);pointer-events:auto;cursor:auto}',
       '.cs-tb-rb-card:hover:not(:disabled){border-color:hsl(var(--cs-brand)/.45);transform:translateY(-1px);box-shadow:0 3px 10px rgba(0,0,0,.06)}',
       '.cs-tb-rb-card.sel{border-color:hsl(var(--cs-brand));background:hsl(var(--cs-brand)/.09);box-shadow:var(--cs-ring)}',
       '.cs-tb-rb-card:disabled{opacity:.5;cursor:not-allowed}',
@@ -3346,8 +3347,20 @@ window.__ModuleLoader__.load({
       '0.4.16': ['修复跨机拉取后 bundle 解析失败', 'Fix bundle resolution after cross-machine pull'],
       '0.4.15': ['MCP 连接器同步修复', 'MCP connector sync fix'],
     }
-    const noteOf = (ver, cloudNote) => {
+    const noteOf = (ver, cloudNote, full) => {
       const pair = VERSION_NOTES[String(ver || '')]
+      // full=true 时返回未截断全文（悬浮层用）；默认返回短摘要（列表/跨版本行用）。
+      // 云端 note 现在带 fullZh/fullEn（GitHub release 正文全文），短摘要仍是 40 字概括。
+      if (full) {
+        if (langIsZh()) {
+          const f = cloudNote && cloudNote.fullZh
+          if (f && f !== '历史版本') return f
+          return noteOf(ver, cloudNote, false)
+        }
+        const f = cloudNote && cloudNote.fullEn
+        if (f && !/^See release notes/i.test(f)) return f
+        return noteOf(ver, cloudNote, false)
+      }
       // 中文优先用云端实时概括（更详细），英文云端多为占位符则回退本地字典
       if (langIsZh()) {
         if (cloudNote && cloudNote.zh && cloudNote.zh !== '历史版本') return cloudNote.zh
@@ -3355,6 +3368,39 @@ window.__ModuleLoader__.load({
       }
       if (cloudNote && cloudNote.en && !/^See release notes/i.test(cloudNote.en)) return cloudNote.en
       return pair ? pair[1] : M('Historical version', '历史版本')
+    }
+    // 版本说明悬浮全文：原生 title 在 overflow:auto 弹窗里显示不全，改挂独立 fixed 层到 body。
+    let noteTipEl = null
+    let noteTipTimer = null
+    const hideNoteTipNow = () => {
+      if (noteTipEl && noteTipEl.parentNode) noteTipEl.parentNode.removeChild(noteTipEl)
+      noteTipEl = null
+    }
+    const hideNoteTip = () => {
+      // 延迟隐藏：给鼠标从卡片移到浮层留出时间，浮层 mouseenter 会取消定时
+      if (noteTipTimer) clearTimeout(noteTipTimer)
+      noteTipTimer = setTimeout(() => { noteTipTimer = null; hideNoteTipNow() }, 180)
+    }
+    const keepNoteTip = () => { if (noteTipTimer) { clearTimeout(noteTipTimer); noteTipTimer = null } }
+    const showNoteTip = (text, target) => {
+      keepNoteTip(); hideNoteTipNow()
+      if (!text || !target || typeof document === 'undefined') return
+      const tip = document.createElement('div')
+      tip.className = 'cs-tb-rb-note-tip'
+      tip.textContent = text
+      // 原生 DOM 元素必须用小写事件名 + addEventListener；驼峰 onMouseEnter 只是普通属性，浏览器不识别。
+      tip.addEventListener('mouseenter', keepNoteTip)
+      tip.addEventListener('mouseleave', hideNoteTip)
+      document.body.appendChild(tip)
+      const r = target.getBoundingClientRect()
+      const w = tip.offsetWidth, hh = tip.offsetHeight
+      let left = r.left, top = r.bottom + 6
+      if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8
+      if (left < 8) left = 8
+      if (top + hh > window.innerHeight - 8) top = Math.max(8, r.top - hh - 6)
+      tip.style.left = left + 'px'
+      tip.style.top = top + 'px'
+      noteTipEl = tip
     }
     // 版本号比较：按数字段逐位比，返回 1 / 0 / -1。用于列出 (current, target] 区间的版本。
     function verCmp(a, b) {
@@ -3410,6 +3456,12 @@ window.__ModuleLoader__.load({
       const toastTimer = react.useRef(null)
       const { data, err, busy, stale, snapTime, refresh } = useSync()
       const summary = summarize(data)
+
+      // 版本说明浮层挂在 document.body，生命周期独立于本组件；面板卸载/弹窗关闭时兜底清理，避免残留。
+      react.useEffect(() => () => {
+        if (noteTipTimer) { clearTimeout(noteTipTimer); noteTipTimer = null }
+        hideNoteTipNow()
+      }, [])
 
       // 插件版本：打开面板查一次，之后每 30 分钟复查（服务端自己也缓存，网络开销≈0）。
       // 老版本机器就是靠这一条知道云端发了新版本。
@@ -3996,10 +4048,18 @@ window.__ModuleLoader__.load({
                   className: 'cs-tb-rb-card' + (rbPick === v.version ? ' sel' : ''),
                   disabled: rbBusy,
                   onClick: () => setRbPick(v.version),
-                  title: M('点选此版本', 'Select this version'),
                 },
                   h('span', { className: 'cs-tb-rb-ver' }, v.version),
-                  h('span', { className: 'cs-tb-rb-note-text' }, noteOf(v.version, v.notes)),
+                  (() => {
+                    const shortNote = noteOf(v.version, v.notes)
+                    const fullNote = noteOf(v.version, v.notes, true)
+                    return h('span', {
+                      className: 'cs-tb-rb-note-text',
+                      onMouseEnter: (e) => showNoteTip(fullNote, e.currentTarget),
+                      onMouseLeave: hideNoteTip,
+                      onMouseMove: (e) => { if (noteTipEl) { const r = e.currentTarget.getBoundingClientRect(); const w = noteTipEl.offsetWidth, hh = noteTipEl.offsetHeight; let left = r.left, top = r.bottom + 6; if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8; if (left < 8) left = 8; if (top + hh > window.innerHeight - 8) top = Math.max(8, r.top - hh - 6); noteTipEl.style.left = left + 'px'; noteTipEl.style.top = top + 'px' } },
+                    }, shortNote)
+                  })(),
                   h('span', { className: 'cs-tb-rb-meta' }, [
                     v.at ? String(v.at).slice(0, 10) : null,
                     v.unpackedSize ? (v.unpackedSize / 1048576).toFixed(1) + ' MB' : null,

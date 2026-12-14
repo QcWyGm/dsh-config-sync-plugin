@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.70** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.71** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,11 +438,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.70 修复云端徽标永久停在「检查中」
+### 0.4.71 配置同步面板展示对齐主界面（本次更新）
 
-修复 0.4.69 首屏提速引入的回归：面板打开后「云端」徽标一直显示「云端检查中…」不再刷新，即便实际状态已健康（`drift` 已返回、`checking` 已为 false）。根因是 check 成功后 `checking` 瞬时字段被写进 localStorage 快照并在下次打开时恢复，而 0.4.69 首调跳过 refresh 又让内存里的 `checking` 残留没有出口。三处纵深修复：快照读写两端都净化掉 `checking`；check 成功/失败都同步清掉 `data.auto.checking` 并合并 `drift`；徽标渲染时只要 `drift` 存在就不再让 `checking` 覆盖。功能与 0.4.69 一致。
+1. **工作区会话名称跟随主界面**：后端改读 `session_projcache` 里主界面正在显示的会话标题，并采用「最后一条标题生效」（用户重命名终于优先于旧的 provider 标题），不再固定按 provider/fallback 优先级取旧标题。
+2. **版本回退更新说明悬停看全文**：过长的说明改为独立 fixed 浮层展示，鼠标悬停即可查看全文并滚动，修复原生 `title` 气泡在弹窗内显示不全、移入即消失的问题。
+3. **工作区会话顺序对齐主界面**：按主界面 recency 规则（`createdAt`/`lastPromptAt` 降序 + pinned 置顶）排序，面板顺序与主界面一致。
 
-### 0.4.69 首屏加载提速（本次更新）
+纯展示改动，同步功能与 0.4.70 一致。
+
+### 0.4.69 首屏加载提速
 
 1. **砍掉挂载时的第二次 status 请求**：面板打开时 `useSync()` 已经拉过一次 status（带 5 秒短缓存 + localStorage 快照），紧跟其后的自动检查原本会再发一次 status。现在首调检查只把较新的 `drift` 字段补进已有快照，不整体覆盖 `data.auto`，保留 `lastResult`/`checking` 等字段避免状态行误判；刷新按钮与 2 分钟定时检查仍走强制刷新路径，覆盖外部 git 改动。
 2. **status 进程级缓存 + 并发去重**：相同仓库配置（repoPath/profileName/dshHome/appRoot 四字段）的状态结果在 3 秒 TTL 内复用，并发请求共享同一个 in-flight Promise；前端强制刷新走 `?force=1` 绕过缓存。所有写请求（POST）响应结束时统一失效缓存，杜绝写后读到旧快照。
