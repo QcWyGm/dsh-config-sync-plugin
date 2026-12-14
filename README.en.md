@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.68** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.70** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -439,6 +439,10 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.70 Fix the cloud badge being stuck at "Checking"
+
+Fixes a regression introduced by the 0.4.69 first-paint speedup: after opening the panel, the cloud badge stays at "Checking the cloud…" and never updates, even when the real status is healthy (`drift` returned, `checking` already false). Root cause: the transient `checking` field was written into the localStorage snapshot on a successful check and restored on the next open, while 0.4.69 skipping refresh on the first call left in-memory `checking` with no way to clear. Three layers of defense: snapshot reads and writes both strip `checking`; every check, success or failure, clears `data.auto.checking` and merges `drift`; and badge rendering no longer lets `checking` mask a badge when `drift` is present. Functionality matches 0.4.69.
 
 ### 0.4.69 Faster first paint (this update)
 

@@ -585,6 +585,13 @@ window.__ModuleLoader__.load({
     // 不受快照影响。快照超过 10 分钟就不再当"最近状态"用，避免拿陈旧数据误导。
     const STATUS_SNAP_KEY = 'dsh-config-sync:status-snap:v1'
     const STATUS_SNAP_MAX_AGE = 10 * 60 * 1000
+    /** 0.4.70 __0470_badge__：checking 是后端 status 的瞬时字段，绝不从快照恢复，也不落进快照。
+     *  0.4.69 的 run(true) 首调跳过 refresh；若首帧读到残留 checking:true，徽标会永久卡在"云端检查中"。
+     *  读写两端都过一遍这个函数，老版本遗留的脏快照在升级后第一次打开即被净化。 */
+    function sanitizeSnapData(data) {
+      if (!data || !data.auto || !data.auto.checking) return data
+      return { ...data, auto: { ...data.auto, checking: false } }
+    }
     function readStatusSnapInfo() {
       try {
         if (typeof window === 'undefined' || !window.localStorage) return null
@@ -593,7 +600,7 @@ window.__ModuleLoader__.load({
         const o = JSON.parse(raw)
         if (!o || !o.data || o.data.ok !== true || !Number.isFinite(o.at)) return null
         if (Date.now() - o.at > STATUS_SNAP_MAX_AGE) return null
-        return o
+        return { ...o, data: sanitizeSnapData(o.data) }
       } catch { return null }
     }
     function readStatusSnap() {
@@ -611,7 +618,7 @@ window.__ModuleLoader__.load({
       try {
         if (typeof window === 'undefined' || !window.localStorage) return
         if (!data || data.ok !== true) return
-        window.localStorage.setItem(STATUS_SNAP_KEY, JSON.stringify({ at: Date.now(), data }))
+        window.localStorage.setItem(STATUS_SNAP_KEY, JSON.stringify({ at: Date.now(), data: sanitizeSnapData(data) }))
       } catch { /* 隐私模式 / 配额满：静默跳过，不影响面板 */ }
     }
 
@@ -3674,15 +3681,23 @@ window.__ModuleLoader__.load({
           try {
             const r = await callAuto({ action: 'check' })
             // 字段级 merge：首调 check 的 drift 若比快照新，只补 drift，不整体替换 data.auto。
-            // 保留 status 快照里的 auto.lastResult / checking 等字段，避免 toast/cloudLine 误判。__0469_merge__
-            if (skipRefresh && alive && r && typeof r === 'object' && 'drift' in r) {
+            // 0.4.70 __0470_badge__：check 接口返回成功即代表本轮检查结束，必须同步清掉
+            // data.auto.checking（实时 status 或旧快照都可能残留 true），否则 run(true) 跳过
+            // refresh 时 cloudLine 读 auto.checking 会永久返回"云端检查中"。
+            if (alive) {
               setData((prev) => {
-                if (!prev || !prev.auto || !('drift' in prev.auto)) return prev
-                if (prev.auto.drift === r.drift) return prev
-                return { ...prev, auto: { ...prev.auto, drift: r.drift } }
+                if (!prev || !prev.auto) return prev
+                const drift = (r && typeof r === 'object' && 'drift' in r) ? r.drift : prev.auto.drift
+                const patch = { ...prev.auto, checking: false }
+                if (drift !== undefined) patch.drift = drift
+                if (prev.auto.checking === false && prev.auto.drift === patch.drift) return prev
+                return { ...prev, auto: patch }
               })
             }
-          } catch { /* 检查失败不该挡住页面，状态行会显示失败原因 */ }
+          } catch {
+            // __0470_badge__：检查失败也要清掉 data.auto.checking 的残留，绝不让徽标停在"检查中"。
+            if (alive) setData((prev) => (prev && prev.auto && prev.auto.checking ? { ...prev, auto: { ...prev.auto, checking: false } } : prev))
+          }
           if (alive) setChecking(false)
           if (!skipRefresh && alive && typeof refresh === 'function') refresh()
         }
@@ -3713,8 +3728,10 @@ window.__ModuleLoader__.load({
             ? { kind: 'init', text: M('本机与云端都还没有内容：初始化推送一次就能和云端比对', 'Local repo and cloud are both empty — initialize push once to compare') }
             : { kind: 'pull', text: M('本机仓库还没有内容：拉取一次就能和云端比对', 'Local repo has no content yet — pull once to compare') }
         }
-        if (auto.checking || checking) return { kind: 'idle', text: M('云端检查中…', 'Checking the cloud…') }
+        // 0.4.70 __0470_badge__ 纵深防御：drift 存在即说明检查成功完成过，任何 checking 残留
+        // （旧快照 / 实时 status 瞬时字段）都不该再盖住它、把徽标打回"检查中"。
         const drift = auto.drift
+        if (!drift && (auto.checking || checking)) return { kind: 'idle', text: M('云端检查中…', 'Checking the cloud…') }
         if (drift) {
           const same = drift.behind === 0 && drift.ahead === 0
           if (same) return { kind: 'ok', text: M('云端已同步到最新，无需拉取', 'Cloud is up to date — nothing to pull') }

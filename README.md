@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.68** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.70** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -437,6 +437,10 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.70 修复云端徽标永久停在「检查中」
+
+修复 0.4.69 首屏提速引入的回归：面板打开后「云端」徽标一直显示「云端检查中…」不再刷新，即便实际状态已健康（`drift` 已返回、`checking` 已为 false）。根因是 check 成功后 `checking` 瞬时字段被写进 localStorage 快照并在下次打开时恢复，而 0.4.69 首调跳过 refresh 又让内存里的 `checking` 残留没有出口。三处纵深修复：快照读写两端都净化掉 `checking`；check 成功/失败都同步清掉 `data.auto.checking` 并合并 `drift`；徽标渲染时只要 `drift` 存在就不再让 `checking` 覆盖。功能与 0.4.69 一致。
 
 ### 0.4.69 首屏加载提速（本次更新）
 

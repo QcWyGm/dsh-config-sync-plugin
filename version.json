@@ -1,12 +1,12 @@
 {
-  "version": "0.4.69",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.69/dsh-config-sync-plugin-0.4.69.tgz",
+  "version": "0.4.70",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.70/dsh-config-sync-plugin-0.4.70.tgz",
   "releasedAt": "2026-12-14",
-  "notes": "0.4.69 首屏加载提速：①砍掉面板挂载时紧跟 useSync 之后的第二次 status 请求，首调自动检查只补 drift 字段、不整体覆盖缓存快照，刷新按钮与 2 分钟定时仍走强刷；②status 结果加进程级缓存（相同仓库配置 3 秒 TTL + 并发 in-flight 去重 + ?force=1 强制绕过），所有写请求响应结束后统一失效缓存，避免写后读到旧快照；③云端探测完全后台化，缓存未命中立即返回 unknown 不阻塞面板，探测完成后回推刷新；④本机待推送扫描加 mtime+size 指纹增量缓存，跳过重复的文件指纹读取，扫描被预算截断时 fail-safe 至少报 1 条待推送（多报不漏报）。纯性能与展示改进，功能与 0.4.68 一致。",
-  "notesEn": "0.4.69 Faster first paint: (1) drop the second status request right after useSync on panel mount — the first auto-check only patches the drift field instead of replacing the cached snapshot, while the refresh button and the 2-minute timer still force a refresh; (2) add a process-level cache for status results (3s TTL per repo config + in-flight de-duplication + ?force=1 bypass), invalidated on every write response so writes never read a stale snapshot; (3) make the remote probe fully background — a cache miss resolves unknown immediately and the panel refreshes once the probe finishes; (4) add an mtime+size fingerprint cache to local pending scanning, skipping repeated content-fingerprint reads, and fail safe to at least one pending item when the scan is cut short by its budget (over-report rather than miss). Performance and display changes only; functionality matches 0.4.68.",
+  "notes": "0.4.70 修复云端徽标永久停在「检查中」：修复 0.4.69 首屏提速引入的回归——面板打开后云端徽标一直显示「云端检查中…」不再刷新。三处纵深修复：快照读写两端都净化掉 checking 瞬时字段；check 成功/失败都同步清掉 data.auto.checking 并合并最新 drift；徽标渲染时只要 drift 存在就不再让 checking 覆盖。功能与 0.4.69 一致。",
+  "notesEn": "0.4.70 Fix the cloud badge stuck at \"Checking\": repairs a regression introduced by the 0.4.69 first-paint speedup, where the cloud badge stayed at \"Checking the cloud...\" after opening the panel. Three layers of defense: snapshot reads and writes both strip the transient checking field; every check (success or failure) clears data.auto.checking and merges the latest drift; badge rendering no longer lets checking mask the badge when drift is present. Functionality matches 0.4.69.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 643380,
-  "sha256": "e4a0148a58f38a23e6893ed3af2ffacead20c690ed79eafc951161d187add967",
+  "tgzBytes": 645045,
+  "sha256": "0860dd79ec9497d723b14a76923fd04a57c0b25e15f58351033f141e0593d3ab",
   "npmSha256": "e4a0148a58f38a23e6893ed3af2ffacead20c690ed79eafc951161d187add967",
   "npmBytes": 643380
 }
