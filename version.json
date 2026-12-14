@@ -1,12 +1,12 @@
 {
-  "version": "0.4.71",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.71/dsh-config-sync-plugin-0.4.71.tgz",
+  "version": "0.4.72",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.72/dsh-config-sync-plugin-0.4.72.tgz",
   "releasedAt": "2026-12-14",
-  "notes": "0.4.71 配置同步面板展示对齐主界面：①工作区会话名称改为跟随 DSH 主界面——后端读取 session_projcache 的主界面标题并采用 last-event-wins（最后一条 session/title），不再按 provider/fallback 固定优先级，用户重命名不再被压掉；②版本回退更新说明过长时改为独立 fixed 浮层展示全文，鼠标悬停即可查看并可滚动，修复原生 title 在弹窗内显示不全；③工作区会话显示顺序改为按主界面 recency 规则（createdAt/lastPromptAt 降序 + pinned 置顶），与 DSH 主界面一致。纯展示改动，同步功能与 0.4.70 一致。",
-  "notesEn": "0.4.71 Config-sync panel display aligned with the main UI: (1) workspace session names now follow the DSH main UI — the backend reads the main-UI title from session_projcache with last-event-wins (last session/title), replacing the fixed provider/fallback priority so user renames are no longer overridden; (2) overlong rollback release notes now show in a standalone fixed hover layer with full text and scrolling, fixing the native title tooltip being clipped inside the modal; (3) workspace session order now follows the main-UI recency rule (createdAt/lastPromptAt descending + pinned first), matching DSH. Display-only changes; sync functionality matches 0.4.70.",
+  "notes": "0.4.72 后台状态缓存改为高级开关、默认禁用：新增 notices.backgroundStatusCache 开关（bool/default=false/sync=true），开启后面板未打开时也定时把过期状态快照刷新到 localStorage，冷启动首帧不再因快照为空而闪骨架；开关值镜像到 localStorage，插件加载时只读镜像决定是否挂定时器——默认不装定时器、零请求、不触碰服务端 status 缓存（修复审查发现的「默认关闭仍每 60s 发请求并清缓存」缺陷）；在高级开关面板保存/加载后动态装卸，无需重启。同步功能与 0.4.71 一致。",
+  "notesEn": "0.4.72 Background status cache is now an advanced toggle, disabled by default: new notices.backgroundStatusCache toggle (bool/default=false/sync=true); when on, the panel refreshes an expired status snapshot into localStorage on a timer even while the panel is closed, so a cold start no longer flashes a skeleton frame; the toggle value is mirrored to localStorage and plugin load only reads the mirror to decide whether to install the timer — by default no timer, zero requests, and the server status cache is untouched (fixes the review-found defect where \"disabled by default\" still polled every 60s and cleared the cache); the timer is installed/uninstalled dynamically when the advanced toggle is loaded/saved, no restart needed. Sync behavior matches 0.4.71.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 648239,
-  "sha256": "28467b564b76855c4a5d5f0ce3c97e0a95ab94bb9ae6d205484549795ef656f5",
-  "npmSha256": "232cff72b9e537a911237fa402cdb624fb9c31bee0627b8c9d5af539aeffb0f9",
-  "npmBytes": 725363
+  "tgzBytes": 651098,
+  "sha256": "cfeeb42322a0144b5ddfdb118b2cc04e2411cc1c793eac532e9c8f57ab635ebf",
+  "npmSha256": "",
+  "npmBytes": 0
 }

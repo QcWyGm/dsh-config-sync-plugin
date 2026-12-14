@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.71** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.72** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.71 配置同步面板展示对齐主界面（本次更新）
+### 0.4.72 后台状态缓存改为高级开关、默认禁用（本次更新）
+
+1. **新增高级开关 `notices.backgroundStatusCache`**（bool/默认关闭/随同步）：开启后面板未打开时也定时把过期的状态快照刷新到 localStorage，冷启动首帧不再因快照为空而闪骨架。
+2. **默认零请求**：开关值镜像到 localStorage，插件加载时只读镜像决定是否挂定时器——默认不装定时器、不发任何请求、不触碰服务端 3 秒 status 缓存（修复审查发现的「默认关闭仍每 60s 请求并清缓存」缺陷）。
+3. **动态装卸**：在高级开关面板保存/加载后即时装卸定时器，无需重启；任何失败静默处理。
+
+同步功能与 0.4.71 一致。
+
+### 0.4.71 配置同步面板展示对齐主界面
 
 1. **工作区会话名称跟随主界面**：后端改读 `session_projcache` 里主界面正在显示的会话标题，并采用「最后一条标题生效」（用户重命名终于优先于旧的 provider 标题），不再固定按 provider/fallback 优先级取旧标题。
 2. **版本回退更新说明悬停看全文**：过长的说明改为独立 fixed 浮层展示，鼠标悬停即可查看全文并滚动，修复原生 `title` 气泡在弹窗内显示不全、移入即消失的问题。

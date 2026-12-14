@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.71** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.72** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.71 Config-sync panel display aligned with the main UI (this update)
+### 0.4.72 Background status cache is now an advanced toggle, disabled by default (this update)
+
+1. **New advanced toggle `notices.backgroundStatusCache`** (bool/off by default/synced): when on, an expired status snapshot is refreshed into localStorage on a timer even while the panel is closed, so a cold start no longer flashes a skeleton frame.
+2. **Zero requests by default**: the toggle value is mirrored to localStorage and plugin load only reads the mirror to decide whether to install the timer — by default no timer, no requests, and the server 3s status cache is untouched (fixes the review-found defect where "disabled by default" still polled every 60s and cleared the cache).
+3. **Dynamic install/uninstall**: the timer is installed/uninstalled immediately when the advanced toggle is loaded/saved, no restart needed; all failures are silent.
+
+Sync behavior matches 0.4.71.
+
+### 0.4.71 Config-sync panel display aligned with the main UI
 
 1. **Workspace session names follow the main UI**: the backend now reads the title the DSH main UI shows from `session_projcache`, with last-event-wins (user renames finally take priority over stale provider titles) instead of a fixed provider/fallback priority.
 2. **Hover to read full rollback release notes**: overlong notes now render in a standalone fixed layer with full text and scrolling, fixing the native `title` tooltip being clipped inside the modal and disappearing on hover.

@@ -954,6 +954,19 @@
           "riskZh": "关掉后 push 与 pull 并发时，后写的进程会把先写的整份清单抹掉。",
           "riskEn": "Off, concurrent push and pull overwrite each other's entries.",
           "wired": "dsh-sync-common.ps1 Add-SyncNotice"
+        },
+        {
+          "id": "notices.backgroundStatusCache",
+          "type": "bool",
+          "default": false,
+          "sync": true,
+          "labelZh": "后台定时查验并缓存状态",
+          "labelEn": "Background status check & cache",
+          "descZh": "即使没打开配置同步页面，也让插件在后台按缓存到期时间自动查验一次状态并写入本地快照，下次打开页面可秒显。",
+          "descEn": "Even with the config-sync panel closed, let the plugin check status in the background once the snapshot expires and write it back, so the next open is instant.",
+          "riskZh": "开启后即使不打开面板也会定期请求 /config-sync/status（约每 60 秒检查一次、仅快照过期时才请求），会有少量后台往返；默认关闭，不改动现有行为。",
+          "riskEn": "On, the plugin periodically calls /config-sync/status in the background (checks every ~60s, requests only when the snapshot is stale), adding small background traffic. Off by default; no behavior change.",
+          "wired": "client.js installBackgroundStatusCache"
         }
       ]
     },

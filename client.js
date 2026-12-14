@@ -2089,6 +2089,7 @@ window.__ModuleLoader__.load({
         setBusy(true); setErr(''); setMsg('')
         try {
           const r = await callToggles()
+          applyBgStatusCacheFromToggles(r)
           setData(r)
           setDraft(toDraft(r))
         } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
@@ -2110,6 +2111,7 @@ window.__ModuleLoader__.load({
         try {
           const r = await callToggles({ values: draft })
           const fresh = await callToggles()
+          applyBgStatusCacheFromToggles(fresh)
           setData(fresh)
           setDraft(toDraft(fresh))
           setMsg(r.exported > 0
@@ -5181,6 +5183,66 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** __bg_status_cache__：后台定时查验并缓存状态（高级开关 notices.backgroundStatusCache，默认关闭）。
+     *  面板没打开时没人调 callStatus，localStorage 快照过期后就一直是空的，下次冷启动首帧又变骨架。
+     *  开关值镜像到 localStorage：apply 时只读镜像（同步、零请求）决定装不装定时器——
+     *  默认镜像不存在 → 不装定时器、不发任何请求、清缓存也不受影响。
+     *  面板 load/save 高级开关时把 server 值写回镜像并动态装卸（无需重启），
+     *  只有开启且快照已过期时才静默 callStatus() 回写快照。任何失败都静默，绝不打扰用户。 */
+    const BG_STATUS_CACHE_KEY = 'dsh-config-sync:bg-status-cache-enabled'
+    function readBgStatusCacheEnabled() {
+      try { return typeof localStorage !== 'undefined' && localStorage.getItem(BG_STATUS_CACHE_KEY) === '1' } catch { return false }
+    }
+    function writeBgStatusCacheEnabled(v) {
+      try {
+        if (typeof localStorage === 'undefined') return
+        if (v) localStorage.setItem(BG_STATUS_CACHE_KEY, '1')
+        else localStorage.removeItem(BG_STATUS_CACHE_KEY)
+      } catch { }
+    }
+    let bgStatusCacheTimer = null
+    let bgStatusCacheEnabled = false
+    function installBackgroundStatusCache(enabled) {
+      // 可重复调用（面板保存时动态装卸）：先卸载上一次的定时器
+      try { if (bgStatusCacheTimer) clearInterval(bgStatusCacheTimer) } catch { }
+      bgStatusCacheTimer = null
+      bgStatusCacheEnabled = !!enabled
+      if (!bgStatusCacheEnabled) return function () { }
+      let inFlight = false
+      const tick = async () => {
+        if (inFlight || !bgStatusCacheEnabled) return
+        inFlight = true
+        try {
+          // 只读闭包开关值，不再发 callToggles —— 避免默认关闭时每 60s 请求并清服务端缓存
+          if (readStatusSnapInfo()) return
+          await callStatus()
+        } catch { /* 后台任务：静默 */ }
+        finally { inFlight = false }
+      }
+      try {
+        bgStatusCacheTimer = setInterval(tick, 60 * 1000)
+      } catch { return function () { } }
+      return function () {
+        try { if (bgStatusCacheTimer) clearInterval(bgStatusCacheTimer) } catch { }
+        bgStatusCacheTimer = null
+      }
+    }
+    // 面板 load/save 拿到 server 的 toggles 后调用：把开关值镜像到 localStorage 并动态装卸定时器
+    function applyBgStatusCacheFromToggles(data) {
+      try {
+        let enabled = false
+        for (const c of (data && data.categories) || []) {
+          let hit = false
+          for (const t of (c && c.toggles) || []) {
+            if (t && t.id === 'notices.backgroundStatusCache') { enabled = t.value === true; hit = true; break }
+          }
+          if (hit) break
+        }
+        writeBgStatusCacheEnabled(enabled)
+        installBackgroundStatusCache(enabled)
+      } catch { }
+    }
+
     function apply(ctx) {
       // 设计系统先落地：样式只插一次，卸载时不回收（重新挂载复用同一份）。
       injectTheme()
@@ -5227,6 +5289,15 @@ window.__ModuleLoader__.load({
         if (typeof ctx.effect === 'function') ctx.effect(function () { return function () { try { offBeacon() } catch { } } })
       } catch (error) {
         try { console.warn('[dsh-config-sync] exit beacon install failed:', error) } catch { }
+      }
+
+      // __bg_status_cache__：后台定时查验并缓存。apply 时只读 localStorage 镜像决定装不装：
+      // 镜像缺失（默认）→ 不装定时器、零请求、不影响现有行为；面板 load/save 会动态装卸。
+      try {
+        var offBgStatusCache = installBackgroundStatusCache(readBgStatusCacheEnabled())
+        if (typeof ctx.effect === 'function') ctx.effect(function () { return function () { try { offBgStatusCache() } catch { } } })
+      } catch (error) {
+        try { console.warn('[dsh-config-sync] background status cache install failed:', error) } catch { }
       }
 
       // 0.3.76：给客户端的 sessions 服务套上 agent-busy 自愈钩子。
