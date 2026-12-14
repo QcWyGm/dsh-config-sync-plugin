@@ -540,28 +540,17 @@ function probeRemoteQuick(url, settings, budgetMs) {
   if (!url) return Promise.resolve(null)
   const cached = probeRemoteCached(url)
   if (cached) return Promise.resolve(cached)
+  // 0.4.69 完全后台化：缓存未命中立即返回 unknown，探测在后台跑（probeRemote 内部写
+  // remoteProbeCache），完成后 emitStatusRefresh() 回推一次清 status 缓存。budgetMs 保留
+  // 签名兼容调用点，但不再阻塞。__0469_probe_background__
   const unknown = { heads: null, files: null }
-  const running = probeRemote(url, settings)
-  return new Promise((resolve) => {
-    let done = false
-    const timer = setTimeout(() => {
-      if (done) return
-      done = true
-      resolve(probeRemoteCached(url) || unknown)
-    }, budgetMs)
-    if (typeof timer.unref === 'function') timer.unref()
-    running.then((value) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      resolve(value || unknown)
-    }, () => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      resolve(unknown)
-    })
-  })
+  try {
+    Promise.resolve(probeRemote(url, settings)).then(
+      () => { try { emitStatusRefresh() } catch { } },
+      () => { try { emitStatusRefresh() } catch { } },
+    )
+  } catch { }
+  return Promise.resolve(unknown)
 }
 
 function readBundles(profileDir) {
@@ -1250,7 +1239,7 @@ async function inspect(config) {
   const phase = repoPhase(repo)
   // 云端有没有「可拉的内容」：只在本地仓库还没就位时才探（真仓库不需要每次刷面板都打一次网络）
   const remoteProbeUrl = gitRemoteUrl || settings.remoteUrl || ''
-  const remoteProbe = (remoteProbeUrl && phase !== 'ok') ? await probeRemoteQuick(remoteProbeUrl, settings, 2500) : null
+  const remoteProbe = (remoteProbeUrl && phase !== 'ok') ? await probeRemoteQuick(remoteProbeUrl, settings, 0) : null
   const remoteHeads = remoteProbe ? remoteProbe.heads : null
   // 分支指向的树里有几个文件 —— 这才是「有没有内容」的真判据：分支还在但树被删空，等同空中空
   const remoteFiles = remoteProbe ? remoteProbe.files : null
@@ -2122,6 +2111,12 @@ function sessionTitleOf(dshHome, sessionId) {
 // mtime 晚于 lastSyncAt 但已被 capture 收录的事件，用 lastSyncAt 当分水岭会误报 pending。
 // 用 capturedAt 当 since，让「上次同步真正抓取内容的时刻」成为唯一分水岭。
 // 传空/旧版不传时回落 lastSyncAt，向后兼容。readContentBaseline/writeContentBaseline 共用这个 since。
+// 0.4.69 指纹增量缓存：同一文件 mtime+size 未变时复用上次指纹，跳过昂贵的
+// contentFingerprint / sessionSubstantiveFingerprint 文件读取（冷启动大头之一）。写后由
+// invalidateFingerprintCache() 清空（invalidateStatusCache 触发时一并清）。__0469_fp_cache__
+const fingerprintCache = new Map() // path -> { mtimeMs, size, fp }
+function invalidateFingerprintCache() { fingerprintCache.clear() }
+
 function localPending(dshHome, lastSyncAt, profileName, ctx = {}, capturedAt = null) {
   const since = capturedAt ? Date.parse(capturedAt) : (lastSyncAt ? Date.parse(lastSyncAt) : NaN)
   if (!Number.isFinite(since)) return { known: false, pending: 0, newestAt: '', sample: [], groups: [] }
@@ -2198,11 +2193,17 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}, capturedAt = n
     // 纯宿主事件（session/title、step/start、model/selection…）变化不再误报 pending；
     // 非会话文件仍用 contentFingerprint。语义 fp 异常时回落 contentFingerprint。
     if (rebuild || st.mtimeMs > since) {
-      try {
-        fp = basename(cur) === 'session.v4.jsonl.zstd'
-          ? sessionSubstantiveFingerprint(cur, ctx.appRoot)
-          : contentFingerprint(cur, ctx.appRoot)
-      } catch { fp = contentFingerprint(cur, ctx.appRoot) }
+      const cachedFp = fingerprintCache.get(cur)
+      if (cachedFp && cachedFp.mtimeMs === st.mtimeMs && cachedFp.size === st.size && cachedFp.fp) {
+        fp = cachedFp.fp
+      } else {
+        try {
+          fp = basename(cur) === 'session.v4.jsonl.zstd'
+            ? sessionSubstantiveFingerprint(cur, ctx.appRoot)
+            : contentFingerprint(cur, ctx.appRoot)
+        } catch { fp = contentFingerprint(cur, ctx.appRoot) }
+        fingerprintCache.set(cur, { mtimeMs: st.mtimeMs, size: st.size, fp })
+      }
     }
     if (rebuild && fp) rebuild[key] = fp
     if (st.mtimeMs > since) {
@@ -2259,14 +2260,20 @@ function localPending(dshHome, lastSyncAt, profileName, ctx = {}, capturedAt = n
       items: groupItems.get(id) || [],
     }))
     .sort((a, b) => b.count - a.count)
+  // 0.4.69 fail-safe：扫描被预算/上限截断时清单不完整，绝不能报 0 待办（漏报比慢严重）。
+  // pending 至少置 1，并标记 maybe/timeout，让面板偏向显示「待推送」。__0469_failsafe__
+  const wasTruncated = truncated
+  const safePending = wasTruncated ? Math.max(pending, 1) : pending
   return {
     known: true,
-    pending,
+    pending: safePending,
+    maybe: wasTruncated ? true : false,
+    timeout: wasTruncated ? true : false,
     newestAt: newest ? new Date(newest).toISOString() : '',
     sample,
     groups,
     profileName: profileName || 'desktop',
-    truncated: scanned >= scanCap || Date.now() >= deadline,
+    truncated: wasTruncated,
   }
 }
 
@@ -2694,7 +2701,7 @@ async function handleSettings(req, res, config) {
         await checkAndQueueAutoSync(dshHome, config, newSettings, repoPathResolved, appRoot, { isManualTrigger: true, shouldCloseDsh: false })
       }
     }
-    sendJson(res, 200, response)
+    invalidateStatusCache(); sendJson(res, 200, response)
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }
@@ -4264,7 +4271,7 @@ async function handleScope(req, res, config) {
       const appRoot = resolveAppRoot(config?.appRoot) || ''
       const { scope, groups } = collectScopeGroups(dshHome, appRoot)
       const totalBytes = groups.reduce((s, g) => s + (g.bytes || 0), 0)
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         deleteCloud: scope.deleteCloud === true,
         path: scopePath(dshHome),
@@ -4321,7 +4328,7 @@ async function handleScope(req, res, config) {
     }
     const file = writeScope(dshHome, { deleteCloud: body.deleteCloud === true, groups: clean })
     if (extraDirty) { try { saveExtraConfig(dshHome, extraForScope) } catch { } }
-    sendJson(res, 200, { ok: true, path: file, deleteCloud: body.deleteCloud === true })
+    invalidateStatusCache(); sendJson(res, 200, { ok: true, path: file, deleteCloud: body.deleteCloud === true })
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }
@@ -4411,7 +4418,7 @@ async function handleExtraConfig(req, res, config) {
     const cfgPath = extraConfigPath(dshHome)
     if (req.method === 'GET') {
       const cfg = readExtraConfig(dshHome)
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         path: cfgPath,
         exists: isFile(cfgPath),
@@ -4462,7 +4469,7 @@ async function handleExtraConfig(req, res, config) {
       }
     }
     const p = saveExtraConfig(dshHome, cur)
-    sendJson(res, 200, { ok: true, path: p, config: readExtraConfig(dshHome) })
+    invalidateStatusCache(); sendJson(res, 200, { ok: true, path: p, config: readExtraConfig(dshHome) })
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }
@@ -4588,14 +4595,14 @@ function saveToggleValues(dshHome, flat, values) {
 async function handleToggles(req, res, config) {
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   const schema = readToggleSchema()
-  if (!schema) { sendJson(res, 200, { ok: false, error: 'toggles-schema.json 缺失或损坏（包不完整）' }); return }
+  if (!schema) { invalidateStatusCache(); sendJson(res, 200, { ok: false, error: 'toggles-schema.json 缺失或损坏（包不完整）' }); return }
   const flat = flattenToggleSchema(schema)
   try {
     if (req.method === 'GET') {
       const values = readToggleValues(dshHome, flat)
       const repo = resolveRepo(config?.repoPath, dshHome).repo || ''
       const repoFile = repo ? join(repo, 'settings', TOGGLES_NAME) : ''
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         path: togglesPath(dshHome),
         repoPath: repoFile,
@@ -4677,7 +4684,7 @@ async function handleToggles(req, res, config) {
         }
       } catch { exported = 0 }
     }
-    sendJson(res, 200, { ok: true, path: p, saved: n, exported, repoPath: repo ? join(repo, 'settings', TOGGLES_NAME) : '' })
+    invalidateStatusCache(); sendJson(res, 200, { ok: true, path: p, saved: n, exported, repoPath: repo ? join(repo, 'settings', TOGGLES_NAME) : '' })
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }
@@ -4688,7 +4695,7 @@ async function handleConflict(req, res, config) {
   try {
     if (req.method === 'GET') {
       const obj = readConflicts(dshHome)
-      if (!obj) { sendJson(res, 200, { ok: true, exists: false, path: conflictPath(dshHome) }); return }
+      if (!obj) { invalidateStatusCache(); sendJson(res, 200, { ok: true, exists: false, path: conflictPath(dshHome) }); return }
       const items = obj.items.map((it) => ({
         path: String(it.path || ''),
         kind: String(it.kind || ''),
@@ -4702,7 +4709,7 @@ async function handleConflict(req, res, config) {
         cloudSaved: it.cloudSaved === true,
         choice: String(it.choice || ''),
       }))
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         exists: true,
         path: conflictPath(dshHome),
@@ -4740,7 +4747,7 @@ async function handleConflict(req, res, config) {
 
     if (body.action === 'reset') {
       try { unlinkSync(conflictPath(dshHome)) } catch { }
-      sendJson(res, 200, { ok: true, cleared: true })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, cleared: true })
       return
     }
 
@@ -4769,7 +4776,7 @@ async function handleConflict(req, res, config) {
       const dst = join(repo, rel)
       mkdirSync(dirname(dst), { recursive: true })
       writeFileSync(dst, readFileSync(src))
-      sendJson(res, 200, { ok: true, restored: rel, side })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, restored: rel, side })
       return
     }
 
@@ -4784,7 +4791,7 @@ async function handleConflict(req, res, config) {
     }
     const saved = writeConflicts(dshHome, obj)
     const pending = obj.items.filter((it) => !it.choice).length
-    sendJson(res, 200, {
+    invalidateStatusCache(); sendJson(res, 200, {
       ok: true,
       path: saved,
       pending,
@@ -4796,9 +4803,53 @@ async function handleConflict(req, res, config) {
   }
 }
 
+// ══ 0.4.69 提速-status ══════════════════════════════════════════════════════
+// inspect 只读但每次都跑 5 条 git + 本机目录扫描（稳态 ~1s）。status 数据稳定，
+// 给进程级缓存：相同 config 关键字段在 3 秒 TTL 内复用结果；并发请求共享同一个
+// in-flight Promise；?force=1 绕过缓存。所有写请求后必须 invalidateStatusCache()
+// （见 apply() 里 withLang 的 POST 包装 + 各写 handler 显式调用），否则会读到旧快照。__0469_status_cache__
+const STATUS_CACHE_TTL = 3000
+const statusCache = new Map()     // key -> { at, data }
+const statusInflight = new Map()  // key -> Promise
+function statusCacheKey(config) {
+  return [config?.repoPath || '', config?.profileName || '', config?.dshHome || '', config?.appRoot || ''].join('\u0000')
+}
+function invalidateStatusCache() {
+  statusCache.clear()
+  statusInflight.clear()
+  try { if (typeof invalidateFingerprintCache === 'function') invalidateFingerprintCache() } catch { }
+}
+async function inspectCached(config, force) {
+  const key = statusCacheKey(config)
+  if (!force) {
+    const hit = statusCache.get(key)
+    if (hit && Date.now() - hit.at < STATUS_CACHE_TTL) return hit.data
+    const running = statusInflight.get(key)
+    if (running) return running
+  }
+  const task = Promise.resolve().then(() => inspect(config)).then((data) => {
+    try { statusCache.set(key, { at: Date.now(), data }) } catch { }
+    return data
+  }).finally(() => {
+    try { statusInflight.delete(key) } catch { }
+  })
+  if (!force) statusInflight.set(key, task)
+  return task
+}
+// ④ 后台探测完成后的回推：清掉 status 缓存，让下一次 inspect 读到新鲜 remoteProbeCache。
+// 本环境无 SSE/EventSource 通道，即时推送不可行；靠此标志 + 面板 2 分钟 auto-check refresh 兜底（记录为已知滞后）。__0469_emit_refresh__
+let remoteProbeRefreshPending = false
+function emitStatusRefresh() {
+  remoteProbeRefreshPending = true
+  try { invalidateStatusCache() } catch { }
+}
+
 async function handleStatus(req, res, config) {
   try {
-    sendJson(res, 200, await inspect(config))
+    const force = /[?&]force=1(?:&|$)/.test(String(req && req.url || '')) || (() => {
+      try { const b = req && req.body; return b && (b.force === true || String(b.force) === '1') } catch { return false }
+    })()
+    sendJson(res, 200, await inspectCached(config, force))
   } catch (error) {
     sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
   }
@@ -5016,7 +5067,7 @@ async function handleAuto(req, res, config) {
         autoState.lastCheckAt = Date.now()
         autoState.lastCheckError = ''
         autoState.drift = null
-        sendJson(res, 200, {
+        invalidateStatusCache(); sendJson(res, 200, {
           ok: true, action, drift: null, error: null, pendingPull: true,
           note: t(
             '本机仓库还没内容：云端有内容就点「拉取」；两边都空就点「初始化推送」。比对差异要有仓库内容之后才做',
@@ -5037,13 +5088,13 @@ async function handleAuto(req, res, config) {
         )
       }
       autoState.drift = drift
-      sendJson(res, 200, { ok: true, action, drift, error: autoState.lastCheckError || null })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, drift, error: autoState.lastCheckError || null })
       return
     }
 
     if (action === 'cancel') {
       autoState.pending = null
-      sendJson(res, 200, { ok: true, action, pending: null })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, pending: null })
       return
     }
 
@@ -5052,7 +5103,7 @@ async function handleAuto(req, res, config) {
       const preview = snap.kind === 'profile'
         ? { ...restorePreview(dshHome, snap.dir, config), kind: 'profile' }
         : restorePreviewForKind(snap, dshHome)
-      sendJson(res, 200, { ok: true, action, preview })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, preview })
       return
     }
 
@@ -5076,7 +5127,7 @@ async function handleAuto(req, res, config) {
         closed = closeDsh()
         autoState.pending.closeRequested = closed
       }
-      sendJson(res, 200, { ok: true, action, pending: autoState.pending, closeRequested: closed })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, pending: autoState.pending, closeRequested: closed })
       return
     }
 
@@ -5090,7 +5141,7 @@ async function handleAuto(req, res, config) {
       if (!logRepo) throw new Error(t('没有可查看的仓库目录', 'No repo directory to inspect'))
       const r = await runGit(['-C', logRepo, 'log', '--oneline', '--graph', '--decorate', '--all', '-20'], gitProbeEnv(settings), 20000)
       if (!r.ok) throw new Error(t(`读取分叉日志失败：${r.out || 'git log 返回非零'}`, `Failed to read divergence log: ${r.out || 'git log returned non-zero'}`))
-      sendJson(res, 200, { ok: true, action, repo: logRepo, log: r.out })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, repo: logRepo, log: r.out })
       return
     }
 
@@ -5134,7 +5185,7 @@ async function handleAuto(req, res, config) {
       }
 
       clearConflictList(dshHome)
-      sendJson(res, 200, { ok: true, action, strategy, branch, repo: targetRepo, backupDir, conflictsCleared: true, next: 'pull-now' })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, strategy, branch, repo: targetRepo, backupDir, conflictsCleared: true, next: 'pull-now' })
       return
     }
 
@@ -5170,7 +5221,7 @@ async function handleAuto(req, res, config) {
         closed = closeDsh()
         autoState.pending.closeRequested = closed
       }
-      sendJson(res, 200, { ok: true, action, pending: autoState.pending, closeRequested: closed })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, pending: autoState.pending, closeRequested: closed })
       return
     }
 
@@ -5568,7 +5619,7 @@ async function handleRoots(req, res, config) {
           return c
         })(),
       }
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         roots: localRoots,
         confirmed: Array.isArray(saved.confirmed) ? saved.confirmed : [],
@@ -5652,7 +5703,7 @@ async function handleRoots(req, res, config) {
     // 根都确认了，待确认清单就没意义了：清掉，下次拉取不再拦
     try { if (existsSync(pendingPathOf(dshHome))) unlinkSync(pendingPathOf(dshHome)) } catch { }
 
-    sendJson(res, 200, {
+    invalidateStatusCache(); sendJson(res, 200, {
       ok: true,
       roots: next,
       warns,
@@ -6013,7 +6064,7 @@ function cacheGuardSnapshot(config) {
 async function handleCacheGuard(req, res, config) {
   if (req.method === 'GET') {
     const report = cacheGuardRun(config, { apply: false, source: 'panel' })
-    sendJson(res, 200, {
+    invalidateStatusCache(); sendJson(res, 200, {
       ok: true,
       applied: false,
       state: cacheGuardSnapshot(config),
@@ -6034,7 +6085,7 @@ async function handleCacheGuard(req, res, config) {
     const action = String(body.action || 'scan')
     if (action === 'scan') {
       const report = cacheGuardRun(config, { apply: false, source: 'panel' })
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         applied: false,
         state: cacheGuardSnapshot(config),
@@ -6048,7 +6099,7 @@ async function handleCacheGuard(req, res, config) {
     }
     if (action === 'sweep') {
       const report = cacheGuardRun(config, { apply: true, source: 'panel' })
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         applied: true,
         state: cacheGuardSnapshot(config),
@@ -6065,12 +6116,12 @@ async function handleCacheGuard(req, res, config) {
       const ids = Array.isArray(body.ids) ? body.ids.map((x) => String(x || '').trim()).filter(Boolean) : []
       if (ids.length === 0) throw new Error(t('ids 不能为空', 'ids must not be empty'))
       const out = clearSessionCaches(dshHomeOf(config), ids, { reason: 'panel' })
-      sendJson(res, 200, { ok: true, applied: true, removed: out.removed || [], errors: out.errors || [], state: cacheGuardSnapshot(config) })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, applied: true, removed: out.removed || [], errors: out.errors || [], state: cacheGuardSnapshot(config) })
       return
     }
     if (action === 'busy') {
       const out = cacheGuardOnBusy(config, body.sessionId)
-      sendJson(res, 200, out)
+      invalidateStatusCache(); sendJson(res, 200, out)
       return
     }
     throw new Error(t('action 只能是 scan / sweep / clear / busy', 'action must be one of scan / sweep / clear / busy'))
@@ -6162,7 +6213,7 @@ async function handleFeedback(req, res, config) {
             viaPlugin: items.filter((x) => x.viaPlugin).length,
             viaWeb: items.filter((x) => !x.viaPlugin).length,
           }
-          sendJson(res, 200, {
+          invalidateStatusCache(); sendJson(res, 200, {
             ...base,
             connected: !!tok,
             readAnon: !tok,
@@ -6177,7 +6228,7 @@ async function handleFeedback(req, res, config) {
           lastError = String((error && error.message) || error)
         }
       }
-      sendJson(res, 200, { ...base, error: lastError || t('读不到 issue 列表', 'Cannot read the issue list') })
+      invalidateStatusCache(); sendJson(res, 200, { ...base, error: lastError || t('读不到 issue 列表', 'Cannot read the issue list') })
     } catch (error) {
       sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
     }
@@ -6202,7 +6253,7 @@ async function handleFeedback(req, res, config) {
       const me = await ghIdentity(token, dshHome)
       writeGh(dshHome, { token, repo, login: me })
       const owner = ownerOf(repo)
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         connected: true,
         repo,
@@ -6226,7 +6277,7 @@ async function handleFeedback(req, res, config) {
         else failed.push(item)
       }
       writeOutbox(dshHome, failed)
-      sendJson(res, 200, { ok: true, sent, remaining: failed.length })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, sent, remaining: failed.length })
       return
     }
 
@@ -6246,7 +6297,7 @@ async function handleFeedback(req, res, config) {
       const state = String(payload.state || 'closed') === 'closed' ? 'closed' : 'open'
       const r = await ghApi(`/repos/${g.repo}/issues/${number}`, { method: 'PATCH', token: g.token, body: { state } })
       if (!r.ok) throw new Error(`${r.status} ${String((r.json && r.json.message) || '').slice(0, 160)}`)
-      sendJson(res, 200, { ok: true, number, state })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, number, state })
       return
     }
 
@@ -6257,7 +6308,7 @@ async function handleFeedback(req, res, config) {
 
     // 没令牌：不硬失败，给一条浏览器预填链接（浏览器登录了 GitHub 就能点提交）
     if (!g.token) {
-      sendJson(res, 200, {
+      invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         needToken: true,
         submitted: false,
@@ -6269,14 +6320,14 @@ async function handleFeedback(req, res, config) {
 
     const r = await createIssue(g.repo, g.token, title, text, config)
     if (r.ok && r.json) {
-      sendJson(res, 200, { ok: true, number: r.json.number, url: r.json.html_url, item: issueToItem(r.json) })
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, number: r.json.number, url: r.json.html_url, item: issueToItem(r.json) })
       return
     }
     // 建 issue 失败：进本机队列，网络好了点「补发」
     const items = readOutbox(dshHome)
     items.push({ title, body: text, createdAt: new Date().toISOString(), error: `${r.status} ${String((r.json && r.json.message) || '').slice(0, 160)}` })
     writeOutbox(dshHome, items)
-    sendJson(res, 200, {
+    invalidateStatusCache(); sendJson(res, 200, {
       ok: true,
       queued: true,
       remaining: items.length,
@@ -6294,7 +6345,22 @@ export function apply(ctx, config) {
     ctx.inject(['webServer'], (scoped) => {
       // 每个请求按 accept-language 决定返回中文还是英文：AsyncLocalStorage 让 t() 在
       // 任何异步后续里都能读到本次请求的语言，不用把语言参数一层层往下传。
-      const withLang = (handler) => (req, res) => langStore.run(pickLang(req), () => handler(req, res, config))
+      // 0.4.69：所有写请求（POST）响应结束时统一失效 status 缓存，杜绝写后读到旧 inspect 快照。
+      // GET（含 handleStatus 自身）不清——否则 status 缓存永远存不上。__0469_withlang_invalidate__
+      const withLang = (handler) => (req, res) => langStore.run(pickLang(req), () => {
+        try {
+          const method = String((req && req.method) || '').toUpperCase()
+          if (method === 'POST' && res && typeof res.end === 'function') {
+            const origEnd = res.end.bind(res)
+            let cleared = false
+            res.end = function (...args) {
+              if (!cleared) { cleared = true; try { invalidateStatusCache() } catch { } }
+              return origEnd(...args)
+            }
+          }
+        } catch { }
+        return handler(req, res, config)
+      })
       scoped.effect(() => scoped.webServer.register({
         kind: 'exact',
         path: ROUTE_STATUS,

@@ -1,12 +1,12 @@
 {
-  "version": "0.4.68",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.68/dsh-config-sync-plugin-0.4.68.tgz",
-  "releasedAt": "2026-12-12",
-  "notes": "0.4.68 版本回退说明改为云端实时拉取 GitHub Releases：此前回退列表每个版本只显示「历史版本」占位，更新说明硬编码在 client.js 字典里，每发一个新版都要手动补一条、旧客户端永远看不到新说明。现在回退列表拉 GitHub Releases 的 body，自动概括成中英双语随版本返回（6 小时缓存 + gh-proxy 反代兜底 + 15 秒超时 + 单条失败回退本地字典）；英文概括若为占位符则回退本地字典。同时合并线上 0.4.67 的 capture.ps1 / dsh-sync-common.ps1 路径占位符正则修复（本地此前落后一版）。其余功能与 0.4.67 一致。",
-  "notesEn": "0.4.68 Rollback release notes now come live from GitHub Releases: the rollback list used to show a \"Historical version\" placeholder for every entry, with notes hard-coded in a client.js dictionary that had to be updated by hand on every release and was never visible to older clients. The list now reads GitHub Releases bodies and returns an auto-summarised zh/en note per version (6-hour cache + gh-proxy fallback + 15s timeout + per-entry fallback to the local dictionary); placeholder English notes fall back to the local dictionary as well. Also merges the 0.4.67 path-placeholder regex fix in capture.ps1 / dsh-sync-common.ps1 that the local tree was one version behind on. All other behaviour matches 0.4.67.",
+  "version": "0.4.69",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.69/dsh-config-sync-plugin-0.4.69.tgz",
+  "releasedAt": "2026-12-14",
+  "notes": "0.4.69 首屏加载提速：①砍掉面板挂载时紧跟 useSync 之后的第二次 status 请求，首调自动检查只补 drift 字段、不整体覆盖缓存快照，刷新按钮与 2 分钟定时仍走强刷；②status 结果加进程级缓存（相同仓库配置 3 秒 TTL + 并发 in-flight 去重 + ?force=1 强制绕过），所有写请求响应结束后统一失效缓存，避免写后读到旧快照；③云端探测完全后台化，缓存未命中立即返回 unknown 不阻塞面板，探测完成后回推刷新；④本机待推送扫描加 mtime+size 指纹增量缓存，跳过重复的文件指纹读取，扫描被预算截断时 fail-safe 至少报 1 条待推送（多报不漏报）。纯性能与展示改进，功能与 0.4.68 一致。",
+  "notesEn": "0.4.69 Faster first paint: (1) drop the second status request right after useSync on panel mount — the first auto-check only patches the drift field instead of replacing the cached snapshot, while the refresh button and the 2-minute timer still force a refresh; (2) add a process-level cache for status results (3s TTL per repo config + in-flight de-duplication + ?force=1 bypass), invalidated on every write response so writes never read a stale snapshot; (3) make the remote probe fully background — a cache miss resolves unknown immediately and the panel refreshes once the probe finishes; (4) add an mtime+size fingerprint cache to local pending scanning, skipping repeated content-fingerprint reads, and fail safe to at least one pending item when the scan is cut short by its budget (over-report rather than miss). Performance and display changes only; functionality matches 0.4.68.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 638877,
-  "sha256": "8c2b13762661cf5c0ba9ba646787b3166febb0923beb517d2b9d2b6b8484a401",
-  "npmSha256": "623e85e4df23f0ede188060b53c5f6c5762fa68b14d59b09d0d6be461d6fdbda",
-  "npmBytes": 726427
+  "tgzBytes": 643380,
+  "sha256": "e4a0148a58f38a23e6893ed3af2ffacead20c690ed79eafc951161d187add967",
+  "npmSha256": "",
+  "npmBytes": 0
 }

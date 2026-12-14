@@ -615,12 +615,13 @@ window.__ModuleLoader__.load({
       } catch { /* 隐私模式 / 配额满：静默跳过，不影响面板 */ }
     }
 
-    /** 单次 status 请求：15 秒超时（后端正常应在 2 秒内答完，超时基本就是后端卡住了）。 */
-    async function statusOnce() {
+    /** 单次 status 请求：15 秒超时（后端正常应在 2 秒内答完，超时基本就是后端卡住了）。__0469_force__ force=true 时加 ?force=1 绕过后端 3s 缓存。 */
+    async function statusOnce(force) {
       const controller = typeof AbortController === 'function' ? new AbortController() : null
       const timer = controller ? setTimeout(() => { try { controller.abort() } catch { } }, 15000) : null
       try {
-        const res = await fetch('/config-sync/status', {
+        const url = force ? '/config-sync/status?force=1' : '/config-sync/status'
+        const res = await fetch(url, {
           cache: 'no-store',
           credentials: 'same-origin',
           headers: langHeaders(),
@@ -645,11 +646,11 @@ window.__ModuleLoader__.load({
      * 不该让面板停在「读取失败」上等用户手动点「重新检测」。
      * 3 次都失败才抛——并且文案里明确说重试过，免得用户以为是永久故障。
      */
-    async function callStatus() {
+    async function callStatus(force) {
       let last = null
       for (let i = 0; i < 3; i++) {
         try {
-          return await statusOnce()
+          return await statusOnce(force)
         } catch (e) {
           last = e
           const aborted = Boolean(e && (e.name === 'AbortError' || /abort/i.test(String(e.message || ''))))
@@ -967,7 +968,7 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setErr('')
         try {
-          const d = await callStatus()
+          const d = await callStatus(true)
           setData(d)
           setStale(false)
           if (typeof done === 'function') done(null, d)
@@ -3663,18 +3664,30 @@ window.__ModuleLoader__.load({
       }
 
       // 打开面板就自动检查一次云端，之后每 2 分钟复查一次（只读，不改仓库、不动 profile）
+      // 0.4.69 提速：挂载时 useSync() 已经拉过一次 status（statusOnce 落 5s 短缓存 + localStorage 快照），
+      // 这里首调 check 后不再多拉一次 status（run(true) 跳过 refresh）。真要刷新的场景：
+      // 2 分钟 interval 的 run(false) 仍走 refresh(force=true) 覆盖外部 git 改动；点刷新按钮也走 force 路径。
       react.useEffect(() => {
         let alive = true
-        const run = async () => {
+        const run = async (skipRefresh) => {
           if (alive) setChecking(true)
           try {
-            await callAuto({ action: 'check' })
+            const r = await callAuto({ action: 'check' })
+            // 字段级 merge：首调 check 的 drift 若比快照新，只补 drift，不整体替换 data.auto。
+            // 保留 status 快照里的 auto.lastResult / checking 等字段，避免 toast/cloudLine 误判。__0469_merge__
+            if (skipRefresh && alive && r && typeof r === 'object' && 'drift' in r) {
+              setData((prev) => {
+                if (!prev || !prev.auto || !('drift' in prev.auto)) return prev
+                if (prev.auto.drift === r.drift) return prev
+                return { ...prev, auto: { ...prev.auto, drift: r.drift } }
+              })
+            }
           } catch { /* 检查失败不该挡住页面，状态行会显示失败原因 */ }
           if (alive) setChecking(false)
-          if (alive && typeof refresh === 'function') refresh()
+          if (!skipRefresh && alive && typeof refresh === 'function') refresh()
         }
-        run()
-        const timer = setInterval(run, 2 * 60 * 1000)
+        run(true)
+        const timer = setInterval(() => run(false), 2 * 60 * 1000)
         return () => { alive = false; clearInterval(timer) }
       }, [])
 

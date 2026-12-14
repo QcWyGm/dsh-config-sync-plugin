@@ -440,7 +440,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.68 Rollback release notes now come live from GitHub Releases (this update)
+### 0.4.69 Faster first paint (this update)
+
+1. **Drop the second status request on mount**: when the panel opens, `useSync()` already fetches status once (with a 5-second short cache and a localStorage snapshot); the auto-check right after it used to fire another status request. Now the first check only patches the newer `drift` field into the existing snapshot instead of replacing `data.auto` wholesale, preserving `lastResult`/`checking` so the status line does not misread; the refresh button and the 2-minute timer still force a refresh, covering external git changes.
+2. **Process-level status cache with in-flight de-duplication**: status results for the same repo config (four fields: repoPath/profileName/dshHome/appRoot) are reused within a 3-second TTL, and concurrent requests share one in-flight Promise; a forced refresh from the front end uses `?force=1` to bypass it. Every write request (POST) invalidates the cache when its response ends, so writes never read a stale snapshot.
+3. **Fully background remote probe**: probing whether the cloud has content while the local repo is not yet set up used to block the panel for up to 2.5 seconds. Now a cache miss resolves `unknown` immediately and the probe runs in the background, pushing one refresh once it completes to clear the status cache so the next read is fresh (no SSE channel available, so the 2-minute timer is the latest fallback).
+4. **Incremental fingerprint cache for pending scan**: the local pending scan reuses the last content fingerprint by `mtime + size` for unchanged files, skipping expensive repeated file reads; when the scan is cut short by its budget or a cap, a fail-safe reports at least one pending item and marks `maybe/timeout`, so the panel leans toward "pending" — over-report rather than miss.
+
+Performance and display changes only; functionality matches 0.4.68.
+
+### 0.4.68 Rollback release notes now come live from GitHub Releases
 
 0.4.68 Rollback release notes now come live from GitHub Releases: the rollback list used to show a "Historical version" placeholder for every entry, with notes hard-coded in a client.js dictionary that had to be updated by hand on every release and was never visible to older clients. The list now reads GitHub Releases bodies and returns an auto-summarised zh/en note per version (6-hour cache + gh-proxy fallback + 15s timeout + per-entry fallback to the local dictionary); placeholder English notes fall back to the local dictionary as well. Also merges the 0.4.67 path-placeholder regex fix in capture.ps1 / dsh-sync-common.ps1 that the local tree was one version behind on. All other behaviour matches 0.4.67.
 

@@ -438,7 +438,16 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.68 版本回退说明改为云端实时拉取 GitHub Releases（本次更新）
+### 0.4.69 首屏加载提速（本次更新）
+
+1. **砍掉挂载时的第二次 status 请求**：面板打开时 `useSync()` 已经拉过一次 status（带 5 秒短缓存 + localStorage 快照），紧跟其后的自动检查原本会再发一次 status。现在首调检查只把较新的 `drift` 字段补进已有快照，不整体覆盖 `data.auto`，保留 `lastResult`/`checking` 等字段避免状态行误判；刷新按钮与 2 分钟定时检查仍走强制刷新路径，覆盖外部 git 改动。
+2. **status 进程级缓存 + 并发去重**：相同仓库配置（repoPath/profileName/dshHome/appRoot 四字段）的状态结果在 3 秒 TTL 内复用，并发请求共享同一个 in-flight Promise；前端强制刷新走 `?force=1` 绕过缓存。所有写请求（POST）响应结束时统一失效缓存，杜绝写后读到旧快照。
+3. **云端探测完全后台化**：本地仓库未就位时探测云端是否有内容，原来会阻塞面板最多 2.5 秒。现在缓存未命中立即返回 unknown，探测在后台进行，完成后回推一次刷新清掉 status 缓存，下次读取即新鲜值（无 SSE 通道，最迟由 2 分钟定时检查兜底）。
+4. **待推送扫描指纹增量缓存**：本机待推送扫描对未变更文件按 `mtime + size` 复用上次内容指纹，跳过昂贵的重复文件读取；扫描被预算或上限截断时采用 fail-safe，待推送数至少报 1 并标记 `maybe/timeout`，面板偏向显示「待推送」，遵循多报不漏报。
+
+纯性能与展示改进，功能与 0.4.68 一致。
+
+### 0.4.68 版本回退说明改为云端实时拉取 GitHub Releases
 
 0.4.68 版本回退说明改为云端实时拉取 GitHub Releases：此前回退列表每个版本只显示「历史版本」占位，更新说明硬编码在 client.js 字典里，每发一个新版都要手动补一条、旧客户端永远看不到新说明。现在回退列表拉 GitHub Releases 的 body，自动概括成中英双语随版本返回（6 小时缓存 + gh-proxy 反代兜底 + 15 秒超时 + 单条失败回退本地字典）；英文概括若为占位符则回退本地字典。同时合并线上 0.4.67 的 capture.ps1 / dsh-sync-common.ps1 路径占位符正则修复（本地此前落后一版）。其余功能与 0.4.67 一致。
 
