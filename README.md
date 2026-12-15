@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.74** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.75** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.74 修复实验性 bundle 被误删（本次更新）
+### 0.4.75 DSH 更新期间抑制自动同步（本次更新）
+
+1. **更新即跳过**：前端订阅宿主 `updates`，进入 `installing` 阶段时写入 `config-sync-dsh-updating.json` 标志；周期复查、退出触发与退出信标三条自动同步入口在标志有效期内统一跳过，不再与 DSH 自动关闭抢写盘。
+2. **标志防护**：标志 20 分钟 TTL 过期失效，并带时钟偏移与写盘失败安全回退；不会因坏时间戳永久掐死同步。
+3. **其余不变**：pull-priority 排队、bundle 保留等同步功能与 0.4.74 一致。
+
+### 0.4.74 修复实验性 bundle 被误删
 
 1. **不再剔除**：`apply.ps1` 移除了「按宿主 app 版本强绑定剔除 `@deepseek-ai/dsh-experimental-*`」的门控；版本不一致或本机暂时找不到，也原样保留在 `profile\package.json`。
 2. **从备份恢复**：本次同步丢失的 4 个 experimental bundle（`cot-translation` / `session-titles` / `voice-input` / `forge`）已从配置备份恢复到仓库与本机 `package.json`，bundle 清单 25 → 29 项。

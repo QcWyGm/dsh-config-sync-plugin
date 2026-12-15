@@ -1,12 +1,12 @@
 {
-  "version": "0.4.74",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.74/dsh-config-sync-plugin-0.4.74.tgz",
+  "version": "0.4.75",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.75/dsh-config-sync-plugin-0.4.75.tgz",
   "releasedAt": "2026-12-15",
-  "notes": "0.4.74 修复实验性 bundle 被误删的问题：apply.ps1 不再按宿主版本强绑定剔除 @deepseek-ai/dsh-experimental-* bundle，版本不一致或本机暂时找不到也原样保留在 profile\\package.json；本次同步丢失的 4 个 experimental bundle（cot-translation / session-titles / voice-input / forge）已从配置备份恢复到仓库与本机 package.json（25 → 29 项）。纯落地层修复，pull-priority 排队与同步功能与 0.4.73 一致。",
-  "notesEn": "0.4.74 Fixes experimental bundles being wrongly dropped: apply.ps1 no longer removes @deepseek-ai/dsh-experimental-* bundles by host-version binding; bundles are kept in profile\\package.json even on version drift or when temporarily unresolved locally. The 4 experimental bundles lost in this sync (cot-translation / session-titles / voice-input / forge) were restored from the config backup into both the repo and local package.json (25 → 29 entries). Landing-layer fix only; pull-priority queue and sync behavior match 0.4.73.",
+  "notes": "0.4.75 DSH 更新期间抑制自动同步：前端订阅宿主 updates，进入 installing 阶段即写入 config-sync-dsh-updating.json 标志并每 20 分钟有效；周期复查、退出触发与退出信标三条自动同步入口在标志有效期内统一跳过，避免 DSH 自动关闭时正在进行推送/拉取导致写盘中断或配置损坏。标志带时钟偏移与 TTL 防护，写盘失败按失败安全方向回退。pull-priority 排队、bundle 保留等其余同步行为与 0.4.74 一致。",
+  "notesEn": "0.4.75 Suppresses auto-sync while DSH is updating: the front end subscribes to host updates and writes a config-sync-dsh-updating.json flag on the installing phase (20-minute TTL). All three auto-sync entry points — periodic recheck, on-close trigger and exit beacon — skip while the flag is valid, preventing push/pull from being interrupted by DSH's automatic shutdown and corrupting config. The flag has clock-skew and TTL guards and fails safe on write errors. Pull-priority queue and bundle retention behavior match 0.4.74.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 647233,
-  "sha256": "e2531804f895cc975d8e9295a034b549da4d26511f09474beefd418d41e239f4",
-  "npmSha256": "685a2d8b160e973373445cb3700f3d9ae28abdc4dc6bd0c44dfcba5ae366c097",
-  "npmBytes": 654747
+  "tgzBytes": 656668,
+  "sha256": "0baf974916a5adc0cbe292969b177e82958d6ee41f7ef891bf7a947c9cedc7a2",
+  "npmSha256": "",
+  "npmBytes": 0
 }

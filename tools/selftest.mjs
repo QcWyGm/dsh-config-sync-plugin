@@ -180,7 +180,37 @@ if (envInfo.isolated) {
   console.log(`  [SKIP] 自检：DSH_HOME 隔离 — selftest.isolatedHome 关着，本套自检直接操作 ${envInfo.realHome}`)
   console.log(`         会真写 settings / scope / conflict / backups，跑完靠 finally 还原，中途被杀会留下改动。`)
 }
-check('apply() 注册了路由', routes.size === 16 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+check('apply() 注册了路由', routes.size === 17 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update-guard') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+
+// [local] DSH 更新中抑制自动同步：update-guard 路由真置位/清除/回读（隔离 DSH_HOME，不碰真实配置）
+{
+  const g0 = JSON.parse((await call('/config-sync/update-guard', { headers: { host: 'localhost:3080' } })).body || '{}')
+  check('[local] update-guard GET 初始 updating=false', g0.ok === true && g0.updating === false, JSON.stringify(g0))
+  const g1 = JSON.parse((await call('/config-sync/update-guard', {
+    method: 'POST', headers: { host: 'localhost:3080', 'content-type': 'application/json' },
+    body: JSON.stringify({ installing: true }),
+  })).body || '{}')
+  check('[local] update-guard POST installing=true 后回读 updating=true', g1.ok === true && g1.updating === true, JSON.stringify(g1))
+  const g2 = JSON.parse((await call('/config-sync/update-guard', { headers: { host: 'localhost:3080' } })).body || '{}')
+  check('[local] update-guard 两次读取一致（标志落盘）', g2.updating === true, JSON.stringify(g2))
+  const g3 = JSON.parse((await call('/config-sync/update-guard', {
+    method: 'POST', headers: { host: 'localhost:3080', 'content-type': 'application/json' },
+    body: JSON.stringify({ installing: false }),
+  })).body || '{}')
+  check('[local] update-guard POST installing=false 后回读 updating=false', g3.ok === true && g3.updating === false, JSON.stringify(g3))
+  // 边界：时钟倒退/手写坏 at（未来时间）必须忽略，否则标志永久生效掐死自动同步
+  // 只在隔离 home 里写真标志文件，isolatedHome=false 时绝不碰真实 ~/.dsh
+  const guardFile = tempDshHome ? join(tempDshHome, 'config-sync-dsh-updating.json') : ''
+  if (guardFile) {
+    writeFileSync(guardFile, JSON.stringify({ installing: true, at: Date.now() + 10 * 60 * 1000 }) + '\n', 'utf8')
+    const gFuture = JSON.parse((await call('/config-sync/update-guard', { headers: { host: 'localhost:3080' } })).body || '{}')
+    check('[local] update-guard 未来时间戳标志被忽略（时钟倒退防护）', gFuture.updating === false, JSON.stringify(gFuture))
+    writeFileSync(guardFile, JSON.stringify({ installing: true, at: Date.now() - 60 * 60 * 1000 }) + '\n', 'utf8')
+    const gStale = JSON.parse((await call('/config-sync/update-guard', { headers: { host: 'localhost:3080' } })).body || '{}')
+    check('[local] update-guard 过期时间戳标志被忽略（TTL）', gStale.updating === false, JSON.stringify(gStale))
+    try { unlinkSync(guardFile) } catch { }
+  }
+}
 
 const status = await call('/config-sync/status', { headers: { host: 'localhost:3080' } })
 const body = JSON.parse(status.body || '{}')
@@ -1455,4 +1485,3 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
 
 cleanupIsolatedHome()
 process.exit(failures === 0 ? 0 : 1)
-

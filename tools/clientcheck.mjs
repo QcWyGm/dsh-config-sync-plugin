@@ -156,6 +156,15 @@ check('页面卸载装 pagehide + beforeunload → sendBeacon(/config-sync/auto-
 check('卸载信标无 document/navigator 环境不崩（typeof 守卫，本自检直接覆盖）',
   source.includes("if (typeof navigator === 'undefined' || typeof navigator.sendBeacon !== 'function') return noop")
   && source.includes("if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return noop"))
+// [local] DSH 更新中抑制自动同步：订阅 updates.phase，installing 时写 update-guard 标志并跳过 exit beacon
+check('[local] DSH 更新中抑制自动同步：subscribe updates.phase + installing 写标志',
+  source.includes('installUpdateGuard')
+  && source.includes('desk.updates')
+  && source.includes("phase === 'installing'")
+  && source.includes("fetch('/config-sync/update-guard'"))
+check('[local] DSH 更新中跳过退出信标（dshUpdateInstalling 守卫在 fire 顶部）',
+  source.includes('var dshUpdateInstalling = false')
+  && source.indexOf('if (dshUpdateInstalling)') > source.indexOf('var fire = function ()'))
 
 // 关键契约：sidebar.panellist 必须先被 inject，再往里 register（只 inject main 是无效的）
 const idxInjectSidebar = seq.indexOf('inject:sidebar.panellist')

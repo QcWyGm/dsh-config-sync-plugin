@@ -5313,6 +5313,52 @@ window.__ModuleLoader__.load({
      * sendBeacon 是 fire-and-forget，浏览器会在页面卸载时把请求发出去且不等响应。
      * 全程 typeof 守卫：clientcheck 用 new Function('window','fetch') 加载，没有 document/navigator。
      */
+    // [local] DSH 更新中抑制自动同步：订阅 window.dshDesktop.updates 的 phase，installing 时
+    // 写后端标志并记内存态；退出信标见内存态就跳过 sendBeacon，后端两条自动链也会读该标志早退。
+    var dshUpdateInstalling = false
+    function postUpdateGuard(installing) {
+      try {
+        if (typeof fetch !== 'function') return
+        fetch('/config-sync/update-guard', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ installing: !!installing }),
+          keepalive: true,
+        }).catch(function () { })
+      } catch (e) { }
+    }
+    function installUpdateGuard() {
+      var noop = function () { }
+      try {
+        if (typeof window === 'undefined') return noop
+        var desk = window.dshDesktop
+        var updates = desk && desk.updates
+        var onState = function (s) {
+          var phase = s && s.phase
+          if (typeof phase !== 'string') return
+          var installing = phase === 'installing'
+          dshUpdateInstalling = installing
+          postUpdateGuard(installing)
+        }
+        var offSub = null
+        if (updates && typeof updates.subscribe === 'function') {
+          try { offSub = updates.subscribe(onState) } catch (e) { offSub = null }
+        }
+        // 启动时兜底拉一次当前 phase（250ms 竞速，绝不等）——更新若已在进行中也能及时标记；
+        // 更新完成后重启回来 phase 不再是 installing，这里顺手把残留标志清掉。
+        if (updates && typeof updates.status === 'function') {
+          try {
+            Promise.race([
+              Promise.resolve(updates.status()).then(onState).catch(function () { }),
+              new Promise(function (r) { setTimeout(r, 250) }),
+            ]).catch(function () { })
+          } catch (e) { }
+        }
+        return function () {
+          try { if (typeof offSub === 'function') offSub() } catch (e) { }
+        }
+      } catch (e) { return noop }
+    }
     function installExitBeacon() {
       var noop = function () { }
       try {
@@ -5321,6 +5367,11 @@ window.__ModuleLoader__.load({
         var fired = false
         var fire = function () {
           if (fired) return
+          // [local] DSH 更新中：更新流程自己会关 DSH，此刻别排自动 pull/push
+          if (dshUpdateInstalling) {
+            try { console.info('[dsh-config-sync] DSH updating — skip exit beacon') } catch (e) { }
+            return
+          }
           fired = true
           try {
             // text/plain 避免任何预检；后端不 care body，只看 settings 与本地 drift。
@@ -5448,6 +5499,14 @@ window.__ModuleLoader__.load({
         if (typeof ctx.effect === 'function') ctx.effect(function () { return function () { try { offBeacon() } catch { } } })
       } catch (error) {
         try { console.warn('[dsh-config-sync] exit beacon install failed:', error) } catch { }
+      }
+
+      // [local] DSH 更新中抑制自动同步：订阅 updates.phase，installing 时写后端标志 + 信标跳过。
+      try {
+        var offUpdateGuard = installUpdateGuard()
+        if (typeof ctx.effect === 'function') ctx.effect(function () { return function () { try { offUpdateGuard() } catch { } } })
+      } catch (error) {
+        try { console.warn('[dsh-config-sync] update guard install failed:', error) } catch { }
       }
 
       // __bg_status_cache__：后台定时查验并缓存。apply 时只读 localStorage 镜像决定装不装：

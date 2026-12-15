@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.74** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.75** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.74 Fixes experimental bundles being wrongly dropped (this update)
+### 0.4.75 Suppresses auto-sync while DSH is updating (this update)
+
+1. **Skip on update**: the front end subscribes to host `updates` and writes a `config-sync-dsh-updating.json` flag on the `installing` phase; the periodic recheck, on-close trigger and exit beacon all skip while the flag is valid, so sync no longer races DSH's automatic shutdown for write access.
+2. **Flag guards**: the flag expires after a 20-minute TTL, carries clock-skew protection and fails safe on write errors; a bad timestamp can never permanently disable sync.
+3. **Otherwise unchanged**: pull-priority queue, bundle retention and other sync behavior match 0.4.74.
+
+### 0.4.74 Fixes experimental bundles being wrongly dropped
 
 1. **No more dropping**: `apply.ps1` removed the host-version-bound gate that removed `@deepseek-ai/dsh-experimental-*` bundles; they are now kept in `profile\package.json` even on version drift or when temporarily unresolved locally.
 2. **Restored from backup**: the 4 experimental bundles lost in this sync (`cot-translation` / `session-titles` / `voice-input` / `forge`) were restored from the config backup into both the repo and local `package.json`, bundle list 25 → 29 entries.

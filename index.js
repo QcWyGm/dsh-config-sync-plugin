@@ -50,6 +50,10 @@ const ROUTE_WORKSPACE_VIEW = '/config-sync/workspace-view'
 // 0.3.96：页面卸载信标（pagehide/beforeunload 的 navigator.sendBeacon）。
 // 不依赖 Electron 的 closed 事件——插件跑在 host 子进程里拿不到 app，且 browser-window-created 在插件 apply 时早就错过了。
 const ROUTE_AUTO_EXIT = '/config-sync/auto-exit'
+// [local] DSH 更新中抑制自动同步：前端 subscribe updates.phase==='installing' 时写标志。
+// 更新会自动关闭 DSH，此刻排 pull/push watcher 会在更新重启后跑出半截同步状态。
+const ROUTE_UPDATE_GUARD = '/config-sync/update-guard'
+const DSH_UPDATING_TTL_MS = 20 * 60 * 1000
 // 0.4.47：静态大目录分包主动探测（GET，前端按钮触发）。扫描本机三分区源目录，
 // 按 bundle 判定口径列出「符合条件、可分包」的槽名，不吃 status 的 5 分钟缓存。
 const ROUTE_BUNDLE_PROBE = '/config-sync/bundle-probe'
@@ -231,6 +235,35 @@ function readJson(path) {
 
 function readText(path) {
   try { return readFileSync(path, 'utf8') } catch { return '' }
+}
+
+// [local] DSH 更新中抑制自动同步标志。前端 subscribe(updates).phase==='installing' 时写这里，
+// 后端两条自动链（周期复查 / 退出钩子）读到此标志就早退，避免更新自动关 DSH 时排 pull/push。
+// 用磁盘文件而非内存：pagehide sendBeacon 到达的可能是另一个重启后的插件实例。
+// TTL 兜底：更新若中途失败、没走到清除，最多 20 分钟后自动失效，不会永久卡死自动同步。
+function updateGuardPathOf(dshHome) { return join(dshHome, 'config-sync-dsh-updating.json') }
+function resolveGuardDshHome(config) {
+  return config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+}
+function isDshUpdating(config) {
+  try {
+    const j = readJson(updateGuardPathOf(resolveGuardDshHome(config)))
+    if (!j || j.installing !== true) return false
+    const at = Number(j.at) || 0
+    // 时钟倒退/手写坏 at 时必须回落「不在更新中」：显著的未来时间不能让标志永久生效
+    // 只留 5 秒 clock-skew 容差（正常写入 age 是小正数）
+    const age = Date.now() - at
+    if (!at || age > DSH_UPDATING_TTL_MS || age < -5000) return false
+    return true
+  } catch { return false }
+}
+function setDshUpdating(config, on) {
+  try {
+    const file = updateGuardPathOf(resolveGuardDshHome(config))
+    if (on) writeFileSync(file, JSON.stringify({ installing: true, at: Date.now() }) + '\n', 'utf8')
+    else { try { unlinkSync(file) } catch (e) { if (existsSync(file)) return false } }
+    return true
+  } catch { return false }
 }
 
 /**
@@ -5251,6 +5284,12 @@ async function handleAuto(req, res, config) {
  * 供 scheduleAutoStart（定时）、triggerAutoSyncOnClose（关闭钩子）、handleSettings（开关即时触发）复用。 */
 async function checkAndQueueAutoSync(dshHome, config, settings, repo, appRoot, options = {}) {
   const { skipConfirm = false, isManualTrigger = false, shouldCloseDsh = true, isPeriodic = false, driftOverride = null } = options
+  // [local] DSH 更新中（phase=installing，会自动关 DSH）：绝不排自动 pull/push。
+  // 手动触发（isManualTrigger）不受影响——用户明确点的同步仍按原逻辑走。
+  if (!isManualTrigger && isDshUpdating(config)) {
+    logLaunch(dshHome, '自动同步跳过：DSH 更新中（installing），不排 pull/push')
+    return { queued: false, reason: 'dsh_updating' }
+  }
   // 已经排队等退出了就别重复拉起 watcher；但 watcher 已死（超时退出）时允许重排
   if (autoState.pending && isProcessAlive(autoState.pending.watcherPid)) return { queued: false, reason: 'already_pending' }
   if (!repo || !isDir(join(repo, '.git'))) {
@@ -5383,6 +5422,11 @@ function scheduleAutoStart(config) {
 async function triggerAutoSyncOnClose(config, options = {}) {
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   try {
+    // [local] DSH 更新中：退出由更新流程接管，此刻排 watcher 会在更新重启后跑出半截同步。
+    if (isDshUpdating(config)) {
+      logLaunch(dshHome, '退出自动同步跳过：DSH 更新中（installing）')
+      return { queued: false, reason: 'dsh_updating' }
+    }
     const settings = readSettings(dshHome)
     if (!settings.autoPull && !settings.autoPush) return { queued: false }
     // 已经排过队（2 分钟复查 / 手动按钮）就别重复拉起 watcher：spawnWatcher 的锁也会挡，这里先省一次开销。
@@ -5464,6 +5508,12 @@ async function handleAutoExit(req, res, config) {
   if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
   if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
   try {
+    // [local] 更新中即使信标送达也不排 watcher（后端兜底，前端 installExitBeacon 也会跳过发送）
+    if (isDshUpdating(config)) {
+      try { await readBody(req) } catch { }
+      sendJson(res, 200, { ok: true, queued: false, reason: 'dsh_updating' })
+      return
+    }
     // sendBeacon 的 body 可能是空 / text/plain / application/json，读不读都不影响排队；容错读一下即可。
     try { await readBody(req) } catch { }
     const result = await triggerAutoSyncOnClose(config, { fast: true })
@@ -5477,6 +5527,26 @@ async function handleAutoExit(req, res, config) {
       `auto-exit 信标处理失败：${(error && error.message) || error}`)
     sendJson(res, 200, { ok: true, queued: false })
   }
+}
+
+/**
+ * [local] DSH 更新中抑制自动同步标志：前端 subscribe(updates).phase 变化时 POST 上来。
+ * GET 只读当前状态；POST {installing:true} 置位（带时间戳），{installing:false} 清除。
+ * 只在 Host 本机 + 同源请求放行，避免任意网页乱写这个标志。
+ */
+async function handleUpdateGuard(req, res, config) {
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  if (req.method === 'GET') {
+    sendJson(res, 200, { ok: true, updating: isDshUpdating(config) })
+    return
+  }
+  if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'GET/POST only' }); return }
+  let body = {}
+  try { body = JSON.parse((await readBody(req)) || '{}') } catch { body = {} }
+  const installing = body.installing === true
+  const wrote = setDshUpdating(config, installing)
+  // 写失败要明确报出来：否则前端以为置位成功，实际标志没落盘，guard 静默失效
+  sendJson(res, wrote ? 200 : 500, { ok: wrote, updating: isDshUpdating(config) })
 }
 
 /**
@@ -6415,6 +6485,12 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: ROUTE_AUTO_EXIT,
         handler: withLang(handleAutoExit),
+      }))
+      // [local] DSH 更新中抑制自动同步：前端订阅 updates.phase 变化写此标志，后端两条自动链读取
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_UPDATE_GUARD,
+        handler: withLang(handleUpdateGuard),
       }))
       scoped.effect(() => scoped.webServer.register({
         kind: 'exact',
