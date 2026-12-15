@@ -1,12 +1,12 @@
 {
-  "version": "0.4.75",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.75/dsh-config-sync-plugin-0.4.75.tgz",
+  "version": "0.4.76",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.76/dsh-config-sync-plugin-0.4.76.tgz",
   "releasedAt": "2026-12-15",
-  "notes": "0.4.75 DSH 更新期间抑制自动同步：前端订阅宿主 updates，进入 installing 阶段即写入 config-sync-dsh-updating.json 标志并每 20 分钟有效；周期复查、退出触发与退出信标三条自动同步入口在标志有效期内统一跳过，避免 DSH 自动关闭时正在进行推送/拉取导致写盘中断或配置损坏。标志带时钟偏移与 TTL 防护，写盘失败按失败安全方向回退。pull-priority 排队、bundle 保留等其余同步行为与 0.4.74 一致。",
-  "notesEn": "0.4.75 Suppresses auto-sync while DSH is updating: the front end subscribes to host updates and writes a config-sync-dsh-updating.json flag on the installing phase (20-minute TTL). All three auto-sync entry points — periodic recheck, on-close trigger and exit beacon — skip while the flag is valid, preventing push/pull from being interrupted by DSH's automatic shutdown and corrupting config. The flag has clock-skew and TTL guards and fails safe on write errors. Pull-priority queue and bundle retention behavior match 0.4.74.",
+  "notes": "0.4.76 插件更新后重启不刷新同步分水岭：post-exit.ps1 的 update（插件更新后重启）与 relaunch（纯重启）两条路径一律以 -SkipWatermark 重启，只保留真正执行过 capture/apply 的 pull/push 成功路径刷新分水岭；修复 0.4.75 及以前更新后把尚未 capture 的实时会话日志错误登记为已同步、面板显示一致而掩盖真实待推送内容的问题。同步失败路径仍不刷新分水岭（沿用既有保护）。selftest 与打包脚本各加一条防回归断言。其余同步行为与 0.4.75 一致。",
+  "notesEn": "0.4.76 No sync-watermark refresh after plugin update restart: post-exit.ps1 now restarts with -SkipWatermark on both the update (post-plugin-update restart) and relaunch (restart-only) paths; only pull/push paths that actually ran capture/apply refresh the watermark on success. Fixes 0.4.75-and-earlier behavior where an update marked not-yet-captured live session logs as synced, hiding genuinely pending local changes behind an 'in sync' panel. The failed-sync path still skips the refresh. selftest and pack script each gain a regression assertion. All other sync behavior matches 0.4.75.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 656668,
-  "sha256": "0baf974916a5adc0cbe292969b177e82958d6ee41f7ef891bf7a947c9cedc7a2",
-  "npmSha256": "f6185dca1bce0377b2a293b8d6f88dcc816790277a2417d9934a969e343632bb",
-  "npmBytes": 664607
+  "tgzBytes": 657892,
+  "sha256": "e71f8d9aee489c47f3025f69fd3eb4730e1aec2765bfc917d2b462c64f05de04",
+  "npmSha256": "",
+  "npmBytes": 0
 }

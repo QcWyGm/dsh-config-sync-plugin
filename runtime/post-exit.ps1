@@ -552,8 +552,10 @@ function RestartClient([switch]$SkipWatermark) {
     # 客户端起来 8 秒的首检会把它们当成"本机有未推送的新内容"，立刻排一个空推送
     #（实测：拉取重启后 19:46:04 又排了一次 push）。把分水岭推到重启之后，首检就安静了。
     #
-    # 但**同步失败时绝不能刷**：分水岭一推，面板就认为"已同步"，本机改动再也等不到提示，
-    # 等于把一次失败变成静默丢数据（2026-11-12 21:37 就是这么演的）。宁可按一次多余推送。
+    # 但**没有真正完成同步时绝不能刷**：同步失败、插件更新后重启、纯重启这三种情况
+    # 都没有执行 capture/apply，分水岭一推，面板就认为"已同步"，本机改动再也等不到提示，
+    # 等于把一次失败/更新变成静默丢数据（2026-11-12 21:37 就是这么演的）。宁可按一次多余推送。
+    # 同步路径用 -SkipWatermark:$failed，update/relaunch 路径直接 -SkipWatermark。
     if (-not $SkipWatermark) {
       try {
         $stateFile = Join-Path $DshHome 'config-sync-state.json'
@@ -585,7 +587,8 @@ function RestartClient([switch]$SkipWatermark) {
 if ($Mode -eq 'relaunch') {
   Log '只重启客户端（新版本插件在重启后生效）'
   Write-Result $true 0 '已重启客户端' $false
-  if ($Restart) { RestartClient }
+  # 0.4.76：纯重启没有同步动作，不刷分水岭（同 update 分支的理由）。
+  if ($Restart) { RestartClient -SkipWatermark }
   Finish 0 '完成（已重启）'
 }
 
@@ -728,7 +731,11 @@ if ($Mode -eq 'update') {
   Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
   Write-Result $true 0 ("插件已更新到 " + $UpdateVersion + "（重启后生效）") $false
-  if ($Restart) { RestartClient }
+  # 0.4.76：插件更新没有执行 capture/apply，重启后刷分水岭会把本地实时日志
+  # 错误登记成「已同步」，掩盖真实待推送内容
+  #（取证：0.4.74 -> 0.4.75 更新后 22:55:38 刷新分水岭，面板随即显示一致）。
+  # 更新后重启一律不刷，让启动首检照常提示本机待推送。
+  if ($Restart) { RestartClient -SkipWatermark }
   Finish 0 ('完成（插件已更新到 ' + $UpdateVersion + '）')
 }
 

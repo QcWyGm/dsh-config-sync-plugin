@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.75** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.76** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.75 DSH 更新期间抑制自动同步（本次更新）
+### 0.4.76 插件更新后重启不刷新同步分水岭（本次更新）
+
+1. **问题**：0.4.75 及以前，插件更新（如 0.4.74 → 0.4.75）安装完成后重启会刷新「上次同步分水岭」，把本机刚写入、还没 capture 的实时会话日志错误登记成「已同步」，面板随即显示一致，真实待推送内容被掩盖，直到下一次 capture 才暴露。
+2. **修复**：`post-exit.ps1` 的 `update`（插件更新后重启）与 `relaunch`（纯重启）两条路径一律以 `-SkipWatermark` 重启，只保留真正执行过 capture/apply 的 pull/push 成功路径刷新分水岭；同步失败路径仍不刷新（沿用 0.4.53 起的保护）。
+3. **效果**：更新/纯重启后的启动首检照常按真实 mtime 提示本机待推送，不再误报一致。其余同步行为与 0.4.75 一致。
+
+### 0.4.75 DSH 更新期间抑制自动同步
 
 1. **更新即跳过**：前端订阅宿主 `updates`，进入 `installing` 阶段时写入 `config-sync-dsh-updating.json` 标志；周期复查、退出触发与退出信标三条自动同步入口在标志有效期内统一跳过，不再与 DSH 自动关闭抢写盘。
 2. **标志防护**：标志 20 分钟 TTL 过期失效，并带时钟偏移与写盘失败安全回退；不会因坏时间戳永久掐死同步。

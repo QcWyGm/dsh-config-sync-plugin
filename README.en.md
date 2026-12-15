@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.75** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.76** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.75 Suppresses auto-sync while DSH is updating (this update)
+### 0.4.76 No sync-watermark refresh after plugin update restart (this update)
+
+1. **Problem**: through 0.4.75, a plugin update (e.g. 0.4.74 → 0.4.75) refreshed the "last sync watermark" after restarting. Freshly written, not-yet-captured local session logs were wrongly marked as already synced, so the panel showed "in sync" and hid genuinely pending local changes until the next capture.
+2. **Fix**: `post-exit.ps1` now restarts with `-SkipWatermark` on both the `update` (post-plugin-update restart) and `relaunch` (restart-only) paths; only pull/push paths that actually ran capture/apply refresh the watermark on success. The failed-sync path still skips it (protection since 0.4.53).
+3. **Effect**: the startup recheck after an update or restart now correctly reports pending local changes by real mtime instead of falsely showing "in sync". All other sync behavior matches 0.4.75.
+
+### 0.4.75 Suppresses auto-sync while DSH is updating
 
 1. **Skip on update**: the front end subscribes to host `updates` and writes a `config-sync-dsh-updating.json` flag on the `installing` phase; the periodic recheck, on-close trigger and exit beacon all skip while the flag is valid, so sync no longer races DSH's automatic shutdown for write access.
 2. **Flag guards**: the flag expires after a 20-minute TTL, carries clock-skew protection and fails safe on write errors; a bad timestamp can never permanently disable sync.

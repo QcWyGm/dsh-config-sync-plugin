@@ -573,8 +573,11 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     /-eq 'pull'.*?-eq 'push'.*?-eq 'update'/.test(postExitSrc) && postExitSrc.includes('插件更新已完成'),
     postExit || 'post-exit.ps1')
   check('客户端在窗口开始等待之前就已拉起（关窗口不影响它）',
-    postExitSrc.indexOf('if ($Restart) { RestartClient }') > 0
-      && postExitSrc.indexOf('if ($Restart) { RestartClient }') < postExitSrc.lastIndexOf('Finish 0'),
+    (() => {
+      // 0.4.76：所有 RestartClient 调用都带 -SkipWatermark 参数，断言放宽到任意参数形态。
+      const calls = [...postExitSrc.matchAll(/if \(\$Restart\) \{ RestartClient[^}]*\}/g)].map((m) => m.index)
+      return calls.length >= 3 && calls.every((i) => i < postExitSrc.lastIndexOf('Finish 0'))
+    })(),
     postExit || 'post-exit.ps1')
 
   // 执行体优先级：仓库里那份 sync.ps1 是随配置仓库同步来的副本，插件升级后可能还是旧版；
@@ -678,6 +681,13 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     postExitSrc.includes('RestartClient -SkipWatermark:$failed')
       && postExitSrc.includes('function RestartClient([switch]$SkipWatermark)')
       && /if \(-not \$SkipWatermark\)/.test(postExitSrc),
+    'post-exit.ps1')
+  // 0.4.76：插件更新后重启、纯重启都没有执行 capture/apply，若刷新分水岭会把本地实时日志
+  // 错误登记成「已同步」，面板随即显示一致，真实待推送内容被掩盖（0.4.75 取证）。
+  check('插件更新/纯重启后重启不刷新同步分水岭（本地实时日志仍需在首检中提示待推送）',
+    (postExitSrc.match(/RestartClient -SkipWatermark \}/g) || []).length === 2
+      && /if \(\$Mode -eq 'update'\)[\s\S]{0,20000}RestartClient -SkipWatermark \}/.test(postExitSrc)
+      && /if \(\$Mode -eq 'relaunch'\)[\s\S]{0,300}RestartClient -SkipWatermark \}/.test(postExitSrc),
     'post-exit.ps1')
 
   const SCOPE_GROUPS = ['profile', 'prompt', 'skills', 'presets', 'storages-record', 'settings', 'mnemon', 'local-plugins', 'plugin-data', 'extra', 'workspace', 'conversations']
