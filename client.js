@@ -207,7 +207,15 @@ window.__ModuleLoader__.load({
       '.cs-tb-cross-row{display:flex;gap:10px;align-items:baseline;font-size:11.5px;line-height:1.5}',
       '.cs-tb-cross-ver{flex:0 0 auto;font-family:var(--cs-font-mono);font-size:11px;font-weight:600;color:var(--dsw-alias-label-primary);min-width:44px}',
       '.cs-tb-cross-note{color:var(--dsw-alias-label-secondary)}',
-      '@media(max-width:1180px){.cs-tb-bar{flex-wrap:wrap;justify-content:flex-end}}'
+      '@media(max-width:1180px){.cs-tb-bar{flex-wrap:wrap;justify-content:flex-end}}',
+      // 0.4.73：待拉取常驻浮窗（shell.overlay slot portal，不 append body）
+      '.cs-pn-wrap{position:fixed;right:22px;bottom:22px;z-index:2147482000;max-width:min(380px,90vw);pointer-events:auto;font-family:var(--dsw-alias-font-sans,system-ui,sans-serif)}',
+      '.cs-pn-card{padding:14px 16px;border-radius:12px;box-shadow:0 10px 34px rgba(0,0,0,.36);background:var(--dsw-alias-settings-card-fill);border:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:10px}',
+      '.cs-pn-head{display:flex;align-items:center;gap:8px}',
+      '.cs-pn-dot{width:8px;height:8px;border-radius:50%;background:hsl(var(--cs-accent));box-shadow:0 0 0 3px hsl(var(--cs-accent)/.18);flex:0 0 auto}',
+      '.cs-pn-title{font-family:var(--cs-font-display);font-size:14px;font-weight:700;letter-spacing:-.2px}',
+      '.cs-pn-body{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary)}',
+      '.cs-pn-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:2px}'
     ].join('\n')
 
     // 样式只插一份，但内容始终刷成最新：老版本留下的同名 <style> 若只判断"存在"就跳过，
@@ -5084,6 +5092,157 @@ window.__ModuleLoader__.load({
       } catch { /* 插件路由还没起好就静默跳过，面板里仍会显示同一结果 */ }
     }
 
+    // ==================== 0.4.73：待拉取常驻提示（shell.overlay） ====================
+    // 需求：自动推送和自动拉取都开、且本机有待推送又云端有待拉取时，用户不能只看到「待推送」就把
+    // 待拉取忽略了。这里在画面右下角常驻一个浮窗，只要 drift.behind > 0 就提示「云端有 N 个提交待拉取」，
+    // 给「关闭本次」和「立即拉取」两个按钮。它是告知层，不改 pull-priority 排队逻辑。
+    //   - 触发：B 策略 —— 启动 1.5s 后先 check-fast（本地 tracking ref，毫秒级）秒显，异步再发一次
+    //     原 check（git fetch 真校正），之后每 2 分钟 check-fast 复查；behind=0 自动收起。
+    //   - 关闭：A 策略 —— 内存指纹式 dismiss，记下 `${branch}:${head}:${behind}`，同一批不再弹，
+    //     远端 head 变化（又来新提交）指纹变了就重新提示；只存内存，重启进程会重新提示。
+    //   - 降级：优先注册 shell.overlay 槽位（宿主统一浮层，不 append body）；老宿主没有该槽位时
+    //     静默跳过，面板里的原有信息不受影响。
+    const PN_FAST_DELAY_MS = 1500
+    const PN_RECHECK_MS = 2 * 60 * 1000
+    let pnState = { visible: false, drift: null, busy: false, msg: '' }
+    let pnListeners = new Set()
+    let pnInFlight = false
+    let pnAccurateInFlight = false
+    let pnRecheckTimer = null
+    let pnDismissedFingerprint = ''
+
+    function pnSubscribe(fn) {
+      pnListeners.add(fn)
+      return () => { try { pnListeners.delete(fn) } catch { } }
+    }
+    function pnSet(patch) {
+      pnState = Object.assign({}, pnState, patch)
+      for (const fn of Array.from(pnListeners)) { try { fn(pnState) } catch { } }
+    }
+    function pnFingerprint(drift) {
+      if (!drift) return ''
+      return `${drift.branch || ''}:${drift.head || ''}:${Number(drift.behind) || 0}`
+    }
+    /** 把一次 drift 观测落到浮窗状态：behind>0 且不是已 dismiss 的同一批 → 显示。 */
+    function pnApplyDrift(drift) {
+      const behind = Number(drift && drift.behind) || 0
+      const fp = pnFingerprint(drift)
+      if (behind > 0 && fp !== pnDismissedFingerprint) {
+        pnSet({ visible: true, drift, busy: false, msg: '' })
+      } else {
+        pnSet({ visible: false, drift, busy: false, msg: '' })
+      }
+    }
+    /** 毫秒级快查：本地 tracking ref，不发 fetch。 */
+    async function pnCheckFast() {
+      const res = await fetch('/config-sync/auto', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin',
+        headers: jsonHeaders(), body: JSON.stringify({ action: 'check-fast' }),
+      })
+      const text = await res.text()
+      let body = null
+      try { body = text ? JSON.parse(text) : null } catch { return null }
+      if (!res.ok || !body || body.ok !== true) return null
+      return body.drift || null
+    }
+    /** 首显后的真校正：原 check（git fetch），结果走同一 pnApplyDrift。 */
+    async function pnAccurateOnce() {
+      if (pnAccurateInFlight) return
+      pnAccurateInFlight = true
+      try {
+        const body = await callAuto({ action: 'check' })
+        pnApplyDrift(body && body.drift)
+      } catch { /* 静默：校正失败就保留快显结果 */ }
+      finally { pnAccurateInFlight = false }
+    }
+    async function pnTick() {
+      if (pnInFlight) return
+      pnInFlight = true
+      try {
+        const drift = await pnCheckFast()
+        pnApplyDrift(drift)
+      } catch { /* 静默：插件路由没起来就下次复查 */ }
+      finally { pnInFlight = false }
+      // 快显之后再发一次真校正（不 await，避免拖住定时循环）
+      try { pnAccurateOnce() } catch { }
+    }
+    function pnDismiss() {
+      pnDismissedFingerprint = pnFingerprint(pnState.drift)
+      pnSet({ visible: false, msg: '' })
+    }
+    async function pnPullNow() {
+      try {
+        pnSet({ busy: true, msg: M('已排队，DSH 退出后自动拉取。', 'Queued — pull runs when DSH exits.') })
+        await callAuto({ action: 'pull-now' })
+        pnDismiss()
+      } catch (error) {
+        pnSet({ busy: false, msg: M('排队失败：', 'Queue failed: ') + String((error && error.message) || error) })
+      }
+    }
+
+    /** 浮窗组件：订阅内存 store；宿主 shell.overlay 槽位负责定位，组件只画卡片。 */
+    function PullNoticeOverlay() {
+      const [state, setState] = react.useState(pnState)
+      react.useEffect(() => pnSubscribe(setState), [])
+      if (!state.visible) return null
+      const behind = Number(state.drift && state.drift.behind) || 0
+      return h('div', { className: 'cs-pn-wrap cs-scope' },
+        h('div', { className: 'cs-pn-card' },
+          h('div', { className: 'cs-pn-head' },
+            h('span', { className: 'cs-pn-dot' }),
+            h('span', { className: 'cs-pn-title' }, M('云端有更新待拉取', 'Cloud updates available')),
+          ),
+          h('div', { className: 'cs-pn-body' },
+            M(`云端比本机多 ${behind} 个提交。本机领先的提交不会被这次拉取覆盖，可稍后单独推送。`,
+              `The cloud is ${behind} commit(s) ahead. Your local commits won't be overwritten by this pull — push them separately later.`),
+            state.msg ? h('div', { style: { marginTop: '6px', color: 'hsl(var(--cs-accent))' } }, state.msg) : null,
+          ),
+          h('div', { className: 'cs-pn-actions' },
+            h('button', { type: 'button', style: S.btn, onClick: pnDismiss }, M('关闭本次', 'Dismiss')),
+            h('button', {
+              type: 'button', style: S.btnPrimary, disabled: !!state.busy,
+              onClick: () => { try { pnPullNow() } catch { } },
+            }, state.busy ? M('排队中…', 'Queuing…') : M('立即拉取', 'Pull now')),
+          ),
+        ),
+      )
+    }
+
+    /** apply 时装：注入 shell.overlay、起 1.5s 首查 + 2min 复查；返回回收函数。 */
+    function installPullNotice(ctx) {
+      let offReg = null
+      try {
+        offReg = ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+          name: 'shell.overlay',
+          id: 'config-sync:pull-notice',
+          order: 80,
+          label: () => M('配置同步 · 待拉取', 'Config Sync · Pull notice'),
+        }, PullNoticeOverlay))
+      } catch (error) {
+        // 老宿主没有 shell.overlay：静默降级，面板与自动同步逻辑不受影响
+        try { console.warn('[dsh-config-sync] shell.overlay unavailable, pull notice skipped:', error) } catch { }
+        return function () { }
+      }
+      const start = () => {
+        try { pnTick() } catch { }
+        try { if (pnRecheckTimer) clearInterval(pnRecheckTimer) } catch { }
+        try {
+          pnRecheckTimer = setInterval(pnTick, PN_RECHECK_MS)
+          // 自检/无 UI 环境里别让这个定时器钉住进程
+          if (pnRecheckTimer && typeof pnRecheckTimer.unref === 'function') pnRecheckTimer.unref()
+        } catch { }
+      }
+      try {
+        const t = setTimeout(start, PN_FAST_DELAY_MS)
+        if (t && typeof t.unref === 'function') t.unref()
+      } catch { start() }
+      return function () {
+        try { if (pnRecheckTimer) clearInterval(pnRecheckTimer) } catch { }
+        pnRecheckTimer = null
+        try { if (typeof offReg === 'function') offReg() } catch { }
+      }
+    }
+
     // ==================== 0.3.76：会话缓存守卫（客户端半身） ====================
     // 宿主侧没法拦 agent-busy（它是 sessionController 内部抛的 RemoteError），
     // 所以在这里包一层 sessions.create：撞上就上报、清缓存、去掉旧 sessionId 重试一次。
@@ -5298,6 +5457,14 @@ window.__ModuleLoader__.load({
         if (typeof ctx.effect === 'function') ctx.effect(function () { return function () { try { offBgStatusCache() } catch { } } })
       } catch (error) {
         try { console.warn('[dsh-config-sync] background status cache install failed:', error) } catch { }
+      }
+
+      // 0.4.73：待拉取常驻浮窗（shell.overlay），装定时器做 B 策略检查 + A 策略 dismiss。
+      try {
+        var offPullNotice = installPullNotice(ctx)
+        if (typeof ctx.effect === 'function') ctx.effect(function () { return function () { try { offPullNotice() } catch { } } })
+      } catch (error) {
+        try { console.warn('[dsh-config-sync] pull notice install failed:', error) } catch { }
       }
 
       // 0.3.76：给客户端的 sessions 服务套上 agent-busy 自愈钩子。

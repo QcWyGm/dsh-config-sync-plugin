@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.72** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.73** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.72 Background status cache is now an advanced toggle, disabled by default (this update)
+### 0.4.73 Adds a "cloud updates available" floating reminder (this update)
+
+1. **Pull-available overlay**: when both auto-push and auto-pull are enabled and the local repo has commits to push while the cloud has commits to pull, a persistent bottom-right card says "Cloud has N commits to pull", with "Dismiss for now" and "Pull now" buttons.
+2. **Quick display + true correction**: a new `check-fast` shows the card within 1.5s from the local ahead/behind fingerprint, then a real `check` corrects it, with a 2-minute recheck; dismissing is memory-only and never persisted, so a new fingerprint still reminds.
+3. **Informational only**: the overlay does not change pull-priority queue logic; sync behavior matches 0.4.72.
+
+### 0.4.72 Background status cache is now an advanced toggle, disabled by default
 
 1. **New advanced toggle `notices.backgroundStatusCache`** (bool/off by default/synced): when on, an expired status snapshot is refreshed into localStorage on a timer even while the panel is closed, so a cold start no longer flashes a skeleton frame.
 2. **Zero requests by default**: the toggle value is mirrored to localStorage and plugin load only reads the mirror to decide whether to install the timer — by default no timer, no requests, and the server 3s status cache is untouched (fixes the review-found defect where "disabled by default" still polled every 60s and cleared the cache).

@@ -1610,7 +1610,8 @@ async function checkDrift(repo) {
   const counts = await git(repo, ['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`])
   if (!counts) return null
   const [ahead, behind] = counts.trim().split(/\s+/).map((n) => Number(n) || 0)
-  return { ahead, behind, branch, at: Date.now() }
+  const headRaw = await git(repo, ['rev-parse', `origin/${branch}`])
+  return { ahead, behind, branch, head: (headRaw || '').trim(), at: Date.now() }
 }
 
 /**
@@ -1630,7 +1631,8 @@ async function checkDriftFast(repo) {
   const counts = await git(repo, ['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`])
   if (!counts) return autoState.drift
   const [ahead, behind] = counts.trim().split(/\s+/).map((n) => Number(n) || 0)
-  return { ahead, behind, branch, at: Date.now(), fast: true }
+  const headRaw = await git(repo, ['rev-parse', `origin/${branch}`])
+  return { ahead, behind, branch, head: (headRaw || '').trim(), at: Date.now(), fast: true }
 }
 
 /** 系统确认框（立在 DSH 窗口前面，不开面板也看得见）。Yes → true。 */
@@ -2870,8 +2872,13 @@ function clipEnText(text, max = 160) {
 
 export function summarizeReleaseNotes(body, version) {
   const lines = releaseBodyLines(body)
-  if (!lines.length) return { zh: '历史版本', en: 'Historical version' }
+  if (!lines.length) return { zh: '历史版本', en: 'Historical version', fullZh: '', fullEn: '' }
   const zhLines = lines.filter((x) => /[\u3400-\u9fff]/.test(x))
+  const enLines = lines.filter((x) => !/[\u3400-\u9fff]/.test(x))
+  // 列表里仍显示短摘要（zh/en），悬浮全文用未截断的 fullZh/fullEn —— 原实现把正文
+  // clipCnText(merged, 40) 截成 40 字，导致回退卡片 title/float 显示的永远是残句。
+  const fullZh = zhLines.join('\n')
+  const fullEn = enLines.join('\n')
   let zh = ''
   if (zhLines.length) {
     const merged = zhLines.join('；')
@@ -2879,13 +2886,12 @@ export function summarizeReleaseNotes(body, version) {
   }
   if (!zh) zh = '历史版本'
   let en = ''
-  for (const line of lines) {
-    if (/[\u3400-\u9fff]/.test(line)) continue
+  for (const line of enLines) {
     en = clipEnText(line)
     if (en) break
   }
   if (!en) en = `See release notes for v${String(version || '').replace(/^v/, '') || 'this version'}`
-  return { zh, en }
+  return { zh, en, fullZh, fullEn }
 }
 
 function releaseNotesTimeoutSignal() {
@@ -5089,6 +5095,16 @@ async function handleAuto(req, res, config) {
       }
       autoState.drift = drift
       invalidateStatusCache(); sendJson(res, 200, { ok: true, action, drift, error: autoState.lastCheckError || null })
+      return
+    }
+
+    // 0.4.73：前台「待拉取常驻提示」专用 —— 毫秒级、只读、不 fetch。
+    // 走 checkDriftFast 读本地 origin/<branch> tracking ref，算不出回退 autoState.drift 缓存。
+    // 真正的准校正由前端随后异步发 action:'check'（git fetch）完成；这里只负责秒级快显，
+    // 不碰 autoState.checking / lastCheckError / status 缓存，纯读取零副作用。
+    if (action === 'check-fast') {
+      const drift = await checkDriftFast(repo)
+      sendJson(res, 200, { ok: true, action, drift: drift || null })
       return
     }
 

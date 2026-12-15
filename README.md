@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.72** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.73** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.72 后台状态缓存改为高级开关、默认禁用（本次更新）
+### 0.4.73 新增「云端待拉取」浮窗提醒（本次更新）
+
+1. **待拉取浮窗**：自动推送与自动拉取同时开启、本机有待推送提交且云端有待拉取提交时，面板右下角常驻浮窗卡片提示「云端有 N 个提交待拉取」，提供「关闭本次」和「立即拉取」两个按钮。
+2. **快速显示 + 真校正**：新增 `check-fast` 基于本地 ahead/behind 指纹在 1.5s 内先弹窗，随后用真实 `check` 校正，并每 2 分钟复查；关闭本次只存内存、不落盘，下次有新指纹仍会提醒。
+3. **纯告知层**：浮窗不改动 pull-priority 排队逻辑，同步行为与 0.4.72 一致。
+
+### 0.4.72 后台状态缓存改为高级开关、默认禁用
 
 1. **新增高级开关 `notices.backgroundStatusCache`**（bool/默认关闭/随同步）：开启后面板未打开时也定时把过期的状态快照刷新到 localStorage，冷启动首帧不再因快照为空而闪骨架。
 2. **默认零请求**：开关值镜像到 localStorage，插件加载时只读镜像决定是否挂定时器——默认不装定时器、不发任何请求、不触碰服务端 3 秒 status 缓存（修复审查发现的「默认关闭仍每 60s 请求并清缓存」缺陷）。

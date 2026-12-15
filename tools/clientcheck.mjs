@@ -126,7 +126,27 @@ check('设置摘要行两个立即按钮走 pull-now / push-now 队列',
   && source.includes("actNow('push-now')")
   && source.includes("M('立即拉取（会关闭 DSH）', 'Pull now (closes DSH)')")
   && source.includes("M('立即推送（会关闭 DSH）', 'Push now (closes DSH)')"))
-check('每个 inject 回调都返回了回收函数', recycle.length === 3 && recycle.every((r) => typeof r.stop === 'function'), `实际 ${recycle.length} 个`)
+check('每个 inject 回调都返回了回收函数', recycle.length === 4 && recycle.every((r) => typeof r.stop === 'function'), `实际 ${recycle.length} 个`)
+// 0.4.73：待拉取常驻浮窗（shell.overlay + B 快显/准校正 + A 指纹 dismiss + 双按钮）
+check('0.4.73 待拉取浮窗：注册 shell.overlay 槽位',
+  source.includes("ctx.slots.inject('shell.overlay'")
+  && source.includes("name: 'shell.overlay'")
+  && source.includes("id: 'config-sync:pull-notice'"))
+check('0.4.73 待拉取浮窗：B 策略 check-fast 快显 → check 真校正 → 2min 复查',
+  source.includes("{ action: 'check-fast' }")
+  && source.includes("callAuto({ action: 'check' })")
+  && source.includes('PN_RECHECK_MS = 2 * 60 * 1000')
+  && source.includes('setInterval(pnTick, PN_RECHECK_MS)')
+  && source.includes('announceLastResult, 1500'))
+check('0.4.73 待拉取浮窗：A 内存指纹 dismiss（同批不弹、head 变化重弹）',
+  source.includes('function pnFingerprint(drift)')
+  && source.includes('pnDismissedFingerprint')
+  && source.includes('fp !== pnDismissedFingerprint'))
+check('0.4.73 待拉取浮窗：关闭本次 + 立即拉取双按钮、behind>0 判据',
+  source.includes("M('关闭本次', 'Dismiss')")
+  && source.includes("M('立即拉取', 'Pull now')")
+  && source.includes("callAuto({ action: 'pull-now' })")
+  && source.includes('behind > 0 && fp !== pnDismissedFingerprint'))
 // 0.3.96：页面卸载信标（sendBeacon）绕开 Electron 关窗钩子死结；且必须 typeof 守卫，
 // 否则本自检的 new Function('window','fetch') 环境没有 document/navigator 会 ReferenceError。
 check('页面卸载装 pagehide + beforeunload → sendBeacon(/config-sync/auto-exit)（0.3.96）',
@@ -256,6 +276,42 @@ try {
   check('打开面板会自动检查云端（无手动点击也会跑 check）', /callAuto\(\{ action: 'check'/.test(source))
   check('云端状态在标题行右侧（自动检查，靠徽标红绿显示，无手动按钮）',
     source.includes('云端检查中') && source.includes('云端与本机不一致') && !source.includes('立即检查'))
+  // 0.4.70 回归：云端徽标不能永久卡在"检查中"（快照 checking 残留 + run(true) 跳过 refresh）
+  check('0.4.70 徽标回归：快照读写净化 checking 瞬时字段',
+    source.includes('function sanitizeSnapData') && source.includes('__0470_badge__')
+    && source.includes('data: sanitizeSnapData(o.data)') && source.includes('data: sanitizeSnapData(data)'),
+    '缺 sanitizeSnapData 读写净化')
+  check('0.4.70 徽标回归：check 完成/失败都清 data.auto.checking',
+    source.includes('checking: false') && source.includes('const drift = (r && typeof r'),
+    'run() 未在 check 返回后清 checking')
+  check('0.4.70 徽标回归：drift 存在时 checking 残留不覆盖徽标',
+    source.includes('if (!drift && (auto.checking || checking))'),
+    'cloudLine 仍让 checking 盖住 drift')
+  // bg-status-cache：后台定时查验并缓存（高级开关 notices.backgroundStatusCache，默认关闭）
+  check('后台状态缓存：installBackgroundStatusCache 已实现并在 apply 挂载',
+    source.includes('function installBackgroundStatusCache') && source.includes('__bg_status_cache__')
+    && source.includes('installBackgroundStatusCache(readBgStatusCacheEnabled())')
+    && source.includes('notices.backgroundStatusCache'),
+    '缺 installBackgroundStatusCache / apply 挂载 / 高级开关 id')
+  check('后台状态缓存：开关默认关闭（schema default=false, sync=true）',
+    (() => { try { const s = JSON.parse(readFileSync(join(here, '..', 'toggles-schema.json'), 'utf8')); let t = null; for (const c of s.categories || []) for (const x of c.toggles || []) if (x.id === 'notices.backgroundStatusCache') t = x; return !!t && t.type === 'bool' && t.default === false && t.sync === true } catch { return false } })(),
+    'toggles-schema.json 里 notices.backgroundStatusCache 不存在或非 bool/default=false/sync=true')
+  check('后台状态缓存：仅在快照过期时才刷新（读 readStatusSnapInfo + callStatus 回写）',
+    source.includes('if (readStatusSnapInfo()) return') && source.includes('await callStatus()'),
+    '后台 tick 未判断快照新鲜度或未回写')
+  check('后台状态缓存：默认关闭时零请求（tick 不发 callToggles，不碰服务端 status 缓存）',
+    (() => {
+      const a = source.indexOf('function installBackgroundStatusCache')
+      const b = source.indexOf('function apply(ctx)', a)
+      const seg = a >= 0 && b > a ? source.slice(a, b) : ''
+      return !!seg && !seg.includes('callToggles(')
+        && seg.includes('if (inFlight || !bgStatusCacheEnabled) return')
+        && source.includes("const BG_STATUS_CACHE_KEY = 'dsh-config-sync:bg-status-cache-enabled'")
+        && source.includes('function applyBgStatusCacheFromToggles')
+        && source.includes('applyBgStatusCacheFromToggles(r)')
+        && source.includes('applyBgStatusCacheFromToggles(fresh)')
+    })(),
+    '后台 tick 仍发 callToggles 或缺 localStorage 镜像装卸（默认会有请求/清缓存）')
   check('本机路径区改成弹窗（工具栏图标点开才渲染 RootsCard）',
     source.includes('const rootsModal = showRoots') &&
     source.includes('h(RootsCard, { onRootsSaved: refresh })') &&
