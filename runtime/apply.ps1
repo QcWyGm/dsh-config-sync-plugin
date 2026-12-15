@@ -1109,8 +1109,8 @@ $settingsMap = @(
 # 0.4.09 及以前：版本对不上直接 Die，pull 必须加 -AllowVersionDrift 才能继续。
 # 0.4.10 起：配置同步拉取不再校验「本机 app / 仓库契约」是否一致——版本不一致只写一条提示，
 #   拉取照常进行（等价于自动带上 -AllowVersionDrift）。版本差异本身不该阻断配置/技能/资料同步。
-#   实验性 bundle（@deepseek-ai/dsh-experimental-*，宿主自带、按版本强绑定）仍按下面的门控剔除，
-#   避免把为别的客户端构建准备的 bundle 铺到本机、启动期 entry loading 崩溃。
+#   0.4.74 起实验性 bundle（@deepseek-ai/dsh-experimental-*）不再剔除：版本不一致也原样保留。
+#   缺失的 experimental bundle 从配置备份恢复；下方门控整段停用（见 0.4.74 注释）。
 $contractPath = Join-Path $RepoRoot 'profile\host-contract.json'
 $hostAppVersion = Get-HostAppVersion $AppRoot
 $contractVersion = $null
@@ -1124,7 +1124,7 @@ if (-not $hostAppVersion) {
   Warn "仓库缺少 profile\host-contract.json（或里面没有 appVersion）——跳过版本提示，拉取照常进行"
 } elseif ($hostAppVersion -ne $contractVersion) {
   $versionDrift = $true
-  Warn "宿主版本不一致：本机 app = $hostAppVersion，仓库契约 = $contractVersion —— 0.4.10 起不再阻断拉取，继续同步（实验性 bundle 会剔除）"
+  Warn "宿主版本不一致：本机 app = $hostAppVersion，仓库契约 = $contractVersion —— 0.4.10 起不再阻断拉取，0.4.74 起实验性 bundle 也不再剔除，继续同步"
 } else {
   Ok "宿主版本一致（app = $hostAppVersion）"
 }
@@ -1221,7 +1221,9 @@ Ok "已写入 cordis.yml / cordis.patch.yml / pnpm-workspace.yaml / pnpm-lock.ya
 $pkgRaw = Expand-AppRoot (Read-TextPreserveBom (Join-Path $RepoRoot 'profile\package.json')) $appRootFwd
 
 
-# 实验性 bundle 门控：@deepseek-ai/dsh-experimental-* 由宿主自带、按 app 版本强绑定，不满足就不写进本机
+# 实验性 bundle：0.4.74 起不再剔除（用户要求：版本不一致也保留；缺失的从配置备份恢复）。
+# 旧逻辑（0.4.10–0.4.73）：@deepseek-ai/dsh-experimental-* 按 app 版本强绑定，
+#   版本不一致或本机找不到就从 package.json 删掉。现在整段门控停用，$pkgRaw 原样落地。
 $bundlesInRepo = @()
 try { $bundlesInRepo = @(($pkgRaw | ConvertFrom-Json).dsh.profile.bundles) }
 catch { Die "仓库 profile\package.json 不是合法 JSON：$($_.Exception.Message)" }
@@ -1230,40 +1232,10 @@ $repoPkgObj = $null
 try { $repoPkgObj = $pkgRaw | ConvertFrom-Json } catch { }
 
 $dropped = @()
-foreach ($b in $bundlesInRepo) {
-  if ($b -notlike '@deepseek-ai/dsh-experimental-*') { continue }
-  $why = $null
-  if ($versionDrift) {
-    $why = "本机 app 版本不同（$hostAppVersion ≠ $contractVersion）；仅剔除实验 bundle，不影响主流程"
-  } else {
-    # 宿主自带 bundle 的落点因构建而异：解包版在 resources\app\dsh\node_modules，
-    # 打包版整包塞在 app.asar 里（磁盘上没有目录）——所以交给 Test-HostBundle 统一判断，别只查路径。
-    $bv = $null
-    $bundlePkg = $null
-    foreach ($hostModules in (Get-HostDshNodeModules $AppRoot)) {
-      $probe = Join-Path $hostModules ((($b -replace '/', '\')) + '\package.json')
-      if (Test-Path -LiteralPath $probe) { $bundlePkg = $probe; break }
-    }
-    if ($bundlePkg) {
-      try { $bv = [string](Get-Content -LiteralPath $bundlePkg -Raw -Encoding utf8 | ConvertFrom-Json).version } catch { $bv = $null }
-      if ($bv -and $hostAppVersion -and ($bv -ne $hostAppVersion)) {
-        $why = "该 bundle 版本 $bv 与宿主 $hostAppVersion 不一致"
-      }
-    } elseif (-not (Test-HostBundle $AppRoot $b)) {
-      $why = "客户端自带包里没有这一项"
-    }
-  }
-  if ($why) { $dropped += $b; Warn "剔除实验性 bundle：$b（$why）" }
-}
+# 0.4.74：不再从 $pkgRaw 删除任何 experimental bundle（门控已停用，$dropped 恒为空）。
 
-foreach ($b in $dropped) {
-  $pkgRaw = [regex]::Replace($pkgRaw, '(?m)^[ \t]*"' + [regex]::Escape($b) + '"[ \t]*,?[ \t]*\r?\n', '')
-}
-# 删掉末项后可能留下数组尾逗号，JSON 会因此不合法
-$pkgRaw = [regex]::Replace($pkgRaw, ',[ \t]*(\r?\n[ \t]*\])', '$1')
 try { $finalBundles = @(($pkgRaw | ConvertFrom-Json).dsh.profile.bundles) }
-catch { Die "剔除实验性 bundle 后 package.json 不再是合法 JSON（请手动核对 profile\package.json）" }
-if ($dropped.Count -gt 0) { Ok "已剔除 $($dropped.Count) 个实验性 bundle，清单剩 $($finalBundles.Count) 项" }
+catch { Die "解析 package.json 的 bundles 失败（请手动核对 profile\package.json）：$($_.Exception.Message)" }
 
 # 0.4.19：link: 目录名映射不再手工维护（23 个硬编码目录名每次发版都要同步，漏一个就装不上）。
 # 改为从仓库 package.json 的 dependencies 动态推导：任何 link:<…>/<leaf> 依赖，

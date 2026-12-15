@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.73** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.74** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.73 新增「云端待拉取」浮窗提醒（本次更新）
+### 0.4.74 修复实验性 bundle 被误删（本次更新）
+
+1. **不再剔除**：`apply.ps1` 移除了「按宿主 app 版本强绑定剔除 `@deepseek-ai/dsh-experimental-*`」的门控；版本不一致或本机暂时找不到，也原样保留在 `profile\package.json`。
+2. **从备份恢复**：本次同步丢失的 4 个 experimental bundle（`cot-translation` / `session-titles` / `voice-input` / `forge`）已从配置备份恢复到仓库与本机 `package.json`，bundle 清单 25 → 29 项。
+3. **纯落地层修复**：pull-priority 排队与同步功能与 0.4.73 一致。
+
+### 0.4.73 新增「云端待拉取」浮窗提醒
 
 1. **待拉取浮窗**：自动推送与自动拉取同时开启、本机有待推送提交且云端有待拉取提交时，面板右下角常驻浮窗卡片提示「云端有 N 个提交待拉取」，提供「关闭本次」和「立即拉取」两个按钮。
 2. **快速显示 + 真校正**：新增 `check-fast` 基于本地 ahead/behind 指纹在 1.5s 内先弹窗，随后用真实 `check` 校正，并每 2 分钟复查；关闭本次只存内存、不落盘，下次有新指纹仍会提醒。

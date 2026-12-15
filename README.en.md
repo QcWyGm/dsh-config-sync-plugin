@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.73** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.74** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.73 Adds a "cloud updates available" floating reminder (this update)
+### 0.4.74 Fixes experimental bundles being wrongly dropped (this update)
+
+1. **No more dropping**: `apply.ps1` removed the host-version-bound gate that removed `@deepseek-ai/dsh-experimental-*` bundles; they are now kept in `profile\package.json` even on version drift or when temporarily unresolved locally.
+2. **Restored from backup**: the 4 experimental bundles lost in this sync (`cot-translation` / `session-titles` / `voice-input` / `forge`) were restored from the config backup into both the repo and local `package.json`, bundle list 25 → 29 entries.
+3. **Landing-layer fix only**: pull-priority queue and sync behavior match 0.4.73.
+
+### 0.4.73 Adds a "cloud updates available" floating reminder
 
 1. **Pull-available overlay**: when both auto-push and auto-pull are enabled and the local repo has commits to push while the cloud has commits to pull, a persistent bottom-right card says "Cloud has N commits to pull", with "Dismiss for now" and "Pull now" buttons.
 2. **Quick display + true correction**: a new `check-fast` shows the card within 1.5s from the local ahead/behind fingerprint, then a real `check` corrects it, with a 2-minute recheck; dismissing is memory-only and never persisted, so a new fingerprint still reminds.

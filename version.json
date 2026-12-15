@@ -1,12 +1,12 @@
 {
-  "version": "0.4.73",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.73/dsh-config-sync-plugin-0.4.73.tgz",
+  "version": "0.4.74",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.74/dsh-config-sync-plugin-0.4.74.tgz",
   "releasedAt": "2026-12-15",
-  "notes": "0.4.73 新增「云端待拉取」浮窗提醒：当自动推送与自动拉取同时开启、本机存在待推送提交且云端存在待拉取提交时，配置同步面板右下角常驻一张浮窗卡片提示「云端有 N 个提交待拉取」，提供「关闭本次」与「立即拉取」两个按钮。采用 check-fast 快速显示（本地 ahead/behind 指纹 1.5s 内先弹）+ check 真校正 + 2 分钟复查，关闭仅存内存不落盘。纯告知层，不改变 pull-priority 排队逻辑。同步功能与 0.4.72 一致。",
-  "notesEn": "0.4.73 Adds a \"cloud updates available\" floating reminder: when both auto-push and auto-pull are enabled and the local repo has commits to push while the cloud has commits to pull, the config-sync panel shows a persistent bottom-right card saying \"Cloud has N commits to pull\", with \"Dismiss for now\" and \"Pull now\" buttons. It uses check-fast for quick display (local ahead/behind fingerprint within 1.5s), then check for true correction and a 2-minute recheck; dismissing is memory-only and never persisted. Purely informational — the pull-priority queue logic is unchanged. Sync behavior matches 0.4.72.",
+  "notes": "0.4.74 修复实验性 bundle 被误删的问题：apply.ps1 不再按宿主版本强绑定剔除 @deepseek-ai/dsh-experimental-* bundle，版本不一致或本机暂时找不到也原样保留在 profile\\package.json；本次同步丢失的 4 个 experimental bundle（cot-translation / session-titles / voice-input / forge）已从配置备份恢复到仓库与本机 package.json（25 → 29 项）。纯落地层修复，pull-priority 排队与同步功能与 0.4.73 一致。",
+  "notesEn": "0.4.74 Fixes experimental bundles being wrongly dropped: apply.ps1 no longer removes @deepseek-ai/dsh-experimental-* bundles by host-version binding; bundles are kept in profile\\package.json even on version drift or when temporarily unresolved locally. The 4 experimental bundles lost in this sync (cot-translation / session-titles / voice-input / forge) were restored from the config backup into both the repo and local package.json (25 → 29 entries). Landing-layer fix only; pull-priority queue and sync behavior match 0.4.73.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 654887,
-  "sha256": "e57b7c9d6e63b74038e6663ed30b738f7e67c13adf69cbd855f171edb21cb85d",
-  "npmSha256": "95d7a6945af73c586be04115cdc9275404d6a0f531bee57f7c4402940f712aee",
-  "npmBytes": 662653
+  "tgzBytes": 647233,
+  "sha256": "e2531804f895cc975d8e9295a034b549da4d26511f09474beefd418d41e239f4",
+  "npmSha256": "",
+  "npmBytes": 0
 }
