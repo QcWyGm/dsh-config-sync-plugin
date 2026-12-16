@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.77** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.78** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.77 Fixes bundle workspace landing with zero files after pull (this update)
+### 0.4.78 Fixes plugin self-update sha256 verification crash (this update)
+
+1. **Problem**: `post-exit.ps1`'s `update` flow verified the package sha256 with `Get-FileHash`, but the script deliberately does not dot-source `dsh-sync-common.ps1` (so it can run even when the repo directory is missing) and therefore missed the "define a fallback if the cmdlet is absent" guard that both common and dsh-bundle carry. When Windows PowerShell 5.1's PSModulePath is polluted by another version directory, `Get-FileHash` disappears — observed while updating to 0.4.77: "The term 'Get-FileHash' is not recognized as a cmdlet", breaking the whole update chain and leaving the plugin on the old version.
+2. **Fix**: `post-exit.ps1` now ships an equivalent fallback (`[Security.Cryptography.HashAlgorithm]::Create` computing SHA256/SHA1/MD5 directly), identical to common/dsh-bundle — zero impact when the cmdlet exists, automatic cover when it does not.
+3. **Regression guard**: `selftest.mjs` gains an assertion that post-exit carries the Get-FileHash fallback; Parser syntax check, isolated fallback verification, node --check (all four), selftest and clientcheck all pass. All other sync behavior matches 0.4.77.
+
+### 0.4.77 Fixes bundle workspace landing with zero files after pull
 
 1. **Problem**: `apply.ps1` skipped per-file restore whenever `bundle-manifest.json` registered a bundle package for a workspace. If those packages were never committed to git or failed the sha256 check, the target machine got **zero files** for that workspace — observed on "DSH破甲" with 49111 complete per-file copies, all skipped.
 2. **Fix**: check every package with `Test-BundlePackage` (exists + sha256 matches). If any package is missing or fails validation, fall back to per-file restore for the whole workspace, avoiding partial-extract pollution before overwrite.

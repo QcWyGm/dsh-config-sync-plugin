@@ -42,6 +42,27 @@ param(
   [string]$UpdateToken = ''
 )
 
+# 0.4.78：PS 5.1 的 PSModulePath 被别的版本目录污染时，Get-FileHash 会"消失"（CommandNotFound）。
+# 插件自更新的 sha256 校验直接用它，一旦缺失整条更新链崩在这里（实测更新到 0.4.77 时报
+# "无法将 Get-FileHash 项识别为 cmdlet"）。本脚本故意不 dot-source dsh-sync-common.ps1
+# （仓库目录缺失时也要能跑），所以自带一份等价兜底，实现与 common / dsh-bundle 一致。
+if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
+  function Get-FileHash {
+    param(
+      [Parameter(Mandatory = $true)][string]$LiteralPath,
+      [ValidateSet('SHA256', 'SHA1', 'MD5')][string]$Algorithm = 'SHA256'
+    )
+    $algo = [System.Security.Cryptography.HashAlgorithm]::Create($Algorithm)
+    $fs = [System.IO.File]::Open($LiteralPath, 'Open', 'Read', 'ReadWrite')
+    try { $bytes = $algo.ComputeHash($fs) } finally { $fs.Dispose(); $algo.Dispose() }
+    [pscustomobject]@{
+      Algorithm = $Algorithm
+      Hash      = (($bytes | ForEach-Object { $_.ToString('X2') }) -join '')
+      Path      = $LiteralPath
+    }
+  }
+}
+
 # ---------- Phase=wait：只等退出，然后换成可见窗口执行 ----------
 # 为什么要分两段：窗口必须**在 DSH 退出之后**才出现。排队阶段就弹窗的话，
 # 用户从开机到关窗口这段时间会一直挂着一个"等 DSH 退出"的黑窗，什么也干不了还挡着视线。

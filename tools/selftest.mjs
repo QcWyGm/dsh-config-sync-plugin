@@ -924,6 +924,13 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     'post-exit.ps1')
   check('post-exit 的 restore 分支有专属收尾文案',
     postExitSrc.includes('完成（已还原）') && postExitSrc.includes('还原失败'), 'post-exit.ps1')
+  // 0.4.78：post-exit.ps1 更新链的 sha256 校验直接用 Get-FileHash；PS 5.1 的 PSModulePath 被污染时
+  // 该 cmdlet 会"消失"，必须自带兜底（common / dsh-bundle 都有，唯独 post-exit 故意不 dot-source）。
+  check('post-exit 自带 Get-FileHash 兜底（PSModulePath 污染时更新链不崩）',
+    postExitSrc.includes('if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue))')
+    && postExitSrc.includes('function Get-FileHash')
+    && postExitSrc.includes('[System.Security.Cryptography.HashAlgorithm]::Create($Algorithm)'),
+    'post-exit.ps1')
   check('restore.ps1 提供 -RollbackToPoint 时点回退',
     restoreSrc.includes('[switch]$RollbackToPoint') && restoreSrc.includes('3.5 时点回退'), 'restore.ps1')
   check('时点回退：撤走的插件只删 junction 链接（不穿进去删目标）',

@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.77** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.78** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.77 修复拉取后 bundle 工作区整槽 0 文件（本次更新）
+### 0.4.78 修复插件自更新 sha256 校验崩溃（本次更新）
+
+1. **问题**：`post-exit.ps1` 的 `update` 流程在安装前用 `Get-FileHash` 校验安装包 sha256，但该脚本故意不 dot-source `dsh-sync-common.ps1`（为在仓库目录缺失时也能独立运行），因此漏掉了 common / dsh-bundle 都有的「cmdlet 不存在就补一个」兜底。Windows PowerShell 5.1 的 PSModulePath 被其他版本目录污染时 `Get-FileHash` 会消失，实测更新到 0.4.77 时报「无法将 Get-FileHash 项识别为 cmdlet」，整条更新链中断、插件停在旧版本。
+2. **修复**：`post-exit.ps1` 自带一份等价兜底（`[Security.Cryptography.HashAlgorithm]::Create` 直接算 SHA256/SHA1/MD5），与 common / dsh-bundle 同构，cmdlet 可用时零影响、缺失时自动补上。
+3. **防回归**：`selftest.mjs` 新增断言「post-exit 自带 Get-FileHash 兜底」；Parser 语法校验、兜底函数隔离验证、`node --check` 四项、selftest、clientcheck 全通过。其余同步行为与 0.4.77 一致。
+
+### 0.4.77 修复拉取后 bundle 工作区整槽 0 文件
 
 1. **问题**：`apply.ps1` 只要看到 `bundle-manifest.json` 登记了某工作区的 bundle 包，就跳过逐文件还原。若这些包实际没进 Git、或 sha256 与登记不符，目标机该工作区**一个文件都不落地**——实测「DSH破甲」49111 个逐文件副本完整存在，却被整槽跳过。
 2. **修复**：逐包跑 `Test-BundlePackage` 校验（存在 + sha256 一致）；只要有一个包缺失/校验不过，就整槽回退到逐文件副本还原，避免部分解包先污染目录再被覆盖。
