@@ -666,6 +666,41 @@ function Set-BundleSlotActive([string]$RepoRoot, [string]$Slot, [string]$Rollbac
   return $deleted
 }
 
+# 0.4.81：把本次生成的 bundle 包自动写进仓库 .gitignore 白名单。
+# 历史 bug：仓库 .gitignore 用 `workspace/bundles/*.tgz` 忽略所有包，靠手工逐组加
+# `!workspace/bundles/bundle-<slot>-*.tgz` 放行。0.4.80 新增 conversations:main 组时
+# 漏加白名单 → 7 个包从未被 git add/push → 目标机 pull 后 7/7 校验失败、回退逐文件副本。
+# 这里按「实际生成的包名」精确放行，任何新组都不再依赖人工维护 .gitignore。
+function Ensure-BundlePackageTracked([string]$RepoRoot, $PackageNames) {
+  $names = @($PackageNames | Where-Object { $_ } | ForEach-Object { [string]$_ })
+  if ($names.Count -eq 0) { return 0 }
+  $gi = Join-Path $RepoRoot '.gitignore'
+  if (-not (Test-Path -LiteralPath $gi)) { return 0 }
+  try {
+    $cur = Get-Content -LiteralPath $gi -Raw -Encoding utf8
+  } catch { return 0 }
+  if (-not $cur) { $cur = '' }
+  $existing = @($cur -split '\r?\n' | ForEach-Object { $_.Trim() })
+  # 按 slot 放行（bundle-<slot>-*.tgz），指纹变化不会让白名单无限增长。
+  $slots = New-Object System.Collections.Generic.HashSet[string]
+  foreach ($n in $names) {
+    # 包名 bundle-<slot>-<seq4>-<fp12>.tgz；剥掉尾部 seq+fp，slot 段可能含 '-'
+    $m = [regex]::Match($n, '^(bundle-.+)-\d{4}-[0-9a-fA-F]{12}\.tgz$')
+    if ($m.Success) { [void]$slots.Add($m.Groups[1].Value) }
+  }
+  $toAdd = New-Object System.Collections.Generic.List[string]
+  foreach ($slot in $slots) {
+    $allow = '!workspace/bundles/' + $slot.Replace([string][char]92, '/') + '-*.tgz'
+    if ($existing -notcontains $allow) { $toAdd.Add($allow) }
+  }
+  if ($toAdd.Count -eq 0) { return 0 }
+  try {
+    $tail = if ($cur.Length -gt 0 -and -not $cur.EndsWith("`n")) { "`n" } else { '' }
+    Add-Content -LiteralPath $gi -Value ($tail + ($toAdd -join "`n")) -Encoding utf8
+  } catch { return 0 }
+  return $toAdd.Count
+}
+
 # 12) capture 侧：把候选大目录打成包并更新 manifest（active）。首次迁移时可传 migrating。
 # 0.4.46：$Partition 决定 manifest key，包名带分区前缀，缓存索引用完整 key 避免同名冲突。
 #        $FingerprintPath 可选：指纹源目录（缺省=打包源 $LocalPath）。plugin-data/extra 用「本机源目录算指纹、
@@ -685,6 +720,8 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
   if ($mfNow.bundles -and $mfNow.bundles.PSObject.Properties[$key]) {
     $prev = $mfNow.bundles.PSObject.Properties[$key].Value
     if ($prev -and $prev.packages -and ([string]$prev.fingerprint -eq $fp.Fingerprint)) {
+      # 0.4.81：缓存命中也要保证白名单在（升级前漏加过的组，重跑一次即可自愈）
+      Ensure-BundlePackageTracked $RepoRoot @($prev.packages | ForEach-Object { [string]$_.name }) | Out-Null
       return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($prev.packages); ChangedFiles = 0; ReusedFiles = $fp.Files; ElapsedMs = $fp.ElapsedMs; Cached = $true }
     }
   }
@@ -700,6 +737,11 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
   }
   if ($pkgs.Count -eq 0) { return $null }
   Write-BundleManifest $outDir $key $fp.Fingerprint $pkgs $Status $RollbackRef | Out-Null
+  # 0.4.81：新包落盘后立即放行 .gitignore，确保 git add -A 能把它们收进索引并 push。
+  $allowed = Ensure-BundlePackageTracked $RepoRoot @($pkgs | ForEach-Object { [string]$_.name })
+  if ($allowed -gt 0 -and (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue)) {
+    Add-SyncNotice -Kind 'skipped' -Path $Slot -Reason ('已自动放行 {0} 个 bundle 包的 .gitignore 白名单' -f $allowed)
+  }
   return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($pkgs); ChangedFiles = $fp.ChangedFiles; ReusedFiles = $fp.ReusedFiles; ElapsedMs = $fp.ElapsedMs; Cached = $false }
 }
 

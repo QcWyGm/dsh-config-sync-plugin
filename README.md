@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.80** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.81** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.80 会话记录改为整目录分包同步（本次更新）
+### 0.4.81 修复新组 bundle 包漏加 .gitignore 白名单导致目标机校验失败
+
+1. **问题**：仓库 `.gitignore` 用 `workspace/bundles/*.tgz` 忽略所有 bundle 包，靠手工逐组加 `!workspace/bundles/bundle-<slot>-*.tgz` 放行。0.4.80 新增 `conversations:main` 组时漏加白名单 → 7 个包从未被 `git add`/`push` → 目标机 pull 后 7/7 校验失败、只能回退逐文件副本；会话逐文件副本因为长期积累写坏首帧，暴露出历史遗留的坏帧问题（该部分由 0.4.79 的 `fix-session-cwd.mjs` 自愈）。
+2. **修复**：`dsh-bundle.ps1` 新增 `Ensure-BundlePackageTracked`，按「实际生成的包名」提取 slot、自动写入 `!workspace/bundles/bundle-<slot>-*.tgz` 白名单；新包落盘与缓存命中两条路径都调用，升级前漏放行过的组重跑一次即可自愈。指纹变化不会让白名单无限增长（按 slot 而非按包名放行，幂等）。指纹正则兼容大写十六进制。
+3. **验证**：`Ensure-BundlePackageTracked` AST 隔离测试（新增 2 组、幂等 0、git check-ignore 放行）、`node --check`、selftest（含端到端 capture→apply）、clientcheck 全通过；本机 49 个坏首帧会话已用 `_heal-spec.json` 自愈、复扫 damaged=0。其余同步行为与 0.4.80 一致。
+
+### 0.4.80 会话记录改为整目录分包同步
 
 1. **改动**：`capture` 在原有逐文件归一化 + cwd 占位符化 + billion-context 导出之后，把整个 `conversations/` 归一化目录打成 `conversations:main` 包；`apply` 在目录重映射 / cwd 改写 / seq 护栏 / billion-context 导入之前优先从该包解包还原。
 2. **双写兜底**：逐文件副本继续保留（不接 bundle.autoRelease），作为坏包与无包时的兜底；指纹未变直接复用已有包，不重复打包。

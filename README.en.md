@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.80** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.81** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.80 Conversations sync as a whole-directory bundle (this update)
+### 0.4.81 Fix new bundle slots missing the .gitignore whitelist, causing verification failures on the target machine
+
+1. **Problem**: the repo `.gitignore` ignores all bundle packages via `workspace/bundles/*.tgz`, relying on manual per-slot `!workspace/bundles/bundle-<slot>-*.tgz` allow rules. 0.4.80 added the `conversations:main` slot without the allow rule → 7 packages were never `git add`/`push`ed → after pull the target machine failed 7/7 verifications and fell back to per-file copies; those long-accumulated per-file copies exposed legacy bad session frames (healed by 0.4.79's `fix-session-cwd.mjs`).
+2. **Fix**: `dsh-bundle.ps1` adds `Ensure-BundlePackageTracked`, which extracts the slot from each actually generated package name and writes the `!workspace/bundles/bundle-<slot>-*.tgz` allow rule automatically. Both the new-package and cache-hit paths call it, so slots missed before the upgrade self-heal on the next run. Allowing by slot (not by package name) is idempotent and does not grow with fingerprint changes; the fingerprint regex accepts uppercase hex.
+3. **Verification**: isolated AST test of `Ensure-BundlePackageTracked` (2 slots added, 0 on rerun, git check-ignore confirms allow), `node --check`, selftest (incl. end-to-end capture→apply), clientcheck all pass; 49 bad session headers on this machine healed via `_heal-spec.json`, rescan damaged=0. All other sync behavior matches 0.4.80.
+
+### 0.4.80 Conversations sync as a whole-directory bundle
 
 1. **Change**: `capture` now packs the whole normalized `conversations/` directory as `conversations:main` after the existing per-file normalization + cwd placeholdering + billion-context export. `apply` expands that bundle first, before directory remapping / cwd rewrite / seq guard / billion-context import.
 2. **Dual-write fallback**: per-file copies are kept (no bundle.autoRelease) as a fallback for bad/missing packages; unchanged fingerprints reuse the existing package.
