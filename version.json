@@ -6,5 +6,7 @@
   "notesEn": "0.4.78 Fixes plugin self-update sha256 verification crash: post-exit.ps1's update flow verified the package with Get-FileHash, but the script deliberately does not dot-source dsh-sync-common.ps1 (so it runs even when the repo directory is missing) and therefore missed the 'define a fallback if the cmdlet is absent' guard that both common and dsh-bundle carry. When Windows PowerShell 5.1's PSModulePath is polluted by another version directory, Get-FileHash disappears — observed while updating to 0.4.77: 'The term Get-FileHash is not recognized as a cmdlet', breaking the whole update chain and leaving the plugin on the old version. post-exit.ps1 now ships an equivalent fallback (HashAlgorithm::Create computing SHA256/SHA1/MD5 directly), zero impact when the cmdlet exists and automatic cover when it does not; selftest gains a regression assertion. Parser syntax check, isolated fallback verification, node --check (all four), selftest and clientcheck all pass. All other sync behavior matches 0.4.77.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 661150,
-  "sha256": "b371e470340ef560d27c3796922cd86aa88d22d89011301dcf538272a12ce0d2"
+  "sha256": "b371e470340ef560d27c3796922cd86aa88d22d89011301dcf538272a12ce0d2",
+  "npmBytes": 669340,
+  "npmSha256": "c8b49086d82a7ea0b9b97231d62f2b27ffef1b8436625fa81c8db1f480e66087"
 }
