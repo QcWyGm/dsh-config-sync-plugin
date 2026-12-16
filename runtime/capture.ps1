@@ -771,6 +771,35 @@ function Sync-ConversationCapture {
     }
     Remove-Item -LiteralPath $specPath -Force -ErrorAction SilentlyContinue
     # 归一改过文件，需要重新统计进 changed 列表，交给调用方统一 git add -A 兜住
+  # 0.4.80: conversations 归一化目录整目录分包。capture 把上面四块逐文件归一化 + cwd 占位符化 +
+  #   billion-context 导出后的 conversations\ 整目录打成 conversations:main 包；apply 端在还原前
+  #   优先解包。双写策略：保留逐文件副本（不接 bundle.autoRelease）——会话数据的逐文件副本是 apply
+  #   端目录重映射/seq 护栏/cwd 改写的输入，删了会导致每轮 capture 重建又删除、git 反复增删；双写
+  #   最稳。指纹源与打包源都是仓库侧归一化目录 $convDir，指纹未变直接复用已有包。
+  if (Test-BundleEnabled $T) {
+    # 0.4.80: Sync-BundleSlot 自身不检查 excludeSlots（与 Test-BundleSlotCaptured 不同），
+    # 用户在高级开关里拉黑 conversations 时必须在这里显式挡住，否则黑名单元效、仍会重复打包。
+    $cbExcl = @()
+    if ($T -and $T.Contains('bundle.excludeSlots')) { $cbExcl = @($T['bundle.excludeSlots'] | ForEach-Object { [string]$_ }) }
+    $cbBlocked = ($cbExcl -contains 'conversations:main' -or $cbExcl -contains 'conversations' -or $cbExcl -contains 'main')
+    if ($cbBlocked) {
+      Say '  会话目录 conversations:main 已被 bundle.excludeSlots 排除，本槽保留逐文件同步'
+    } else {
+      try {
+        $cbState = Test-BundleSlotCaptured $RepoRoot 'main' $convDir $DshHome $T 'conversations'
+        $cbFirst = -not $cbState.IsBundle
+        if ($cbFirst -or $cbState.Changed) {
+          $cbm = Sync-BundleSlot $RepoRoot 'main' $convDir $DshHome $T 'active' '' 'conversations'
+          if ($cbm) {
+            Say ('  已打包会话归一化目录 conversations:main：{0} 个包 / {1} 个文件（缓存命中 {2}，{3}ms）' -f @($cbm.Packages).Count, ($cbm.ReusedFiles + $cbm.ChangedFiles), $cbm.ReusedFiles, $cbm.ElapsedMs)
+            $changed.Add(('workspace/bundles/conversations:main（conversations bundle，{0} 个）' -f @($cbm.Packages).Count)) | Out-Null
+          }
+        }
+      } catch {
+        Warn ('会话目录 conversations:main 分包失败，本槽保留逐文件同步：' + $_.Exception.Message)
+      }
+    }
+  }
   }
 }
 

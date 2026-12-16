@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.79** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.80** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.79 修复跨机会话头部修正被「重写后变小」守卫误判（本次更新）
+### 0.4.80 会话记录改为整目录分包同步（本次更新）
+
+1. **改动**：`capture` 在原有逐文件归一化 + cwd 占位符化 + billion-context 导出之后，把整个 `conversations/` 归一化目录打成 `conversations:main` 包；`apply` 在目录重映射 / cwd 改写 / seq 护栏 / billion-context 导入之前优先从该包解包还原。
+2. **双写兜底**：逐文件副本继续保留（不接 bundle.autoRelease），作为坏包与无包时的兜底；指纹未变直接复用已有包，不重复打包。
+3. **两处防回归**：解包坏包不再静默跳过，明确告警并提示重新推送；`bundle.excludeSlots` 拉黑 conversations 时在 capture 端显式跳过分包，让高级黑名单真正生效。
+4. **验证**：node --check、selftest（含端到端 capture→apply）、clientcheck 全通过，隔离 smoke 验证 excludeSlots 门控五种写法。其余同步行为与 0.4.79 一致。
+
+### 0.4.79 修复跨机会话头部修正被「重写后变小」守卫误判
 
 1. **问题**：另一台机器拉取后，4 个会话日志报「会话头部修正失败：重写后变小（…），正文可能被丢，已跳过」。会话日志是多 zstd 帧追加文件，脚本只重写首帧 `cwd`、后续帧原样拼接，正文一帧不动；但真 Node 与客户端 Electron（`ELECTRON_RUN_AS_NODE`）的 zstd 压缩器对同一文本产出的首帧字节数不同，加上目标机 `cwd` 路径长度不同，新首帧合法地小 111~787 字节。旧的大小守卫 `rebuilt.length + 64 < buf.length` 把这个正常差值当成正文丢失直接跳过，导致 `cwd` 没改成目标机路径，DSH 校验头部 `cwd` 与目录名不符 → 判 corrupt → 会话不登记、进「未同步的文件」。
 2. **修复**：`fix-session-cwd.mjs` 的帧头判定改为校验 zstd 帧头描述符保留位 `((b[i + 4] >> 3) & 0x3) === 0`（bit3 reserved / bit4 unused 必须为 0），排除压缩数据里碰巧出现的假 magic，且不再依赖「从该点能否独立解压」这种跨运行时不一致的行为；删除误判的大小守卫，改为首帧边界合理性守卫 `end > 65536`。真正防正文丢失靠的是边界正确 + 后续帧头自检，不看总字节数。

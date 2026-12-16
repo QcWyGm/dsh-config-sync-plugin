@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.79** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.80** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.79 Fixes cross-machine session header rewrite wrongly skipped by the "got smaller" guard (this update)
+### 0.4.80 Conversations sync as a whole-directory bundle (this update)
+
+1. **Change**: `capture` now packs the whole normalized `conversations/` directory as `conversations:main` after the existing per-file normalization + cwd placeholdering + billion-context export. `apply` expands that bundle first, before directory remapping / cwd rewrite / seq guard / billion-context import.
+2. **Dual-write fallback**: per-file copies are kept (no bundle.autoRelease) as a fallback for bad/missing packages; unchanged fingerprints reuse the existing package.
+3. **Two regressions guarded**: bad packages are no longer silently skipped (an explicit warning suggests re-pushing); blacklisting conversations in `bundle.excludeSlots` now explicitly skips packing on the capture side, so the advanced blacklist takes effect.
+4. **Verification**: node --check, selftest (incl. end-to-end capture→apply), clientcheck all pass; isolated smoke verifies five excludeSlots forms. All other sync behavior matches 0.4.79.
+
+### 0.4.79 Fixes cross-machine session header rewrite wrongly skipped by the "got smaller" guard
 
 1. **Problem**: On another machine, four session logs reported "session header fix failed: got smaller (…), body may be lost, skipped". Session logs are multi-frame zstd append-only files; the helper rewrites only the first frame's `cwd` and re-appends the rest byte-for-byte, so no body frame is touched. But real Node and the client's Electron (`ELECTRON_RUN_AS_NODE`) zstd compressors emit different first-frame byte counts for the same text, plus the target machine's `cwd` path length differs, so the new first frame is legitimately 111-787 bytes smaller. The old size guard `rebuilt.length + 64 < buf.length` treated this normal delta as body loss and skipped the rewrite, leaving `cwd` pointing at the source machine — DSH then saw a header/directory-name mismatch, marked the log corrupt, and did not register the session ("unsynced files").
 2. **Fix**: `fix-session-cwd.mjs` frame-header detection now validates the zstd Frame_Header_Descriptor reserved bits `((b[i + 4] >> 3) & 0x3) === 0` (bit3 reserved / bit4 unused must both be zero), ruling out coincidental `28 B5 2F FD` magic inside compressed data and no longer relying on "can this offset decompress standalone" behavior that differs across runtimes. The misjudging size guard is removed and replaced by a first-frame-boundary sanity guard `end > 65536`. Real protection against body loss comes from a correct boundary plus follow-up frame-header self-checks, not from total byte count.
