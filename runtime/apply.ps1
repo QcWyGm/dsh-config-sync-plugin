@@ -240,6 +240,9 @@ function Sync-WorkspaceApply {
     $srcRoot = Join-Path $wsDir $e.Slot
     # 0.4.40：bundle 解包快路径。若该槽只有 bundle 包（逐文件副本已删），从包还原到本地，
     # 解包器已做 tar-slip 防护 + mtime 精确还原 + BOM 字节保真，等价于逐文件还原。
+    # 0.4.77：manifest 登记了包、但包文件缺失或 sha256 不符时，必须回退逐文件副本——
+    # 旧逻辑只看 manifest 有没有登记就无条件 continue，包实际不存在时整个槽一个文件都不落地
+    # （实测「DSH破甲」3 个包从未进过 git、49111 个逐文件副本却完整存在，结果全被跳过）。
     $bundleDir = Join-Path $wsDir 'bundles'
     $bundleEntry = $null
     if (Test-Path -LiteralPath (Join-Path $bundleDir 'bundle-manifest.json')) {
@@ -247,15 +250,29 @@ function Sync-WorkspaceApply {
       if ($bmf.bundles -and $bmf.bundles.PSObject.Properties[$e.Slot]) { $bundleEntry = $bmf.bundles.PSObject.Properties[$e.Slot].Value }
     }
     if ($bundleEntry -and $bundleEntry.packages) {
-      $extracted = 0; $badPkg = 0
-      foreach ($pkg in @($bundleEntry.packages)) {
+      $pkgList = @($bundleEntry.packages)
+      $allPkgOk = $true
+      # 先全部校验；只要有一个包缺失/校验不过就不解包，直接回退逐文件副本，
+      # 避免部分解包污染目标目录后再被逐文件覆盖、计数也乱。
+      foreach ($pkg in $pkgList) {
         $pkgPath = Join-Path $bundleDir ([string]$pkg.name)
-        if (-not (Test-BundlePackage $pkgPath ([string]$pkg.sha256))) { Warn ('bundle 包 sha256 不符，跳过：' + $pkg.name); $badPkg++; continue }
-        $extracted += Expand-BundlePackage $pkgPath $e.LocalPath $T
+        if (-not (Test-BundlePackage $pkgPath ([string]$pkg.sha256))) {
+          Warn ('bundle 包缺失或 sha256 不符，将回退逐文件副本：' + $pkg.name)
+          $allPkgOk = $false
+        }
       }
-      Ok ('工作区「{0}」从 {1} 个 bundle 包还原 {2} 个文件（校验失败 {3} 个包）' -f $e.Title, @($bundleEntry.packages).Count, $extracted, $badPkg)
-      $nAdd += $extracted
-      continue
+      if ($allPkgOk) {
+        $extracted = 0
+        foreach ($pkg in $pkgList) {
+          $pkgPath = Join-Path $bundleDir ([string]$pkg.name)
+          $extracted += Expand-BundlePackage $pkgPath $e.LocalPath $T
+        }
+        Ok ('工作区「{0}」从 {1} 个 bundle 包还原 {2} 个文件' -f $e.Title, $pkgList.Count, $extracted)
+        $nAdd += $extracted
+        continue
+      }
+      Warn ('工作区「{0}」的 bundle 包不完整，回退逐文件副本还原（下方路径）' -f $e.Title)
+      # 不 continue：落到下面的逐文件还原；若逐文件副本也不存在，下方会警告跳过。
     }
     if (-not (Test-Path -LiteralPath $srcRoot)) {
       Warn ('登记表里工作区「{0}」没有对应资料目录，跳过资料还原：{1}' -f $e.Title, $srcRoot)

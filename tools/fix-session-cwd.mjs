@@ -64,13 +64,31 @@ const isFrameMagic = (b, i) => b[i] === 0x28 && b[i + 1] === 0xb5 && b[i + 2] ==
 
 /**
  * 第一帧的结束偏移（即下一帧的起点）。
- * 二分得到的是「最小可解前缀」——解压器只要能出数据就返回成功，
- * 所以带 content checksum 的帧会算短 4 字节（checksum 那段被当成可省）。
- * 不算这 4 字节就会把旧 checksum 留在文件里，DSH 读第二帧时报
- * "corrupt Zstandard session log: invalid frame magic at byte N"，连新建会话都失败。
- * 因此：先按 FHD 判断补 4 字节，再以「下一帧帧头」为准做一次校正。
+ *
+ * 早期用二分找「最小可解前缀」：解压器只要能出数据就返回成功，
+ * 带 content checksum 的帧会算短 4 字节，于是补 4 再校正。
+ * 但这个算法依赖「截断前缀解压失败、恰好等于第一帧时才成功」这一行为——
+ * 不同 Node / zlib（尤其 Electron 的 ELECTRON_RUN_AS_NODE）对截断的多帧前缀
+ * 处理不一致：有的版本容忍被截掉的后续帧、返回更长的解压结果，二分就一路
+ * 收敛到文件中部（实测 562688 → 364066，end≈198844），随后变小守卫触发、
+ * 整帧被跳过。这不是文件坏，是跨运行时二分法算错帧边界。
+ *
+ * 现在主算法改为「扫描第二个 zstd frame magic」：从偏移 4 起找第一个
+ * 「从该点能独立解压出数据」的 28 B5 2F FD，即为第二帧起点 = 第一帧结束。
+ * magic 扫描不依赖解压器对截断前缀的行为，跨 Node 版本稳定（60/60 样本与
+ * 正确边界一致）。二分法保留为找不到第二帧头时的兜底（单帧文件）。
  */
 function firstFrameEnd(buf, expected) {
+  // 主算法：扫描第二个帧头。多帧文件第一个 magic 在偏移 0，这里从 4 起找下一个。
+  for (let i = 4; i + 3 < buf.length; i++) {
+    if (isFrameMagic(buf, i)) {
+      // magic 可能只是压缩内容里的巧合字节；用「从这里能独立解压」确认真帧头
+      try {
+        if (zlib.zstdDecompressSync(buf.subarray(i)).length > 0) return i;
+      } catch { /* 误报，继续扫 */ }
+    }
+  }
+  // 兜底：没有第二个帧头（单帧文件），沿用旧二分 + checksum 校正
   let lo = 1;
   let hi = buf.length;
   while (lo < hi) {
@@ -85,11 +103,7 @@ function firstFrameEnd(buf, expected) {
     else lo = mid + 1;
   }
   const min = lo;
-  const withChecksum = min + (frameHasChecksum(buf) ? 4 : 0);
-  // 帧尾就落在 min / min+4 / min+4 后面紧跟帧头，三种情况都认；否则退回 min+4
-  if (min >= buf.length || isFrameMagic(buf, min)) return min;
-  if (withChecksum >= buf.length || isFrameMagic(buf, withChecksum)) return withChecksum;
-  return Math.min(withChecksum, buf.length);
+  return Math.min(min + (frameHasChecksum(buf) ? 4 : 0), buf.length);
 }
 
 const projSpec = spec.projcache || {};

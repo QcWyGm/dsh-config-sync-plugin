@@ -1,12 +1,12 @@
 {
-  "version": "0.4.76",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.76/dsh-config-sync-plugin-0.4.76.tgz",
-  "releasedAt": "2026-12-15",
-  "notes": "0.4.76 插件更新后重启不刷新同步分水岭：post-exit.ps1 的 update（插件更新后重启）与 relaunch（纯重启）两条路径一律以 -SkipWatermark 重启，只保留真正执行过 capture/apply 的 pull/push 成功路径刷新分水岭；修复 0.4.75 及以前更新后把尚未 capture 的实时会话日志错误登记为已同步、面板显示一致而掩盖真实待推送内容的问题。同步失败路径仍不刷新分水岭（沿用既有保护）。selftest 与打包脚本各加一条防回归断言。其余同步行为与 0.4.75 一致。",
-  "notesEn": "0.4.76 No sync-watermark refresh after plugin update restart: post-exit.ps1 now restarts with -SkipWatermark on both the update (post-plugin-update restart) and relaunch (restart-only) paths; only pull/push paths that actually ran capture/apply refresh the watermark on success. Fixes 0.4.75-and-earlier behavior where an update marked not-yet-captured live session logs as synced, hiding genuinely pending local changes behind an 'in sync' panel. The failed-sync path still skips the refresh. selftest and pack script each gain a regression assertion. All other sync behavior matches 0.4.75.",
+  "version": "0.4.77",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.77/dsh-config-sync-plugin-0.4.77.tgz",
+  "releasedAt": "2026-12-16",
+  "notes": "0.4.77 修复拉取后 bundle 工作区整槽 0 文件：apply.ps1 原逻辑只看 bundle-manifest.json 登记了包就跳过逐文件还原，若包文件实际未进 git 或 sha256 不符，目标机该工作区一个文件都不落地（实测 DSH破甲 49111 个逐文件副本完整却全部被跳过）。现在改为逐包 Test-BundlePackage 校验，包缺失/校验不过就回退逐文件副本还原，避免部分解包污染。另修复 fix-session-cwd.mjs 多帧 zstd 日志首帧边界：旧二分法在不同 Node/Electron 运行时对截断多帧前缀行为不一致，会算错边界触发变小守卫整帧跳过；改为优先扫描第二个 zstd frame magic 定位边界，二分法仅作单帧兜底（60/60 样本一致）。最小沙箱对照：旧 apply.ps1 整槽 0 文件，新 apply.ps1 6/6 全过；selftest 294/294。",
+  "notesEn": "0.4.77 Fixes bundle workspace landing with zero files after pull: apply.ps1 used to skip per-file restore whenever bundle-manifest.json registered a package, so if the package was never committed to git or failed sha256, the target machine got zero files for that workspace (observed: DSH破甲 had 49111 complete per-file copies yet all were skipped). Now every package is checked with Test-BundlePackage and a missing/invalid package falls back to per-file restore, avoiding partial-extract pollution. Also fixes fix-session-cwd.mjs first-frame boundary in multi-frame zstd logs: the old binary search behaved inconsistently across Node/Electron runtimes on truncated multi-frame prefixes, miscomputing the boundary and tripping the shrink guard to skip the whole frame; it now scans for the second zstd frame magic first, keeping binary search only as a single-frame fallback (60/60 samples agree). Minimal sandbox A/B: old apply.ps1 lands 0 files, new apply.ps1 passes 6/6; selftest 294/294.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 657892,
-  "sha256": "e71f8d9aee489c47f3025f69fd3eb4730e1aec2765bfc917d2b462c64f05de04",
-  "npmSha256": "5f36cc0a6651db7f54cbd777874333b3950ceef99d56880978ba4f29fc44a84a",
-  "npmBytes": 665885
+  "tgzBytes": 659617,
+  "sha256": "0835030ecceea56d6b7cf175ddbafa5df27fd4f1dbc6da72d29d8966772ebf28",
+  "npmSha256": "",
+  "npmBytes": 0
 }

@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.76** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.77** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.76 No sync-watermark refresh after plugin update restart (this update)
+### 0.4.77 Fixes bundle workspace landing with zero files after pull (this update)
+
+1. **Problem**: `apply.ps1` skipped per-file restore whenever `bundle-manifest.json` registered a bundle package for a workspace. If those packages were never committed to git or failed the sha256 check, the target machine got **zero files** for that workspace — observed on "DSH破甲" with 49111 complete per-file copies, all skipped.
+2. **Fix**: check every package with `Test-BundlePackage` (exists + sha256 matches). If any package is missing or fails validation, fall back to per-file restore for the whole workspace, avoiding partial-extract pollution before overwrite.
+3. **Also fixed**: `fix-session-cwd.mjs` rewriting the first frame's cwd in multi-frame zstd logs. The old binary search behaved inconsistently across Node/Electron runtimes on truncated multi-frame prefixes, miscomputing the first-frame boundary and tripping the "rebuilt smaller" guard to skip the whole frame. It now scans for the second zstd frame magic first, with binary search only as a single-frame fallback (60/60 samples agree with the correct boundary).
+4. **Verification**: minimal-sandbox A/B — old `apply.ps1` lands 0 files, new `apply.ps1` passes 6/6; `selftest` 294/294, `clientcheck` all pass. All other sync behavior matches 0.4.76.
+
+### 0.4.76 No sync-watermark refresh after plugin update restart
 
 1. **Problem**: through 0.4.75, a plugin update (e.g. 0.4.74 → 0.4.75) refreshed the "last sync watermark" after restarting. Freshly written, not-yet-captured local session logs were wrongly marked as already synced, so the panel showed "in sync" and hid genuinely pending local changes until the next capture.
 2. **Fix**: `post-exit.ps1` now restarts with `-SkipWatermark` on both the `update` (post-plugin-update restart) and `relaunch` (restart-only) paths; only pull/push paths that actually ran capture/apply refresh the watermark on success. The failed-sync path still skips it (protection since 0.4.53).

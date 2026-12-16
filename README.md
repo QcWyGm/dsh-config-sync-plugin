@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.76** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.77** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.76 插件更新后重启不刷新同步分水岭（本次更新）
+### 0.4.77 修复拉取后 bundle 工作区整槽 0 文件（本次更新）
+
+1. **问题**：`apply.ps1` 只要看到 `bundle-manifest.json` 登记了某工作区的 bundle 包，就跳过逐文件还原。若这些包实际没进 Git、或 sha256 与登记不符，目标机该工作区**一个文件都不落地**——实测「DSH破甲」49111 个逐文件副本完整存在，却被整槽跳过。
+2. **修复**：逐包跑 `Test-BundlePackage` 校验（存在 + sha256 一致）；只要有一个包缺失/校验不过，就整槽回退到逐文件副本还原，避免部分解包先污染目录再被覆盖。
+3. **附带修复**：`fix-session-cwd.mjs` 重写多帧 zstd 会话日志首帧 cwd 时，旧二分法在不同 Node/Electron 运行时对「截断多帧前缀」的解压行为不一致，会算错首帧边界、触发「重写后变小」守卫而整帧跳过。改为优先扫描第二个 zstd frame magic 定位边界，二分法仅作单帧文件兜底（60/60 样本与正确边界一致）。
+4. **验证**：最小沙箱 A/B 对照——旧 `apply.ps1` 整槽 0 文件、新 `apply.ps1` 6/6 全过；`selftest` 294/294、`clientcheck` 全通过。其余同步行为与 0.4.76 一致。
+
+### 0.4.76 插件更新后重启不刷新同步分水岭
 
 1. **问题**：0.4.75 及以前，插件更新（如 0.4.74 → 0.4.75）安装完成后重启会刷新「上次同步分水岭」，把本机刚写入、还没 capture 的实时会话日志错误登记成「已同步」，面板随即显示一致，真实待推送内容被掩盖，直到下一次 capture 才暴露。
 2. **修复**：`post-exit.ps1` 的 `update`（插件更新后重启）与 `relaunch`（纯重启）两条路径一律以 `-SkipWatermark` 重启，只保留真正执行过 capture/apply 的 pull/push 成功路径刷新分水岭；同步失败路径仍不刷新（沿用 0.4.53 起的保护）。
