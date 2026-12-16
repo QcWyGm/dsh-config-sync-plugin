@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.78** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.79** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,7 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
-### 0.4.78 Fixes plugin self-update sha256 verification crash (this update)
+### 0.4.79 Fixes cross-machine session header rewrite wrongly skipped by the "got smaller" guard (this update)
+
+1. **Problem**: On another machine, four session logs reported "session header fix failed: got smaller (…), body may be lost, skipped". Session logs are multi-frame zstd append-only files; the helper rewrites only the first frame's `cwd` and re-appends the rest byte-for-byte, so no body frame is touched. But real Node and the client's Electron (`ELECTRON_RUN_AS_NODE`) zstd compressors emit different first-frame byte counts for the same text, plus the target machine's `cwd` path length differs, so the new first frame is legitimately 111-787 bytes smaller. The old size guard `rebuilt.length + 64 < buf.length` treated this normal delta as body loss and skipped the rewrite, leaving `cwd` pointing at the source machine — DSH then saw a header/directory-name mismatch, marked the log corrupt, and did not register the session ("unsynced files").
+2. **Fix**: `fix-session-cwd.mjs` frame-header detection now validates the zstd Frame_Header_Descriptor reserved bits `((b[i + 4] >> 3) & 0x3) === 0` (bit3 reserved / bit4 unused must both be zero), ruling out coincidental `28 B5 2F FD` magic inside compressed data and no longer relying on "can this offset decompress standalone" behavior that differs across runtimes. The misjudging size guard is removed and replaced by a first-frame-boundary sanity guard `end > 65536`. Real protection against body loss comes from a correct boundary plus follow-up frame-header self-checks, not from total byte count.
+3. **Verification**: On 803 local sessions all first-frame boundaries locate correctly, delta is 0-11 throughout, and FHD byte-level detection agrees with zstd decompression on 0 disagreements; five real-session rewrites measured `fixed=5 failed=[]` with frame counts identical before/after (73→73, 199→199, 340→340, 53→53, 71→71) and `cwd` fully applied; node --check, selftest and clientcheck all pass. All other sync behavior matches 0.4.78.
+
+### 0.4.78 Fixes plugin self-update sha256 verification crash
 
 1. **Problem**: `post-exit.ps1`'s `update` flow verified the package sha256 with `Get-FileHash`, but the script deliberately does not dot-source `dsh-sync-common.ps1` (so it can run even when the repo directory is missing) and therefore missed the "define a fallback if the cmdlet is absent" guard that both common and dsh-bundle carry. When Windows PowerShell 5.1's PSModulePath is polluted by another version directory, `Get-FileHash` disappears — observed while updating to 0.4.77: "The term 'Get-FileHash' is not recognized as a cmdlet", breaking the whole update chain and leaving the plugin on the old version.
 2. **Fix**: `post-exit.ps1` now ships an equivalent fallback (`[Security.Cryptography.HashAlgorithm]::Create` computing SHA256/SHA1/MD5 directly), identical to common/dsh-bundle — zero impact when the cmdlet exists, automatic cover when it does not.

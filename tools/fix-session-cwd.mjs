@@ -60,7 +60,13 @@ function frameHasChecksum(buf) {
 }
 
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
-const isFrameMagic = (b, i) => b[i] === 0x28 && b[i + 1] === 0xb5 && b[i + 2] === 0x2f && b[i + 3] === 0xfd;
+// magic 之后紧跟 1 字节 Frame_Header_Descriptor：bit3(reserved)/bit4(unused)
+// 都是保留位，合法帧头必须为 0。加这一位校验可排除压缩数据里碰巧出现的
+// 28 B5 2F FD 假帧头；更重要的是不再依赖「从该点能否独立解压」——不同
+// Node/Electron 的 zstd 对截断多帧数据的行为不一致，跨机器会误判边界。
+const isFrameMagic = (b, i) =>
+  i + 4 < b.length && b[i] === 0x28 && b[i + 1] === 0xb5 && b[i + 2] === 0x2f && b[i + 3] === 0xfd &&
+  ((b[i + 4] >> 3) & 0x3) === 0;
 
 /**
  * 第一帧的结束偏移（即下一帧的起点）。
@@ -82,10 +88,9 @@ function firstFrameEnd(buf, expected) {
   // 主算法：扫描第二个帧头。多帧文件第一个 magic 在偏移 0，这里从 4 起找下一个。
   for (let i = 4; i + 3 < buf.length; i++) {
     if (isFrameMagic(buf, i)) {
-      // magic 可能只是压缩内容里的巧合字节；用「从这里能独立解压」确认真帧头
-      try {
-        if (zlib.zstdDecompressSync(buf.subarray(i)).length > 0) return i;
-      } catch { /* 误报，继续扫 */ }
+      // FHD 保留位校验已在 isFrameMagic 里完成，不依赖运行时 zstd 行为，
+      // 跨 Node / ELECTRON_RUN_AS_NODE 都能稳定定位到同一个真帧头。
+      return i;
     }
   }
   // 兜底：没有第二个帧头（单帧文件），沿用旧二分 + checksum 校正
@@ -132,6 +137,12 @@ for (const [dirName, cwd] of Object.entries(dirs)) {
       const newText = text.replace(/"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/, `"cwd":${JSON.stringify(cwd)}`);
       const newFrame = zlib.zstdCompressSync(Buffer.from(newText, 'utf8'));
       let end = firstFrameEnd(buf, first);
+      // 首帧通常只有 header 一行、压缩后几百字节。旧二分法曾把 end 算到文件中部
+      // （实测 198844）导致正文整段丢失；扫描真帧头已从根上避免，这里再做一次
+      // 合理性兜底。绝不能用「文件大小不能变小」当守卫——那是误判根源（见下）。
+      if (end > 65536) {
+        throw new Error(`第一帧边界异常（${end} 字节），疑似算错帧边界，已跳过以免丢正文`);
+      }
       // 历史写坏的文件里，第一帧边界之后还残留着 4 字节旧 checksum，
       // 真正可用的下一帧在后面的帧头处——顺手把这段残缺尾巴丢掉（自愈）。
       if (end < buf.length && !isFrameMagic(buf, end)) {
@@ -144,9 +155,12 @@ for (const [dirName, cwd] of Object.entries(dirs)) {
         throw new Error(`第一帧边界（${end}）之后不是 zstd 帧头，跳过以免写坏后续帧`);
       }
       const rebuilt = Buffer.concat([newFrame, rest]);
-      if (rebuilt.length + 64 < buf.length) {
-        throw new Error(`重写后变小（${buf.length} → ${rebuilt.length}），正文可能被丢，已跳过`);
-      }
+      // 正文（首帧之后的字节）直接来自 buf.subarray(end)，原样拼接，天然不会丢帧。
+      // 旧版这里用「文件大小不能变小超过 64 字节」当防丢正文的代理指标，但新首帧
+      // 是重新压出来的：不同 Node/Electron 的 zstd 实现压缩率不同、目标 cwd 路径
+      // 长度也会变，合法地变小 111/189/787 字节（多机实测）就被误判跳过，导致
+      // 会话头部修正失败、那几个会话在目标机带着源机 cwd 无法登记。真正的防丢
+      // 正文由上面的 end 合理性守卫 + 下面的帧头自检保证，不再看总字节数。
       // 先自检、后落盘：任何一项不过都不写文件
       const preText = decodeFirstFrame(rebuilt).toString('utf8');
       const preHeader = JSON.parse(preText.slice(0, preText.indexOf('\n')));

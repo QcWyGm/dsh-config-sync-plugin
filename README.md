@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.78** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.79** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,7 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.78 修复插件自更新 sha256 校验崩溃（本次更新）
+### 0.4.79 修复跨机会话头部修正被「重写后变小」守卫误判（本次更新）
+
+1. **问题**：另一台机器拉取后，4 个会话日志报「会话头部修正失败：重写后变小（…），正文可能被丢，已跳过」。会话日志是多 zstd 帧追加文件，脚本只重写首帧 `cwd`、后续帧原样拼接，正文一帧不动；但真 Node 与客户端 Electron（`ELECTRON_RUN_AS_NODE`）的 zstd 压缩器对同一文本产出的首帧字节数不同，加上目标机 `cwd` 路径长度不同，新首帧合法地小 111~787 字节。旧的大小守卫 `rebuilt.length + 64 < buf.length` 把这个正常差值当成正文丢失直接跳过，导致 `cwd` 没改成目标机路径，DSH 校验头部 `cwd` 与目录名不符 → 判 corrupt → 会话不登记、进「未同步的文件」。
+2. **修复**：`fix-session-cwd.mjs` 的帧头判定改为校验 zstd 帧头描述符保留位 `((b[i + 4] >> 3) & 0x3) === 0`（bit3 reserved / bit4 unused 必须为 0），排除压缩数据里碰巧出现的假 magic，且不再依赖「从该点能否独立解压」这种跨运行时不一致的行为；删除误判的大小守卫，改为首帧边界合理性守卫 `end > 65536`。真正防正文丢失靠的是边界正确 + 后续帧头自检，不看总字节数。
+3. **验证**：本机 803 个会话首帧边界全部正确、delta 全在 0~11，FHD 字节位判定与 zstd 解压判定 0 分歧；5 个真实会话改写实测 `fixed=5 failed=[]`、帧数前后完全一致（73→73、199→199、340→340、53→53、71→71）、`cwd` 全部生效；`node --check`、selftest、clientcheck 全通过。其余同步行为与 0.4.78 一致。
+
+### 0.4.78 修复插件自更新 sha256 校验崩溃
 
 1. **问题**：`post-exit.ps1` 的 `update` 流程在安装前用 `Get-FileHash` 校验安装包 sha256，但该脚本故意不 dot-source `dsh-sync-common.ps1`（为在仓库目录缺失时也能独立运行），因此漏掉了 common / dsh-bundle 都有的「cmdlet 不存在就补一个」兜底。Windows PowerShell 5.1 的 PSModulePath 被其他版本目录污染时 `Get-FileHash` 会消失，实测更新到 0.4.77 时报「无法将 Get-FileHash 项识别为 cmdlet」，整条更新链中断、插件停在旧版本。
 2. **修复**：`post-exit.ps1` 自带一份等价兜底（`[Security.Cryptography.HashAlgorithm]::Create` 直接算 SHA256/SHA1/MD5），与 common / dsh-bundle 同构，cmdlet 可用时零影响、缺失时自动补上。

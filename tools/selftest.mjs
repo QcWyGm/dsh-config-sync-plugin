@@ -852,6 +852,14 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
       && helperSrc.includes('emit(result)')
       && applySrc.includes('$resultPath'),
     'fix-session-cwd.mjs')
+  // 0.4.79：跨机会话头部修正——FHD 保留位判帧头 + 首帧边界合理性守卫，删掉「重写后变小」误判守卫
+  check('会话头部修正用 FHD 保留位校验帧头（跨 Node/Electron 一致，不靠解压行为）',
+    helperSrc.includes('((b[i + 4] >> 3) & 0x3) === 0'),
+    'fix-session-cwd.mjs')
+  check('会话头部修正删除「重写后变小」守卫，改用首帧边界合理性守卫',
+    helperSrc.includes('end > 65536')
+      && !helperSrc.includes('rebuilt.length + 64'),
+    'fix-session-cwd.mjs')
   check('面板有「同步内容」卡：逐组勾选 + 展开明细 + deleteCloud 开关',
     clientSrc.includes('function ScopeCard') && clientSrc.includes('callScope(')
     && clientSrc.includes('同步内容') && clientSrc.includes('Sync content')
