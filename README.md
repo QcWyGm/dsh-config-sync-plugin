@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.85** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.86** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -299,13 +299,14 @@ pwsh -File runtime\sync.ps1 pull `
 
 ### 高级开关
 
-页头右上角「高级开关」按钮打开弹窗（页头在滚动区之外，滚动时按钮始终在右上角）。**8 类 42 项**，唯一定义源是包根 `toggles-schema.json`：每项带中英文标签、说明、后果、默认值、范围、`sync` 标记和生效位置。面板和文档（`docs/TOGGLES.md` / `docs/TOGGLES.en.md`）都从它生成，改 schema 两边一起变。
+页头右上角「高级开关」按钮打开弹窗（页头在滚动区之外，滚动时按钮始终在右上角）。**11 类 77 项**，唯一定义源是包根 `toggles-schema.json`：每项带中英文标签、说明、后果、默认值、范围、`sync` 标记和生效位置。面板和文档（`docs/TOGGLES.md` / `docs/TOGGLES.en.md`）都从它生成，改 schema 两边一起变。
 
 弹窗按类分组，bool 复选框 / number 输入（带 min–max）/ list 展开 textarea；每行带「随同步」或「仅本机」徽标、「已改」标记和 ⚠ 后果行，还有逐项「默认」按钮；Esc / 点遮罩 / 点「关闭」都能收起。分类胶囊固定在弹窗顶部，翻到后半段也能一键换类。
 
 - **默认值就是推荐值**：弹窗底部只有「恢复默认」一个按钮（只改表单，还要点「保存」才生效）。0.4.28 起不再有单独的「推荐值」字段。
-- **33 项随同步 / 9 项仅本机**：随同步项保存时写全量到 `<仓库>/settings/config-sync-toggles.json`（写差量会叠错到另一台机器的默认值上），另一台拉取时只合并这 33 个 id；仅本机项（快照类型校验、时点回退、落地阻断、Force 越权、全量待推送扫描、三项自检等）永远保持本机设定。
-- 接线覆盖变更判定、镜像删除、枚举上限、还原策略、落地校验、通知合并、冲突备份哈希等硬编码点。`selftest.endToEnd` 会在临时沙箱真跑 `capture.ps1` → `apply.ps1` 逐文件比 SHA256；`selftest.isolatedHome` 在 `import index.js` **之前**把 `DSH_HOME` 指到临时目录；`selftest.repoAutoDetect` 自动找配置仓库。另有一条接线断言：`toggles-schema.json` 里 42 个 id 必须在 `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` 里被引用，漏一个就 `[X]`。
+- **65 项随同步 / 12 项仅本机**：随同步项保存时写全量到 `<仓库>/settings/config-sync-toggles.json`（写差量会叠错到另一台机器的默认值上），另一台拉取时只合并这 65 个 id；仅本机项（快照类型校验、时点回退、落地阻断、Force 越权、全量待推送扫描、三项自检等）永远保持本机设定。
+- **同步后重启按场景独立配置**（0.4.86）：高级开关新增「同步后重启」一类，7 个开关分别决定自动拉取 / 自动推送 / 手动拉取 / 手动推送 / 空仓库初始化拉取 / 还原完成后是否把 DSH 拉回来，外加一个「兼容旧设置」总开关。默认只有**自动推送后重启是关的**（自动推送多发生在退出 DSH 的过程中，重启会把刚关掉的客户端又拉起来），其余全开；全部随同步到另一台机器。旧配置里若 `settings.json.autoRestart=false`，仍会在「兼容旧设置」开启时压住重启。
+- 接线覆盖变更判定、镜像删除、枚举上限、还原策略、落地校验、通知合并、冲突备份哈希、同步后重启等硬编码点。`selftest.endToEnd` 会在临时沙箱真跑 `capture.ps1` → `apply.ps1` 逐文件比 SHA256；`selftest.isolatedHome` 在 `import index.js` **之前**把 `DSH_HOME` 指到临时目录；`selftest.repoAutoDetect` 自动找配置仓库。另有一条接线断言：`toggles-schema.json` 里 77 个 id 必须在 `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` 里被引用，漏一个就 `[X]`。
 
 ### 快捷入口
 

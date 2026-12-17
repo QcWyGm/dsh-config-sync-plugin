@@ -2386,6 +2386,29 @@ function hostToggle(dshHome, id, dflt) {
   } catch { return dflt }
 }
 
+/**
+ * 同步完成后的重启开关：按场景独立读取高级开关 restart.<scenario>。
+ * 面板没保存过时按 schema 默认（autoPush 关、其余开）；
+ * restart.legacy 默认开，表示仍与 settings.json.autoRestart 总开关取交集；
+ * 关掉 restart.legacy 则完全按分场景开关走，忽略老总开关。
+ */
+function autoRestartEnabled(dshHome, scenario, settings) {
+  const schemaDefault = scenario === 'autoPush' ? false : true
+  // 完整 id 字面量集中在此，check-toggles-wired 能逐项对上，加新场景时也只需补一行。
+  const idByScenario = {
+    autoPull: 'restart.autoPull',
+    autoPush: 'restart.autoPush',
+    manualPull: 'restart.manualPull',
+    manualPush: 'restart.manualPush',
+    emptyPull: 'restart.emptyPull',
+    restore: 'restart.restore',
+  }
+  const toggle = hostToggle(dshHome, idByScenario[scenario] || ('restart.' + scenario), schemaDefault)
+  const honorLegacy = hostToggle(dshHome, 'restart.legacy', true)
+  const legacyOk = honorLegacy ? (settings ? settings.autoRestart !== false : true) : true
+  return toggle === true && legacyOk
+}
+
 function contentFingerprint(file, appRoot) {
   const st = statSync(file)
   const h = createHash('sha256')
@@ -5161,7 +5184,7 @@ async function handleAuto(req, res, config) {
       // 面板点它之前会先弹确认框（预览差异），确认之后才走到这里。
       // 类型决定 restore.ps1 走哪条分支：profile（时点回退）/ plugin（插件回滚）/ session（会话还原）。
       const snap = resolveSnapshotDir(dshHome, body.backupDir)
-      const restart = body.restart !== false && settings.autoRestart !== false
+      const restart = body.restart !== false && autoRestartEnabled(dshHome, 'restore', settings)
       const extraArgs = ['-BackupDir', snap.dir]
       if (snap.kind !== 'profile') extraArgs.push('-SnapshotKind', snap.kind)
       if (snap.kind === 'plugin') extraArgs.push('-PluginDir', PLUGIN_ROOT)
@@ -5259,8 +5282,8 @@ async function handleAuto(req, res, config) {
           ))
         }
       }
-      // 拉取/推送做完都把客户端拉回来（用户要求"完成后自动启动 dsh"），仍受 autoRestart 开关约束
-      const restart = body.restart !== false && settings.autoRestart !== false
+      // 拉取/推送做完是否把客户端拉回来：按「手动拉取/手动推送」各自的开关决定（restart.manualPull / manualPush）
+      const restart = body.restart !== false && autoRestartEnabled(dshHome, mode === 'pull' ? 'manualPull' : 'manualPush', settings)
       const started = await spawnWatcher({ mode, repo, appRoot, dshHome, restart })
       if (!started.ok) throw new Error(started.error)
       autoState.pending = { mode, at: Date.now(), restart, watcherPid: started.pid, closeRequested: false }
@@ -5320,9 +5343,10 @@ async function checkAndQueueAutoSync(dshHome, config, settings, repo, appRoot, o
       )
       if (!yes) return { queued: false, reason: 'user_cancelled_pull' }
     }
-    const started = await spawnWatcher({ mode: 'pull', repo, appRoot, dshHome, restart: settings.autoRestart })
+    const restart = autoRestartEnabled(dshHome, 'autoPull', settings)
+    const started = await spawnWatcher({ mode: 'pull', repo, appRoot, dshHome, restart })
     if (started.ok) {
-      autoState.pending = { mode: 'pull', at: Date.now(), restart: settings.autoRestart, watcherPid: started.pid, closeRequested: true }
+      autoState.pending = { mode: 'pull', at: Date.now(), restart, watcherPid: started.pid, closeRequested: true }
       if (shouldCloseDsh) closeDsh()
       return { queued: true, mode: 'pull', reason: `behind ${drift.behind}` }
     } else {
@@ -5344,7 +5368,7 @@ async function checkAndQueueAutoSync(dshHome, config, settings, repo, appRoot, o
       : dirty > 0 ? `${dirty} uncommitted change(s)`
         : (lp.known && lp.pending > 0) ? `${lp.pending} file(s) newer than the last sync` : ''
     if (reasonZh) {
-      const restart = settings.autoRestart !== false
+      const restart = autoRestartEnabled(dshHome, 'autoPush', settings)
       const started = await spawnWatcher({ mode: 'push', repo, appRoot, dshHome, restart })
       if (started.ok) {
         // reason=旧版兜底文案，reasonZh/reasonEn=双语文案（前端按语言优先读双语、reason 兜底），三者是不同键，勿合并
@@ -5445,7 +5469,7 @@ async function triggerAutoSyncOnClose(config, options = {}) {
     // inspect() 面板门禁已收敛到 canPull()（见文件上方），口径一致但此路径不额外 fetch，行为保持不变。
     if (phase !== 'ok') {
       if (settings.autoPull && phase === 'empty') {
-        const restart = settings.autoRestart !== false
+        const restart = autoRestartEnabled(dshHome, 'emptyPull', settings)
         const started = await spawnWatcher({ mode: 'pull', repo, appRoot, dshHome, restart })
         if (!started.ok) return { queued: false, error: started.error }
         autoState.pending = { mode: 'pull', at: Date.now(), reasonZh: '本机仓库为空，拉取初始化', reasonEn: 'Empty local repo — pull to initialize', restart, watcherPid: started.pid }
@@ -5461,7 +5485,7 @@ async function triggerAutoSyncOnClose(config, options = {}) {
 
     // 拉取优先，和 scheduleAutoStart 一致；关闭时不再弹确认框，云端领先就排
     if (settings.autoPull && drift.behind > 0) {
-      const restart = settings.autoRestart !== false
+      const restart = autoRestartEnabled(dshHome, 'autoPull', settings)
       const started = await spawnWatcher({ mode: 'pull', repo, appRoot, dshHome, restart })
       if (!started.ok) return { queued: false, error: started.error }
       autoState.pending = {
@@ -5480,7 +5504,7 @@ async function triggerAutoSyncOnClose(config, options = {}) {
       const lp = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot }, syncState.capturedAt || syncState.lastSyncAt)
       const shouldPush = drift.ahead > 0 || dirty > 0 || (lp.known && lp.pending > 0)
       if (shouldPush) {
-        const restart = settings.autoRestart !== false
+        const restart = autoRestartEnabled(dshHome, 'autoPush', settings)
         const reasonZh = drift.ahead > 0 ? `领先 ${drift.ahead} 个提交` : dirty > 0 ? `未提交 ${dirty} 项` : `本机 ${lp.pending} 个文件比上次同步新`
         const reasonEn = drift.ahead > 0 ? `${drift.ahead} commit(s) ahead` : dirty > 0 ? `${dirty} uncommitted change(s)` : `${lp.pending} file(s) newer than the last sync`
         const started = await spawnWatcher({ mode: 'push', repo, appRoot, dshHome, restart })

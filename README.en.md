@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.85** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.86** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -299,13 +299,14 @@ The bottom **Feedback** card uses **GitHub Issues as the only source of truth** 
 
 ### Advanced toggles
 
-The **Advanced toggles** button at the top-right of the header (the header sits outside the scroll area, so it stays visible while scrolling) opens a dialog with **8 categories, 42 toggles**. The single source of truth is the package-root `toggles-schema.json`: each entry has bilingual labels, a description, its consequence, default value, range, `sync` flag, and where it takes effect. The panel and docs (`docs/TOGGLES.md` / `docs/TOGGLES.en.md`) are generated from it, so a schema change updates both.
+The **Advanced toggles** button at the top-right of the header (the header sits outside the scroll area, so it stays visible while scrolling) opens a dialog with **11 categories, 77 toggles**. The single source of truth is the package-root `toggles-schema.json`: each entry has bilingual labels, a description, its consequence, default value, range, `sync` flag, and where it takes effect. The panel and docs (`docs/TOGGLES.md` / `docs/TOGGLES.en.md`) are generated from it, so a schema change updates both.
 
 The dialog groups by category, with bool checkboxes / number inputs (min–max shown) / lists expanded into textareas; each row has a "synced" or "local only" badge, a "changed" marker, a ⚠ consequence line, and a per-item **Default** button. Esc / backdrop click / **Close** all dismiss it. Category chips stay pinned at the top of the dialog so you can switch categories from anywhere in the list.
 
 - **Defaults are the recommended values**: the dialog footer has a single **Restore defaults** button (it only changes the form; you still click **Save**). Since 0.4.28 there's no separate "recommended value" field.
-- **33 synced / 9 local-only**: synced toggles are saved in full to `<repo>/settings/config-sync-toggles.json` (a diff would layer incorrectly onto another machine's defaults); a pull on the other machine merges only those 33 ids. Local-only toggles (snapshot type checking, point-in-time rollback, landing blockers, Force override, full pending scan, three self-checks, etc.) always keep the machine's own setting.
-- Wiring covers change detection, mirror deletion, enumeration caps, restore strategy, landing validation, notice consolidation, conflict backup hashing, and other hard-coded points. `selftest.endToEnd` really runs `capture.ps1` → `apply.ps1` in a temp sandbox and compares SHA256 file by file; `selftest.isolatedHome` points `DSH_HOME` at a temp dir **before** `import index.js`; `selftest.repoAutoDetect` locates the config repo automatically. There's also an assertion that all 42 ids in `toggles-schema.json` are referenced in `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` — a single miss is `[X]`.
+- **65 synced / 12 local-only**: synced toggles are saved in full to `<repo>/settings/config-sync-toggles.json` (a diff would layer incorrectly onto another machine's defaults); a pull on the other machine merges only those 65 ids. Local-only toggles (snapshot type checking, point-in-time rollback, landing blockers, Force override, full pending scan, three self-checks, etc.) always keep the machine's own setting.
+- **Per-scenario restart after sync** (0.4.86): a new "Restart after sync" category has 7 switches deciding whether DSH comes back after automatic push / automatic pull / manual push / manual pull / empty-repo initialize pull / restore, plus a "honor legacy setting" master. Only **restart after automatic push is off by default** (auto-push usually runs while DSH is exiting, so restarting would resurrect a client the user just closed); all others are on. All sync to the other machine. An existing `settings.json.autoRestart=false` still suppresses restart while "honor legacy setting" is on.
+- Wiring covers change detection, mirror deletion, enumeration caps, restore strategy, landing validation, notice consolidation, conflict backup hashing, restart-after-sync, and other hard-coded points. `selftest.endToEnd` really runs `capture.ps1` → `apply.ps1` in a temp sandbox and compares SHA256 file by file; `selftest.isolatedHome` points `DSH_HOME` at a temp dir **before** `import index.js`; `selftest.repoAutoDetect` locates the config repo automatically. There's also an assertion that all 77 ids in `toggles-schema.json` are referenced in `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` — a single miss is `[X]`.
 
 ### Shortcuts
 

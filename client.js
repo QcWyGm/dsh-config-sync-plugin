@@ -438,7 +438,7 @@ window.__ModuleLoader__.load({
         background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
         fontFamily: 'var(--cs-font-mono)',
       },
-      // 高级开关弹窗：遮罩铺满可视区，面板限高 + 内部滚动（42 项也不会把弹窗顶出屏幕）
+      // 高级开关弹窗：遮罩铺满可视区，面板限高 + 内部滚动（开关再多也不会把弹窗顶出屏幕）
       modalOverlay: {
         position: 'fixed', inset: 0, zIndex: 9000,
         background: 'rgba(0, 0, 0, 0.34)',
@@ -459,7 +459,7 @@ window.__ModuleLoader__.load({
         padding: '16px 20px 13px',
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
       },
-      // 分类胶囊条：夹在头部与滚动区之间，自己不滚 —— 42 项往下翻时胶囊一直固定在顶上，
+      // 分类胶囊条：夹在头部与滚动区之间，自己不滚 —— 开关多往下翻时胶囊一直固定在顶上，
       // 随时能跳另一类（放滚动区里就会跟着一起滚走，翻到后半段想换类还得先滚回顶部）
       modalChips: {
         flex: '0 0 auto', display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center',
@@ -757,7 +757,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 高级开关（0.4.28）：GET 取 schema 展开后的 8 类开关与当前值，POST 保存。
+     * 高级开关（0.4.28）：GET 取 schema 展开后的全部分类开关与当前值，POST 保存。
      * 保存后服务端立刻把 sync=true 的项写进 <Repo>\settings\config-sync-toggles.json，
      * 所以另一台机器下次拉取就能拿到同一套策略。
      */
@@ -2034,7 +2034,7 @@ window.__ModuleLoader__.load({
     /**
      * 高级开关卡（0.4.28）
      * -------------------
-     * 8 类 42 项，全部由包根 toggles-schema.json 驱动：分类标题、每项标签、说明、后果都从 schema 读，
+     * 全部分类全部开关，由包根 toggles-schema.json 驱动：分类标题、每项标签、说明、后果都从 schema 读，
      * 这里只负责渲染与保存。每项右侧标「随同步」= 会写进仓库 settings\config-sync-toggles.json，
      * 另一台机器拉取后自动变成同一套策略；没标的项是本机策略（自检、阻断、越权、回退），不跨机。
      *
@@ -2043,7 +2043,7 @@ window.__ModuleLoader__.load({
     /**
      * 高级开关弹窗（0.4.28）。
      *
-     * 为什么从「页面里的第 09 个分区」改成弹窗：42 项开关铺在页面里会把整页拉长三倍，
+     * 为什么从「页面里的第 09 个分区」改成弹窗：几十项开关铺在页面里会把整页拉长三倍，
      * 而它属于「一年改一次」的设置。改成页头右上角固定入口 + 弹窗后，滚动时入口始终在，
      * 点开才占屏幕。
      *
@@ -2246,7 +2246,7 @@ window.__ModuleLoader__.load({
             (c.toggles || []).map(renderToggle))),
         ]
 
-      // 分类胶囊条单独占一层（在头部与滚动区之间），不随内容滚动：42 项往下翻时它一直钉在顶上
+      // 分类胶囊条单独占一层（在头部与滚动区之间），不随内容滚动：开关多往下翻时它一直钉在顶上
       const chips = (data && draft && (data.categories || []).length)
         ? h('div', { key: 'chips', style: S.modalChips },
           (data.categories || []).map((c) => h('button', {
@@ -2285,7 +2285,7 @@ window.__ModuleLoader__.load({
           ),
           // 分类胶囊条：固定层，不随主体滚动
           chips,
-          // 主体：内部滚动，42 项不会把弹窗顶出屏幕
+          // 主体：内部滚动，开关再多不会把弹窗顶出屏幕
           h('div', { style: S.modalBody }, body),
           // 底部：恢复默认 / 取消 / 保存
           h('div', { style: S.modalFoot },
@@ -3449,7 +3449,7 @@ window.__ModuleLoader__.load({
       // 告警（根外路径 / 被覆盖的配置）仍让图标变橙提醒；待确认路径不算告警。
       const [showRoots, setShowRoots] = react.useState(false)
       // 高级开关改成弹窗：入口固定在页头右上角，滚动时始终在；点开才占屏幕。
-      // 42 项铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。
+      // 几十项开关铺在页面里会把整页拉长三倍，而它属于「一年改一次」的设置。
       const [showToggles, setShowToggles] = react.useState(false)
       // 页头一体化工具栏：自动同步开关/按钮的忙碌态；插件更新弹窗的展开态
       const [tbBusy, setTbBusy] = react.useState('')
@@ -4315,7 +4315,7 @@ window.__ModuleLoader__.load({
                   h('button', { type: 'button', className: 'cs-tb-icon', disabled: busy,
                     title: M('重新检测', 'Re-check'), onClick: doRefresh }, tbSvg.refresh),
                   h('button', { type: 'button', className: 'cs-tb-icon',
-                    title: M('打开高级开关（8 类 42 项，可随同步到另一台机器）', 'Open advanced toggles (8 groups, 42 switches, syncable to the other machine)'),
+                    title: M('打开高级开关（按场景可配重启，随同步到另一台机器）', 'Open advanced toggles (per-scenario restart, syncable to the other machine)'),
                     onClick: () => setShowToggles(true) }, tbSvg.gear),
                   h('button', { type: 'button', className: 'cs-tb-icon',
                     title: M('修复与健康：同步后加载失败修复、会话重复与工作区健康', 'Repair & health: post-sync load-failure repair, session duplicates & workspace health'),

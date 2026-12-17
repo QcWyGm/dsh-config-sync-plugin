@@ -1,6 +1,6 @@
 # Advanced toggles
 
-Every behaviour switch of dsh-config-sync in one place: 10 groups, 64 toggles.
+Every behaviour switch of dsh-config-sync in one place: 11 groups, 77 toggles.
 
 **The definition source is [`toggles-schema.json`](../toggles-schema.json)** — this document is generated from it (`node tools/gen-toggles-doc.mjs`), and so is the panel section. Change the schema, regenerate, and both stay in step.
 
@@ -170,11 +170,11 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 - **⚠ Risk (what happens if you set it the other way)**：Off restores old behavior where corrupt JSON is captured/restored as-is and can break the Skills page; keep on.
 - **Wired in**：`runtime/capture.ps1,runtime/apply.ps1`
 
-### `mnemon.crossMachineEvolution` — Auto-downgrade orphaned project evolution suggestions after cross-machine sync
+### `mnemon.crossMachineEvolution` — Auto-downgrade cross-machine evolution suggestions (orphan project skills)
 
-- **What it does**：After apply restores the mnemon ledger, pending `update` suggestions with `skillKey=project-*` whose `origin.path` does not exist on this machine (source absolute paths such as `G:\DeepSeekHarness\...` cannot be matched exactly by the mnemon backend when the target drive/workspace differs, so the Evolution page shows the "original skill file deleted/moved/unreadable" warning) are set to `dismissed` and their linked `ready` drafts to `discarded`; the ledger is backed up to `<DshHome>\backups\mnemon-cross-machine-<timestamp>\` before writing. Only project-scoped suggestions are handled; `user-dsh:*` are left untouched by default, `create`/already-handled suggestions are untouched, and repeated runs are idempotent.
-- **⚠ Risk (what happens if you set it the other way)**：Off restores the old behavior: orphaned cross-machine project suggestions keep showing the missing-file warning on the Evolution page and require manual re-adoption on the source machine or restoring the skill path locally; keep on.
-- **Wired in**：`runtime/apply.ps1`,`tools/adapt-mnemon-evolution.mjs`
+- **What it does**：After restoring the mnemon ledger on apply, pending project-scoped skill update suggestions (skillKey=project-*) are checked: if origin.path (a source-machine absolute path such as G:\DeepSeekHarness\...) is missing on this machine after cross-machine sync, the suggestion is set to dismissed (full record and evidence kept; linked ready drafts discarded), preventing the Evolution page from showing the 'original skill file deleted/moved/unreadable' warning. The ledger is backed up to backups\mnemon-cross-machine-<timestamp> before writing; re-adopt on the source machine or restore the skill at origin.path and set status back to pending. Only project-scoped suggestions are handled; user-scoped (user-*) paths are identical across machines and are left untouched by default.
+- **⚠ Risk (what happens if you set it the other way)**：Off restores the old behavior: orphaned cross-machine project suggestions keep showing the missing-file warning on the Evolution page; keep on.
+- **Wired in**：`runtime/apply.ps1,tools/adapt-mnemon-evolution.mjs`
 
 ## limits · Scope & limits
 
@@ -226,7 +226,7 @@ Pack large, rarely-changing small-file trees (dependencies, libraries) into cont
 
 | Toggle | Type | Default | Range | Travels |
 |---|---|---|---|---|
-| `bundle.enabled` | bool | on | — | **synced** |
+| `bundle.enabled` | bool | off | — | **synced** |
 | `bundle.probeEnabled` | bool | off | — | local only |
 | `bundle.minFiles` | number | 2000 | undefined–undefined | **synced** |
 | `bundle.targetMB` | number | 80 | undefined–undefined | **synced** |
@@ -493,6 +493,7 @@ Which problems get recorded and shown. Nothing ever emitted the skipped kind in 
 | `notices.summaryIncludeLanding` | bool | on | — | **synced** |
 | `notices.maxPerGroup` | number | 5 | 1–200 | **synced** |
 | `notices.crossProcessMerge` | bool | on | — | local only |
+| `notices.backgroundStatusCache` | bool | off | — | **synced** |
 
 ### `notices.emitSkipped` — Emit skipped notices
 
@@ -518,6 +519,12 @@ Which problems get recorded and shown. Nothing ever emitted the skipped kind in 
 - **⚠ Risk (what happens if you set it the other way)**：Off, concurrent push and pull overwrite each other's entries.
 - **Wired in**：`dsh-sync-common.ps1 Add-SyncNotice`
 
+### `notices.backgroundStatusCache` — Background status check & cache
+
+- **What it does**：Even with the config-sync panel closed, let the plugin check status in the background once the snapshot expires and write it back, so the next open is instant.
+- **⚠ Risk (what happens if you set it the other way)**：On, the plugin periodically calls /config-sync/status in the background (checks every ~60s, requests only when the snapshot is stale), adding small background traffic. Off by default; no behavior change.
+- **Wired in**：`client.js installBackgroundStatusCache`
+
 ## safety · Sync safety
 
 Overrides, conflict backups, big-file fingerprints, pending scans. These decide how much the sync decides on its own, and whether the pending count on the panel is honest.
@@ -529,6 +536,7 @@ Overrides, conflict backups, big-file fingerprints, pending scans. These decide 
 | `safety.conflictBackupHash` | bool | on | — | **synced** |
 | `safety.fingerprintFull` | bool | on | — | **synced** |
 | `safety.localPendingFullScan` | bool | on | — | local only |
+| `safety.cleanupGitHistoryOnPushFailure` | bool | on | — | **synced** |
 
 ### `safety.forceOverride` — Auto-sync overrides the behind check
 
@@ -553,6 +561,69 @@ Overrides, conflict backups, big-file fingerprints, pending scans. These decide 
 - **What it does**：Drop localPending's 1500 ms budget and 20000-file cap and scan to completion.
 - **⚠ Risk (what happens if you set it the other way)**：On makes the pending count slower on big workspaces but stops it from under-reporting when the scan is cut short.
 - **Wired in**：`index.js localPending`
+
+### `safety.cleanupGitHistoryOnPushFailure` — Clean git history and retry on push failure
+
+- **What it does**：Normal push runs first for speed. Only when push is rejected by the remote (quota / oversized file / pre-receive) does sync rebuild an orphan single-commit snapshot, force-push it and garbage-collect. Network errors and non-fast-forward do not trigger it.
+- **⚠ Risk (what happens if you set it the other way)**：Cleanup rewrites remote history and keeps only the current snapshot; old commits are unrecoverable. In rare Gitee cases pre-receive still rejects and needs a web-side GC or repo reset.
+- **Wired in**：`sync.ps1 Invoke-GitHistoryCleanup`
+
+## restart · Restart after sync
+
+Whether DSH should be relaunched after a sync action finishes writing / pushing / landing. One switch per scenario, all synced. **Only "restart after automatic push" is off by default** — auto-push usually runs while the user is exiting DSH, so restarting would resurrect a window they just closed; every other scenario (auto pull, manual pull, manual push, empty-repo initialize pull, restore) restarts by default. The last switch honors a legacy `settings.json.autoRestart=false`, so upgraded machines keep their old behaviour.
+
+
+| Toggle | Type | Default | Range | Travels |
+|---|---|---|---|---|
+| `restart.autoPull` | bool | on | — | **synced** |
+| `restart.autoPush` | bool | off | — | **synced** |
+| `restart.manualPull` | bool | on | — | **synced** |
+| `restart.manualPush` | bool | on | — | **synced** |
+| `restart.emptyPull` | bool | on | — | **synced** |
+| `restart.restore` | bool | on | — | **synced** |
+| `restart.legacy` | bool | on | — | **synced** |
+
+### `restart.autoPull` — Restart after automatic pull
+
+- **What it does**：Relaunch DSH after a periodic check pulls the cloud-ahead changes automatically.
+- **⚠ Risk (what happens if you set it the other way)**：Off leaves DSH closed after an automatic pull; you must open it yourself.
+- **Wired in**：`index.js checkAndQueueAutoSync.autoPull`
+
+### `restart.autoPush` — Restart after automatic push
+
+- **What it does**：Relaunch DSH after a periodic/on-exit check pushes the local-ahead changes.
+- **⚠ Risk (what happens if you set it the other way)**：Off by default: automatic pushes usually happen while DSH is closing, so restarting would reopen the client you just closed. Enable only for unattended always-on setups.
+- **Wired in**：`index.js checkAndQueueAutoSync.autoPush / triggerAutoSyncOnClose`
+
+### `restart.manualPull` — Restart after manual Pull now
+
+- **What it does**：Relaunch DSH after the panel's Pull now completes.
+- **⚠ Risk (what happens if you set it the other way)**：Off means Pull now closes DSH without bringing it back.
+- **Wired in**：`index.js handleSyncAction pull-now`
+
+### `restart.manualPush` — Restart after manual Push now
+
+- **What it does**：Relaunch DSH after the panel's Push now completes.
+- **⚠ Risk (what happens if you set it the other way)**：Off means Push now closes DSH without bringing it back.
+- **Wired in**：`index.js handleSyncAction push-now`
+
+### `restart.emptyPull` — Restart after empty-repo initialize pull
+
+- **What it does**：Relaunch DSH after the first-time pull initializes an empty local repo.
+- **⚠ Risk (what happens if you set it the other way)**：Off leaves DSH closed after the initial pull finishes.
+- **Wired in**：`index.js triggerAutoSyncOnClose empty-repo`
+
+### `restart.restore` — Restart after restore
+
+- **What it does**：Relaunch DSH after the panel's Restore now completes.
+- **⚠ Risk (what happens if you set it the other way)**：Off leaves DSH closed after a restore finishes.
+- **Wired in**：`index.js handleSyncAction restore-now`
+
+### `restart.legacy` — Honor legacy setting (settings.json.autoRestart)
+
+- **What it does**：For legacy paths without a dedicated switch, keep honoring settings.json.autoRestart (defaults to on when unset).
+- **⚠ Risk (what happens if you set it the other way)**：Off disables restart for those legacy paths even when settings.json.autoRestart is true.
+- **Wired in**：`index.js autoRestartEnabled fallback`
 
 ## selftest · Self-test
 
@@ -619,8 +690,8 @@ panel Save
                                                                      → local-only items untouched
 ```
 
-- The repo file holds **all 52 synced values** (not a diff): a diff merged onto another machine's defaults computes the wrong result.
-- On import only the 52 synced ids are merged; the 12 local-only ids keep whatever this machine had.
+- The repo file holds **all 65 synced values** (not a diff): a diff merged onto another machine's defaults computes the wrong result.
+- On import only the 65 synced ids are merged; the 12 local-only ids keep whatever this machine had.
 - A repo file that is missing or corrupt is ignored — the machine keeps its own values.
 
 ## Regenerating

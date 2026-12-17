@@ -1045,6 +1045,106 @@
       ]
     },
     {
+      "id": "restart",
+      "titleZh": "同步后重启",
+      "titleEn": "Restart after sync",
+      "descZh": "每个同步场景独立决定：自动/手动推送或拉取、退出前同步、还原完成后要不要把 DSH 拉回来。逐场景配置，互不影响；全部随同步到另一台机器。",
+      "descEn": "One switch per sync scenario: periodic/manual push or pull, on-exit sync, restore. Decide independently whether DSH comes back afterwards; all sync to the other machine.",
+      "toggles": [
+        {
+          "id": "restart.autoPull",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "自动拉取后重启客户端",
+          "labelEn": "Restart after automatic pull",
+          "descZh": "定时复查发现云端领先、自动拉取完成后重新打开 DSH。",
+          "descEn": "Relaunch DSH after a periodic check pulls the cloud-ahead changes automatically.",
+          "riskZh": "关掉后自动拉取完成，客户端不会回来，要手动打开。",
+          "riskEn": "Off leaves DSH closed after an automatic pull; you must open it yourself.",
+          "wired": "index.js checkAndQueueAutoSync.autoPull"
+        },
+        {
+          "id": "restart.autoPush",
+          "type": "bool",
+          "default": false,
+          "sync": true,
+          "labelZh": "自动推送后重启客户端",
+          "labelEn": "Restart after automatic push",
+          "descZh": "定时复查/退出前发现本机领先、自动推送完成后是否重新打开 DSH。",
+          "descEn": "Relaunch DSH after a periodic/on-exit check pushes the local-ahead changes.",
+          "riskZh": "默认关：自动推送通常发生在退出 DSH 的过程中，重启会把刚关掉的客户端又拉起来。只有确实需要无人值守常驻时才打开。",
+          "riskEn": "Off by default: automatic pushes usually happen while DSH is closing, so restarting would reopen the client you just closed. Enable only for unattended always-on setups.",
+          "wired": "index.js checkAndQueueAutoSync.autoPush / triggerAutoSyncOnClose"
+        },
+        {
+          "id": "restart.manualPull",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "手动立即拉取后重启客户端",
+          "labelEn": "Restart after manual Pull now",
+          "descZh": "面板点「立即拉取」排队、拉取完成后重新打开 DSH。",
+          "descEn": "Relaunch DSH after the panel's Pull now completes.",
+          "riskZh": "关掉后点「立即拉取」，DSH 关掉后不会自己回来。",
+          "riskEn": "Off means Pull now closes DSH without bringing it back.",
+          "wired": "index.js handleSyncAction pull-now"
+        },
+        {
+          "id": "restart.manualPush",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "手动立即推送后重启客户端",
+          "labelEn": "Restart after manual Push now",
+          "descZh": "面板点「立即推送」排队、推送完成后重新打开 DSH。",
+          "descEn": "Relaunch DSH after the panel's Push now completes.",
+          "riskZh": "关掉后点「立即推送」，DSH 关掉后不会自己回来。",
+          "riskEn": "Off means Push now closes DSH without bringing it back.",
+          "wired": "index.js handleSyncAction push-now"
+        },
+        {
+          "id": "restart.emptyPull",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "空仓库初始化拉取后重启客户端",
+          "labelEn": "Restart after empty-repo initialize pull",
+          "descZh": "本机仓库为空、首次拉取初始化完成后重新打开 DSH。",
+          "descEn": "Relaunch DSH after the first-time pull initializes an empty local repo.",
+          "riskZh": "关掉后首次拉取初始化完成，客户端不会回来。",
+          "riskEn": "Off leaves DSH closed after the initial pull finishes.",
+          "wired": "index.js triggerAutoSyncOnClose empty-repo"
+        },
+        {
+          "id": "restart.restore",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "还原完成后重启客户端",
+          "labelEn": "Restart after restore",
+          "descZh": "面板「立即还原」排队、还原完成后重新打开 DSH。",
+          "descEn": "Relaunch DSH after the panel's Restore now completes.",
+          "riskZh": "关掉后还原完成，客户端不会回来。",
+          "riskEn": "Off leaves DSH closed after a restore finishes.",
+          "wired": "index.js handleSyncAction restore-now"
+        },
+        {
+          "id": "restart.legacy",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "兼容旧设置（settings.json.autoRestart）",
+          "labelEn": "Honor legacy setting (settings.json.autoRestart)",
+          "descZh": "没有上面独立开关的历史场景，继续按 settings.json 里的 autoRestart 走；settings.json 里没写过则视为开。",
+          "descEn": "For legacy paths without a dedicated switch, keep honoring settings.json.autoRestart (defaults to on when unset).",
+          "riskZh": "关掉后这些历史场景一律不重启，即使 settings.json 里写了 autoRestart=true。",
+          "riskEn": "Off disables restart for those legacy paths even when settings.json.autoRestart is true.",
+          "wired": "index.js autoRestartEnabled fallback"
+        }
+      ]
+    },
+    {
       "id": "selftest",
       "titleZh": "自检",
       "titleEn": "Self-test",

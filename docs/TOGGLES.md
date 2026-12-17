@@ -1,6 +1,6 @@
 # 高级开关
 
-dsh-config-sync 的全部行为开关：10 类，64 项。
+dsh-config-sync 的全部行为开关：11 类，77 项。
 
 **唯一定义源是 [`toggles-schema.json`](../toggles-schema.json)** —— 本文档由它生成（`node tools/gen-toggles-doc.mjs`），面板那一节也由它生成。改 schema、重新生成，两边就不会漂。
 
@@ -170,11 +170,11 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 - **⚠ 风险（反着设会怎样）**：关闭后回到旧行为：损坏 JSON 会照常采集/覆盖，可能再次让技能管理页报错；建议保持开启。
 - **生效位置**：`runtime/capture.ps1,runtime/apply.ps1`
 
-### `mnemon.crossMachineEvolution` — 跨机同步后自动降级悬空的项目级进化建议
+### `mnemon.crossMachineEvolution` — 跨机进化建议自动降级（项目级技能悬空）
 
-- **作用**：apply 还原 mnemon 台账后，对 `status=pending`、`action=update`、`skillKey=project-*` 且 `origin.path` 在本机不存在的进化建议（源机绝对路径如 `G:\DeepSeekHarness\...` 在目标机盘符/工作区不同时无法被 mnemon 后端精确匹配，进化页会显示「原技能文件已删除、移动或无法读取」黄条）自动置为 `dismissed`，并把关联 `ready` 草案置为 `discarded`；改动前备份台账到 `<DshHome>\backups\mnemon-cross-machine-<时间戳>\`。只处理项目级建议，`user-dsh:*` 默认不动，`create`/已处理建议不动，重复执行幂等。
-- **⚠ 风险（反着设会怎样）**：关闭后回到旧行为：跨机悬空的项目级进化建议会继续在进化页显示原文件缺失黄条，需要人工在源机重新采纳或在本机恢复技能路径；建议保持开启。
-- **生效位置**：`runtime/apply.ps1`、`tools/adapt-mnemon-evolution.mjs`
+- **作用**：apply 还原 mnemon 台账后，对 pending 的项目级技能更新建议（skillKey=project-*）检查 origin.path 在本机是否存在；跨机同步后源机盘符/工作区路径（如 G:\DeepSeekHarness\...）在本机缺失时，自动把该建议置为 dismissed（完整记录与证据保留、关联 ready 草案置 discarded），避免技能管理→进化页显示「原技能文件已删除、移动或无法读取」黄条。改动前备份 ledger 到 backups\mnemon-cross-machine-<时间戳>，可在源机重新采纳，或在本机恢复技能到 origin.path 后把 status 改回 pending。仅处理项目级建议；用户级（user-*）路径两机一致，默认不动。
+- **⚠ 风险（反着设会怎样）**：关闭后回到旧行为：跨机悬空的项目级进化建议会在进化页显示原文件缺失黄条；建议保持开启。
+- **生效位置**：`runtime/apply.ps1,tools/adapt-mnemon-evolution.mjs`
 
 ## limits · 范围与上限
 
@@ -226,7 +226,7 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 
 | 开关 | 类型 | 默认 | 范围 | 是否随同步 |
 |---|---|---|---|---|
-| `bundle.enabled` | bool | 开 | — | **随同步** |
+| `bundle.enabled` | bool | 关 | — | **随同步** |
 | `bundle.probeEnabled` | bool | 关 | — | 仅本机 |
 | `bundle.minFiles` | number | 2000 | undefined–undefined | **随同步** |
 | `bundle.targetMB` | number | 80 | undefined–undefined | **随同步** |
@@ -240,7 +240,7 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 
 ### `bundle.enabled` — 启用静态大目录分包
 
-- **作用**：对候选目录走缓存索引 + 分包同步，其余目录仍逐文件。
+- **作用**：默认关闭（0.4.84 起需显式打开）：候选目录走缓存索引 + 分包同步，其余目录仍逐文件。
 - **⚠ 风险（反着设会怎样）**：关掉后回到逐文件深哈希，超大目录推送会慢。
 - **生效位置**：`runtime/capture.ps1 Sync-WorkspaceCapture / runtime/apply.ps1 Sync-WorkspaceApply`
 
@@ -493,6 +493,7 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 | `notices.summaryIncludeLanding` | bool | 开 | — | **随同步** |
 | `notices.maxPerGroup` | number | 5 | 1–200 | **随同步** |
 | `notices.crossProcessMerge` | bool | 开 | — | 仅本机 |
+| `notices.backgroundStatusCache` | bool | 关 | — | **随同步** |
 
 ### `notices.emitSkipped` — 发射「被规则跳过」提示
 
@@ -518,6 +519,12 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 - **⚠ 风险（反着设会怎样）**：关掉后 push 与 pull 并发时，后写的进程会把先写的整份清单抹掉。
 - **生效位置**：`dsh-sync-common.ps1 Add-SyncNotice`
 
+### `notices.backgroundStatusCache` — 后台定时查验并缓存状态
+
+- **作用**：即使没打开配置同步页面，也让插件在后台按缓存到期时间自动查验一次状态并写入本地快照，下次打开页面可秒显。
+- **⚠ 风险（反着设会怎样）**：开启后即使不打开面板也会定期请求 /config-sync/status（约每 60 秒检查一次、仅快照过期时才请求），会有少量后台往返；默认关闭，不改动现有行为。
+- **生效位置**：`client.js installBackgroundStatusCache`
+
 ## safety · 同步安全
 
 越权检查、冲突备份、大文件指纹、待推送扫描。这几项决定「同步会不会自作主张」，以及面板上的「待推送」数字准不准。
@@ -529,6 +536,7 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 | `safety.conflictBackupHash` | bool | 开 | — | **随同步** |
 | `safety.fingerprintFull` | bool | 开 | — | **随同步** |
 | `safety.localPendingFullScan` | bool | 开 | — | 仅本机 |
+| `safety.cleanupGitHistoryOnPushFailure` | bool | 开 | — | **随同步** |
 
 ### `safety.forceOverride` — 退出后自动同步越过云端领先检查
 
@@ -553,6 +561,69 @@ dsh-config-sync 的全部行为开关：10 类，64 项。
 - **作用**：去掉 localPending 的 1500ms 预算与 20000 文件上限，扫完为止。
 - **⚠ 风险（反着设会怎样）**：打开会让「点×」的待推送判定变慢（大工作区可能几十秒），但不会再因为扫不完而报出偏少的待推送数。
 - **生效位置**：`index.js localPending`
+
+### `safety.cleanupGitHistoryOnPushFailure` — 推送失败后清理 git 历史重试
+
+- **作用**：正常推送优先保证速度；只有当 push 被远端拒收（仓库总量超限 / 文件超限 / pre-receive 拒绝）时，才自动重建 orphan 单根快照、强制推送并瘦身。网络失败与远端领先不会触发。
+- **⚠ 风险（反着设会怎样）**：清史会改写远端历史，只保留当前快照，旧提交不可恢复；Gitee 极端情况下 pre-receive 仍可能拒收，需到仓库设置页触发 GC 或清空重推。
+- **生效位置**：`sync.ps1 Invoke-GitHistoryCleanup`
+
+## restart · 同步后重启
+
+同步动作写盘、推送、落地之后，要不要把 DSH 客户端重新启动起来。每个场景各自一个开关，全部随同步。**默认只有「自动推送后重启」是关的** —— 自动推送常发生在用户退出 DSH 的过程中，重启会把刚关掉的窗口又拉起来；其余场景（自动拉取、手动拉取、手动推送、空仓库初始化拉取、还原）默认都重启。最后一项兼容旧的 `settings.json.autoRestart=false`：打开时仍尊重旧设置，旧机器升级后行为不变。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `restart.autoPull` | bool | 开 | — | **随同步** |
+| `restart.autoPush` | bool | 关 | — | **随同步** |
+| `restart.manualPull` | bool | 开 | — | **随同步** |
+| `restart.manualPush` | bool | 开 | — | **随同步** |
+| `restart.emptyPull` | bool | 开 | — | **随同步** |
+| `restart.restore` | bool | 开 | — | **随同步** |
+| `restart.legacy` | bool | 开 | — | **随同步** |
+
+### `restart.autoPull` — 自动拉取后重启客户端
+
+- **作用**：定时复查发现云端领先、自动拉取完成后重新打开 DSH。
+- **⚠ 风险（反着设会怎样）**：关掉后自动拉取完成，客户端不会回来，要手动打开。
+- **生效位置**：`index.js checkAndQueueAutoSync.autoPull`
+
+### `restart.autoPush` — 自动推送后重启客户端
+
+- **作用**：定时复查/退出前发现本机领先、自动推送完成后是否重新打开 DSH。
+- **⚠ 风险（反着设会怎样）**：默认关：自动推送通常发生在退出 DSH 的过程中，重启会把刚关掉的客户端又拉起来。只有确实需要无人值守常驻时才打开。
+- **生效位置**：`index.js checkAndQueueAutoSync.autoPush / triggerAutoSyncOnClose`
+
+### `restart.manualPull` — 手动立即拉取后重启客户端
+
+- **作用**：面板点「立即拉取」排队、拉取完成后重新打开 DSH。
+- **⚠ 风险（反着设会怎样）**：关掉后点「立即拉取」，DSH 关掉后不会自己回来。
+- **生效位置**：`index.js handleSyncAction pull-now`
+
+### `restart.manualPush` — 手动立即推送后重启客户端
+
+- **作用**：面板点「立即推送」排队、推送完成后重新打开 DSH。
+- **⚠ 风险（反着设会怎样）**：关掉后点「立即推送」，DSH 关掉后不会自己回来。
+- **生效位置**：`index.js handleSyncAction push-now`
+
+### `restart.emptyPull` — 空仓库初始化拉取后重启客户端
+
+- **作用**：本机仓库为空、首次拉取初始化完成后重新打开 DSH。
+- **⚠ 风险（反着设会怎样）**：关掉后首次拉取初始化完成，客户端不会回来。
+- **生效位置**：`index.js triggerAutoSyncOnClose empty-repo`
+
+### `restart.restore` — 还原完成后重启客户端
+
+- **作用**：面板「立即还原」排队、还原完成后重新打开 DSH。
+- **⚠ 风险（反着设会怎样）**：关掉后还原完成，客户端不会回来。
+- **生效位置**：`index.js handleSyncAction restore-now`
+
+### `restart.legacy` — 兼容旧设置（settings.json.autoRestart）
+
+- **作用**：没有上面独立开关的历史场景，继续按 settings.json 里的 autoRestart 走；settings.json 里没写过则视为开。
+- **⚠ 风险（反着设会怎样）**：关掉后这些历史场景一律不重启，即使 settings.json 里写了 autoRestart=true。
+- **生效位置**：`index.js autoRestartEnabled fallback`
 
 ## selftest · 自检
 
@@ -619,8 +690,8 @@ A 机                                        仓库                             
                                                                      → 仅本机项原样保留
 ```
 
-- 仓库那份写的是 **52 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。
-- 导入时只合并这 52 个 id；12 个仅本机 id 保持本机原值。
+- 仓库那份写的是 **65 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。
+- 导入时只合并这 65 个 id；12 个仅本机 id 保持本机原值。
 - 仓库文件缺失或损坏时直接忽略，本机保持自己的值。
 
 ## 重新生成

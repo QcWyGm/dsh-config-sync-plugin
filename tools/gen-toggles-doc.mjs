@@ -3,7 +3,7 @@
  *
  *   node tools/gen-toggles-doc.mjs
  *
- * 为什么用生成而不是手写：64 项 × 说明 + 后果，手抄必然和 schema 漂移。
+ * 为什么用生成而不是手写：77 项 × 说明 + 后果，手抄必然和 schema 漂移。
  * schema 改了就跑一次，文档里每一项的标签、说明、后果、默认值、是否随同步全部跟着变。
  * 手写的部分只有每类前面的「这一组为什么重要」和文档头尾的导读，都在本文件里。
  */
@@ -51,6 +51,10 @@ const CAT_INTRO = {
     zh: '`tools/selftest.mjs` 到底验什么。0.4.27 的 1936 行 / 404 条断言里，执行 `.ps1` 的次数是 0 —— 全是 grep 源码。',
     en: 'What `tools/selftest.mjs` actually verifies. Across 1936 lines and 404 assertions in 0.4.27, the .ps1 files ran zero times — every check greps the source.',
   },
+  restart: {
+    zh: '同步动作写盘、推送、落地之后，要不要把 DSH 客户端重新启动起来。每个场景各自一个开关，全部随同步。**默认只有「自动推送后重启」是关的** —— 自动推送常发生在用户退出 DSH 的过程中，重启会把刚关掉的窗口又拉起来；其余场景（自动拉取、手动拉取、手动推送、空仓库初始化拉取、还原）默认都重启。最后一项兼容旧的 `settings.json.autoRestart=false`：打开时仍尊重旧设置，旧机器升级后行为不变。',
+    en: 'Whether DSH should be relaunched after a sync action finishes writing / pushing / landing. One switch per scenario, all synced. **Only "restart after automatic push" is off by default** — auto-push usually runs while the user is exiting DSH, so restarting would resurrect a window they just closed; every other scenario (auto pull, manual pull, manual push, empty-repo initialize pull, restore) restarts by default. The last switch honors a legacy `settings.json.autoRestart=false`, so upgraded machines keep their old behaviour.',
+  },
 }
 
 const fmtDefault = (t, en) => {
@@ -65,7 +69,7 @@ function build(en) {
     ? {
       title: 'Advanced toggles',
       lead: [
-        'Every behaviour switch of dsh-config-sync in one place: 10 groups, 64 toggles.',
+        'Every behaviour switch of dsh-config-sync in one place: 11 groups, 77 toggles.',
         '',
         '**The definition source is [`toggles-schema.json`](../toggles-schema.json)** — this document is generated from it (`node tools/gen-toggles-doc.mjs`), and so is the panel section. Change the schema, regenerate, and both stay in step.',
         '',
@@ -134,8 +138,8 @@ function build(en) {
         '                                                                     → local-only items untouched',
         '```',
         '',
-        '- The repo file holds **all 52 synced values** (not a diff): a diff merged onto another machine\'s defaults computes the wrong result.',
-        '- On import only the 52 synced ids are merged; the 12 local-only ids keep whatever this machine had.',
+        '- The repo file holds **all 65 synced values** (not a diff): a diff merged onto another machine\'s defaults computes the wrong result.',
+        '- On import only the 65 synced ids are merged; the 12 local-only ids keep whatever this machine had.',
         '- A repo file that is missing or corrupt is ignored — the machine keeps its own values.',
       ],
       foot: [
@@ -151,7 +155,7 @@ function build(en) {
     : {
       title: '高级开关',
       lead: [
-        'dsh-config-sync 的全部行为开关：10 类，64 项。',
+        'dsh-config-sync 的全部行为开关：11 类，77 项。',
         '',
         '**唯一定义源是 [`toggles-schema.json`](../toggles-schema.json)** —— 本文档由它生成（`node tools/gen-toggles-doc.mjs`），面板那一节也由它生成。改 schema、重新生成，两边就不会漂。',
         '',
@@ -220,8 +224,8 @@ function build(en) {
         '                                                                     → 仅本机项原样保留',
         '```',
         '',
-        '- 仓库那份写的是 **52 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。',
-        '- 导入时只合并这 52 个 id；12 个仅本机 id 保持本机原值。',
+        '- 仓库那份写的是 **65 个同步项的全量值**（不是差量）：差量叠到另一台机器的默认值上会算错。',
+        '- 导入时只合并这 65 个 id；12 个仅本机 id 保持本机原值。',
         '- 仓库文件缺失或损坏时直接忽略，本机保持自己的值。',
       ],
       foot: [
