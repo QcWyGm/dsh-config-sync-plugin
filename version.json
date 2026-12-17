@@ -1,13 +1,13 @@
-﻿{
+{
     "version":  "0.4.84",
     "tgz":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.84/dsh-config-sync-plugin-0.4.84.tgz",
     "releasedAt":  "2026-12-17",
     "notes":  "0.4.84 静态大目录分包改为默认关闭（显式 opt-in），runtime 白名单退役。根因：bundle 白名单机制（Test-BundleCandidatePath + bundle.excludeSlots + Ensure-BundlePackageTracked 自动接包）在另一台机器把 Gitee 仓库推到 1GB 配额死锁——71 个 tgz 合计 889MB、conversations 单包 92MB，且 conversation bundle 与逐文件双写互相打架。本版 bundle.enabled 默认 false，capture/apply/面板全链路只在显式开启时走分包；Ensure-BundlePackageTracked 退化为 no-op 保留旧调用点；dsh-bundle.ps1/dsh-sync-common.ps1 补 UTF-8 BOM（宿主回落 PS5.1 时无 BOM 中文文件解析炸裂）；同步仓库孤儿快照重建剔除历史大文件与凭据文件。验证：ParseFile 0 错误、node --check 0 错误、Test-BundleEnabled 默认 False。",
     "notesEn":  "0.4.84 makes static big-directory bundling opt-in (bundle.enabled defaults to false), retiring the legacy runtime whitelist. Root cause: the whitelist (Test-BundleCandidatePath + bundle.excludeSlots + Ensure-BundlePackageTracked) pushed the Gitee repo into its 1GB quota deadlock on another machine — 71 tgz totalling 889MB with a 92MB conversations pack fighting per-file copies. This release gates every capture/apply/panel path behind the explicit toggle, turns Ensure-BundlePackageTracked into a no-op shim, adds UTF-8 BOM to dsh-bundle.ps1/dsh-sync-common.ps1 (PS5.1 fallback chokes on BOM-less CJK), and rebuilds the sync repo as a single-snapshot history. Verified: ParseFile 0 errors, node --check clean, Test-BundleEnabled defaults False.",
     "minClient":  "0.2.2-rc.2",
-    "tgzBytes":  0,
+    "tgzBytes": 690395,
     "sha256":"111747102da827ebf1c76aff548097cc8918dec57a56a7eebf7245efdb085279",
-    "npmBytes": 2203949,
-    "npmSha256": "sha512-bMZLA0FDIA0Yhq8qI0pFWoI4ihj3rjqNME9jyOdcQLqhUKVfVMwT2N99wvHZiNMQbGkSjFTFFzqGRV8Rl7WL9w==",
+    "npmBytes": 679700,
+    "npmSha256": "48079ec4508a8b30150321a5d55aecbeda93ee231ece05dff9aba2338d9945d1",
     "npmShasum": "5ca459f22171b82949d8ff44515763749fbf128a"
 }
