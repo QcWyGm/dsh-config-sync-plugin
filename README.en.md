@@ -440,6 +440,11 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.83 Fix: no resolution options shown when push is rejected
+
+1. **Problem**: When push is rejected (non-fast-forward) under a two-machine race, `sync.ps1` only dies with text and never writes `sync-conflicts.json`; the panel conflict card renders only when the list exists, and the divergence action buttons (view git log / keep local commits via rebase+push / discard via reset+pull) appear only when the list carries `divergence` — which only the pull path (0.4.09) wrote.
+2. **Fix**: The push-rejected branch now writes the same-shaped divergence list (`Get-DivergenceInfo` + `items=[]` + `divergence`), so the conflict card and its three actions appear automatically; completing an action auto-queues Pull now.
+3. **Verified**: JSON shape round-trip verified against `index.js readConflicts/handleConflict`; ParseFile syntax OK, BOM preserved; pack script gains 0.4.83-specific assertions.
 ### 0.4.82 Root-fix for unlimited stale bundle fingerprint packages overflowing the Gitee repo
 
 1. **Problem**: `Remove-StaleBundles` was dead code (defined, never called); every fingerprint change added packages and never removed old ones. One `conversations_main` slot accumulated 21 packages (3 fingerprints × 7 parts) = 1157MB, 22 stale packages repo-wide = 901MB, blowing past the Gitee 1GB quota so push was rejected by pre-receive.

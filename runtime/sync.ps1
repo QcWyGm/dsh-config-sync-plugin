@@ -1201,8 +1201,31 @@ if ($Action -eq 'push') {
            "`n      改动已提交在本地，处理完远端限制后重跑 git -C `"$RepoRoot`" push 即可。")
     }
     if ($nonFastForwardHit) {
+      # 0.4.83：推送被拒时把「分支分叉」清单写进面板（和 pull 路径同一套 divergence 结构），
+      # 否则面板没有任何选择展示，Die 文本里说的「按面板「同步冲突」处理」是空头支票。
+      $divPush = Get-DivergenceInfo ('origin/' + $branch) $headNow
+      if ($divPush) {
+        $stampPush = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $backupDirPush = Join-Path (Join-Path $DshHome 'backups') ('conflict-' + $stampPush + '-分支分叉-Divergence')
+        try { New-Item -ItemType Directory -Path $backupDirPush -Force | Out-Null } catch { }
+        Write-ConflictFile ([ordered]@{
+          at         = $divPush.at
+          repo       = $RepoRoot
+          head       = $headNow
+          remote     = ('origin/' + $branch)
+          remoteHead = $divPush.remoteHead
+          backupDir  = $backupDirPush
+          items      = @()
+          divergence = $divPush
+        })
+        Say ("  [!] 分叉清单已写入面板「同步冲突」卡（本地领先 {0}、云端领先 {1}）：{2}" -f $divPush.localAhead, $divPush.remoteAhead, (Get-ConflictPath))
+        Say "      在面板里选「① 查看分叉 git log / ② 保留本机提交 / ③ 丢弃本机提交」，处理完会自动排队「立即拉取」。"
+      } else {
+        Say "  [!] 远端领先但判定不出分叉详情（fetch 状态异常）：先点「立即拉取」核对。"
+      }
       Die ("git push 被拒：远端比本机领先（non-fast-forward），多半是另一台机器刚推送过。" +
-           "`n      处理：先执行拉取 pwsh -File `"$RepoRoot\sync.ps1`" pull（有分叉时按面板「同步冲突」处理），再重新推送。")
+           "`n      处理：面板「同步冲突」卡已生成分叉处理清单（② 保留本机提交 / ③ 丢弃本机提交，处理完自动排队拉取）；" +
+           "或直接执行拉取 pwsh -File `"$RepoRoot\sync.ps1`" pull。")
     }
     if ($networkHit) {
       Die "git push 失败（网络/认证）。改动已提交在本地，修好网络后重跑：git -C `"$RepoRoot`" push；若是 GIT_SSH_COMMAND 问题，先确认它第一个词是 ssh.exe 本体"

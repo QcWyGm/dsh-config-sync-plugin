@@ -438,6 +438,11 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.83 修复推送被拒时面板没有任何选择展示
+
+1. **问题**：双机竞态下 push 被拒（non-fast-forward）时，`sync.ps1` 只 `Die` 输出文字，从不写 `sync-conflicts.json`；面板「同步冲突」卡只在清单存在时渲染，分叉处理按钮组（①查看分叉 git log ②保留本机提交 rebase→推送 ③丢弃本机提交 reset→拉取）也只在清单带 `divergence` 字段时出现，而清单只有 pull 路径（0.4.09）会写。
+2. **修复**：push 被拒分类为 `nonFastForwardHit` 时补写与 pull 同构的分叉清单（`Get-DivergenceInfo` + `items=[]` + `divergence`），面板自动出现「同步冲突」卡与三个处理按钮；处理完自动排队「立即拉取」。
+3. **验证**：清单结构 JSON 往返验证与 `index.js readConflicts/handleConflict` 兼容；`ParseFile` 语法 OK、BOM 保留；打包脚本新增 0.4.83 专属断言。
 ### 0.4.82 根治 bundle 陈旧指纹包无限累积导致 Gitee 仓库超限
 
 1. **问题**：`Remove-StaleBundles` 一直是死代码（只定义、零调用），每次 bundle 指纹变化只新增包、从不删旧包。实测 `conversations_main` 一个 slot 堆 21 个包（3 指纹 × 7 分片）共 1157MB，全仓库 22 个 stale 包 901MB，把 Gitee 1GB 配额撑爆、push 被 pre-receive 拒绝。
