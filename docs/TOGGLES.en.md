@@ -570,18 +570,24 @@ Overrides, conflict backups, big-file fingerprints, pending scans. These decide 
 
 ## restart · Restart after sync
 
-Whether DSH should be relaunched after a sync action finishes writing / pushing / landing. One switch per scenario, all synced. **Only "restart after automatic push" is off by default** — auto-push usually runs while the user is exiting DSH, so restarting would resurrect a window they just closed; every other scenario (auto pull, manual pull, manual push, empty-repo initialize pull, restore) restarts by default. The last switch honors a legacy `settings.json.autoRestart=false`, so upgraded machines keep their old behaviour.
+Whether DSH should be relaunched after a sync action finishes writing / pushing / landing. Since 0.4.87 a master switch `restart.master` decides globally, then each scenario switch below fine-tunes it; all synced. **The master switch and every scenario are on by default except "restart after automatic push"** — auto-push usually runs while the user is exiting DSH, so restarting would resurrect a window they just closed. The old `autoRestart` hidden in `settings.json` had no panel UI and no sync, so an old `autoRestart=false` silently overrode every scenario switch, causing "synced but no restart"; 0.4.87 replaces it with `restart.master`, on by default and identical on both machines.
 
 
 | Toggle | Type | Default | Range | Travels |
 |---|---|---|---|---|
+| `restart.master` | bool | on | — | **synced** |
 | `restart.autoPull` | bool | on | — | **synced** |
 | `restart.autoPush` | bool | off | — | **synced** |
 | `restart.manualPull` | bool | on | — | **synced** |
 | `restart.manualPush` | bool | on | — | **synced** |
 | `restart.emptyPull` | bool | on | — | **synced** |
 | `restart.restore` | bool | on | — | **synced** |
-| `restart.legacy` | bool | on | — | **synced** |
+
+### `restart.master` — Master switch: restart after sync
+
+- **What it does**：Master switch for restarting DSH after any sync scenario. Turn it off and no scenario below brings DSH back, regardless of its own switch. On by default.
+- **⚠ Risk (what happens if you set it the other way)**：This fixes the 0.4.86 'synced but no restart' bug: the old autoRestart hid in settings.json with no panel UI and no sync, so an old autoRestart=false silently overrode every scenario switch. 0.4.87 uses this switch instead, on by default and identical on all machines.
+- **Wired in**：`index.js autoRestartEnabled master gate`
 
 ### `restart.autoPull` — Restart after automatic pull
 
@@ -618,12 +624,6 @@ Whether DSH should be relaunched after a sync action finishes writing / pushing 
 - **What it does**：Relaunch DSH after the panel's Restore now completes.
 - **⚠ Risk (what happens if you set it the other way)**：Off leaves DSH closed after a restore finishes.
 - **Wired in**：`index.js handleSyncAction restore-now`
-
-### `restart.legacy` — Honor legacy setting (settings.json.autoRestart)
-
-- **What it does**：For legacy paths without a dedicated switch, keep honoring settings.json.autoRestart (defaults to on when unset).
-- **⚠ Risk (what happens if you set it the other way)**：Off disables restart for those legacy paths even when settings.json.autoRestart is true.
-- **Wired in**：`index.js autoRestartEnabled fallback`
 
 ## selftest · Self-test
 

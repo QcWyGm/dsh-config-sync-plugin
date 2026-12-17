@@ -1,12 +1,12 @@
 {
-  "version": "0.4.86",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.86/dsh-config-sync-plugin-0.4.86.tgz",
+  "version": "0.4.87",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.87/dsh-config-sync-plugin-0.4.87.tgz",
   "releasedAt": "2026-12-17",
-  "notes": "0.4.86 新增「同步后重启」按场景独立开关：自动拉取/自动推送/手动拉取/手动推送/空仓库初始化拉取/还原各自决定是否把 DSH 拉回来，默认仅「自动推送后重启」是关的——自动推送多发生在退出 DSH 的过程中，重启会把刚关掉的客户端又拉起来，其余场景默认全开；全部随同步到另一台机器，并兼容旧 settings.json autoRestart=false。修复 pnpm-lock 对 scope 包的误报（每次 capture 都误判 lockfile 变化）与 bili 压缩状态「未接管」会话被逐条误报 missing。验证：selftest / verify-toggles-save / check-toggles-wired 全绿，11 类 77 项（65 随同步 / 12 本机）。",
-  "notesEn": "0.4.86 adds per-scenario \"restart after sync\" toggles: auto pull / auto push / manual pull / manual push / empty-repo initialize pull / restore each decide whether to relaunch DSH. Only \"restart after auto push\" is off by default (auto push usually runs while DSH is exiting, so restarting would resurrect the client the user just closed); all other scenarios default on. All sync to the other machine and honor a legacy settings.json autoRestart=false. Also fixes pnpm-lock false positives on scoped packages (lockfile misdetected as changed on every capture) and bili compression \"unmanaged\" sessions being reported one-by-one as missing. Verified: selftest / verify-toggles-save / check-toggles-wired all green, 11 groups 77 toggles (65 synced / 12 local).",
+  "notes": "0.4.87 根治「拉取完成却不重启 DSH」：把藏在 settings.json、无面板 UI、不跨机同步的 autoRestart 老总开关扶正为正式开关 restart.master（默认开、随同步、面板可控），取代旧的隐式交集逻辑；历史机器 autoRestart=false 静默否决所有场景开关的问题不再出现。重启判据 = restart.master && 对应场景开关。继承 0.4.86 的分场景开关（仅自动推送后重启默认关）。验证：selftest / verify-toggles-save / check-toggles-wired 全绿，11 类 77 项（65 随同步 / 12 本机）。",
+  "notesEn": "0.4.87 fixes 'synced but DSH does not restart': promotes the old autoRestart flag (hidden in settings.json, no panel UI, never synced) into a first-class panel-controlled, synced toggle restart.master (on by default), replacing the opaque intersection logic. A historical autoRestart=false silently overriding every scenario switch no longer happens. Restart criterion = restart.master && the scenario switch. Inherits 0.4.86 per-scenario switches (only restart-after-auto-push is off by default). Verified: selftest / verify-toggles-save / check-toggles-wired all green, 11 groups 77 toggles (65 synced / 12 local).",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 860413,
-  "sha256": "88bd129bc29a85898dc9cca84223296e147c1c3afbf427e603bb2e0a5cee7f81",
+  "tgzBytes":861245,
+  "sha256":"7ba25d1447b9694c2e20f51dac0ccf21be201b4971a33afc3eb535f8a7ff4874",
   "npmBytes": 852785,
   "npmSha256": "8b3a8bdd9c9d1a28ce4b486bfc66bf20ed7f455e68b4705ee90963e293599c5c",
   "npmShasum": "db49eae6794f4993c1c7ccf981c481d0c43b91e7"

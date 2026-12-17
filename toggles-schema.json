@@ -1048,9 +1048,22 @@
       "id": "restart",
       "titleZh": "同步后重启",
       "titleEn": "Restart after sync",
-      "descZh": "每个同步场景独立决定：自动/手动推送或拉取、退出前同步、还原完成后要不要把 DSH 拉回来。逐场景配置，互不影响；全部随同步到另一台机器。",
-      "descEn": "One switch per sync scenario: periodic/manual push or pull, on-exit sync, restore. Decide independently whether DSH comes back afterwards; all sync to the other machine.",
+      "descZh": "先由一个总开关统一决定同步后要不要重启 DSH，再由下面每个场景开关独立微调。总开关取代旧版藏起来的 settings.json.autoRestart，现在可在面板控制并随同步到另一台机器。",
+      "descEn": "A master switch decides whether DSH restarts after any sync, then each scenario switch below fine-tunes it. The master replaces the old hidden settings.json.autoRestart: now controllable in the panel and synced to the other machine.",
       "toggles": [
+        {
+          "id": "restart.master",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "同步后重启总开关",
+          "labelEn": "Master switch: restart after sync",
+          "descZh": "所有同步场景重启的总开关。关掉它，下面每个场景开关无论开不开，同步完成后都不会重启 DSH。默认开。",
+          "descEn": "Master switch for restarting DSH after any sync scenario. Turn it off and no scenario below brings DSH back, regardless of its own switch. On by default.",
+          "riskZh": "这是 0.4.86「拉取完成却不重启」的根因修复：旧版 autoRestart 藏在 settings.json 里、没有面板 UI、也不跨机同步，历史机器里 autoRestart=false 会静默否决所有场景开关。0.4.87 起改用本开关，默认开，所有机器一致。",
+          "riskEn": "This fixes the 0.4.86 'synced but no restart' bug: the old autoRestart hid in settings.json with no panel UI and no sync, so an old autoRestart=false silently overrode every scenario switch. 0.4.87 uses this switch instead, on by default and identical on all machines.",
+          "wired": "index.js autoRestartEnabled master gate"
+        },
         {
           "id": "restart.autoPull",
           "type": "bool",
@@ -1128,19 +1141,6 @@
           "riskZh": "关掉后还原完成，客户端不会回来。",
           "riskEn": "Off leaves DSH closed after a restore finishes.",
           "wired": "index.js handleSyncAction restore-now"
-        },
-        {
-          "id": "restart.legacy",
-          "type": "bool",
-          "default": true,
-          "sync": true,
-          "labelZh": "兼容旧设置（settings.json.autoRestart）",
-          "labelEn": "Honor legacy setting (settings.json.autoRestart)",
-          "descZh": "没有上面独立开关的历史场景，继续按 settings.json 里的 autoRestart 走；settings.json 里没写过则视为开。",
-          "descEn": "For legacy paths without a dedicated switch, keep honoring settings.json.autoRestart (defaults to on when unset).",
-          "riskZh": "关掉后这些历史场景一律不重启，即使 settings.json 里写了 autoRestart=true。",
-          "riskEn": "Off disables restart for those legacy paths even when settings.json.autoRestart is true.",
-          "wired": "index.js autoRestartEnabled fallback"
         }
       ]
     },

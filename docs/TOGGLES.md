@@ -570,18 +570,24 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ## restart · 同步后重启
 
-同步动作写盘、推送、落地之后，要不要把 DSH 客户端重新启动起来。每个场景各自一个开关，全部随同步。**默认只有「自动推送后重启」是关的** —— 自动推送常发生在用户退出 DSH 的过程中，重启会把刚关掉的窗口又拉起来；其余场景（自动拉取、手动拉取、手动推送、空仓库初始化拉取、还原）默认都重启。最后一项兼容旧的 `settings.json.autoRestart=false`：打开时仍尊重旧设置，旧机器升级后行为不变。
+同步动作写盘、推送、落地之后，要不要把 DSH 客户端重新启动起来。0.4.87 起先由「同步后重启总开关」`restart.master` 统一决定，再由下面每个场景开关独立微调，全部随同步。**总开关和其余场景默认都开，只有「自动推送后重启」是关的** —— 自动推送常发生在用户退出 DSH 的过程中，重启会把刚关掉的窗口又拉起来。旧版藏在 `settings.json` 里的 `autoRestart` 没有面板 UI、也不跨机同步，历史机器上 `autoRestart=false` 会静默否决所有场景开关，造成「拉取完成却不重启」；0.4.87 改用 `restart.master` 取代它，默认开且两机一致。
 
 
 | 开关 | 类型 | 默认 | 范围 | 是否随同步 |
 |---|---|---|---|---|
+| `restart.master` | bool | 开 | — | **随同步** |
 | `restart.autoPull` | bool | 开 | — | **随同步** |
 | `restart.autoPush` | bool | 关 | — | **随同步** |
 | `restart.manualPull` | bool | 开 | — | **随同步** |
 | `restart.manualPush` | bool | 开 | — | **随同步** |
 | `restart.emptyPull` | bool | 开 | — | **随同步** |
 | `restart.restore` | bool | 开 | — | **随同步** |
-| `restart.legacy` | bool | 开 | — | **随同步** |
+
+### `restart.master` — 同步后重启总开关
+
+- **作用**：所有同步场景重启的总开关。关掉它，下面每个场景开关无论开不开，同步完成后都不会重启 DSH。默认开。
+- **⚠ 风险（反着设会怎样）**：这是 0.4.86「拉取完成却不重启」的根因修复：旧版 autoRestart 藏在 settings.json 里、没有面板 UI、也不跨机同步，历史机器里 autoRestart=false 会静默否决所有场景开关。0.4.87 起改用本开关，默认开，所有机器一致。
+- **生效位置**：`index.js autoRestartEnabled master gate`
 
 ### `restart.autoPull` — 自动拉取后重启客户端
 
@@ -618,12 +624,6 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 - **作用**：面板「立即还原」排队、还原完成后重新打开 DSH。
 - **⚠ 风险（反着设会怎样）**：关掉后还原完成，客户端不会回来。
 - **生效位置**：`index.js handleSyncAction restore-now`
-
-### `restart.legacy` — 兼容旧设置（settings.json.autoRestart）
-
-- **作用**：没有上面独立开关的历史场景，继续按 settings.json 里的 autoRestart 走；settings.json 里没写过则视为开。
-- **⚠ 风险（反着设会怎样）**：关掉后这些历史场景一律不重启，即使 settings.json 里写了 autoRestart=true。
-- **生效位置**：`index.js autoRestartEnabled fallback`
 
 ## selftest · 自检
 

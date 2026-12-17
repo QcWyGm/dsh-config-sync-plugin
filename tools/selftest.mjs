@@ -1602,23 +1602,29 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
   check('C3 common 未接管不发 context-state 通知',
     /未接管[\s\S]{0,600}?foreach \(\$m in @\(\$State\.Missing\)\)/.test(commonSrcC))
 
-  // --- R1：0.4.86 同步后重启按场景独立配置 ---
+  // --- R1：0.4.87 同步后重启总开关 restart.master + 分场景独立配置 ---
   {
     const idx86 = readFileSync(join(hereSelf2(), '..', 'index.js'), 'utf8')
     const sc86 = JSON.parse(readFileSync(join(hereSelf2(), '..', 'toggles-schema.json'), 'utf8'))
     const cat86 = (sc86.categories || []).find((c) => c.id === 'restart')
     check('R1 schema 含 restart 分类且 7 项', !!cat86 && (cat86.toggles || []).length === 7, cat86 && String(cat86.toggles.length))
     const defOf86 = (id) => { const t = ((cat86 && cat86.toggles) || []).find((x) => x.id === id); return t && t.default }
+    const masterItem = ((cat86 && cat86.toggles) || []).find((x) => x.id === 'restart.master')
+    check('R1 restart.master 默认开', defOf86('restart.master') === true, String(defOf86('restart.master')))
+    check('R1 restart.master 随同步', !!masterItem && masterItem.sync === true)
     check('R1 restart.autoPush 默认关', defOf86('restart.autoPush') === false, String(defOf86('restart.autoPush')))
-    check('R1 其余 6 项默认开', ['restart.autoPull', 'restart.manualPull', 'restart.manualPush', 'restart.emptyPull', 'restart.restore', 'restart.legacy']
+    check('R1 其余 5 场景默认开', ['restart.autoPull', 'restart.manualPull', 'restart.manualPush', 'restart.emptyPull', 'restart.restore']
       .every((id) => defOf86(id) === true))
     check('R1 restart 7 项全部随同步', !!cat86 && cat86.toggles.every((t) => t.sync === true))
+    check('R1 旧 restart.legacy 已移除', defOf86('restart.legacy') === undefined)
     check('R1 index.js 有 autoRestartEnabled 分场景函数', idx86.includes('function autoRestartEnabled('))
     for (const sc of ['autoPull', 'autoPush', 'manualPull', 'manualPush', 'emptyPull', 'restore']) {
       check('R1 index.js 接线 restart.' + sc, idx86.includes('restart.' + sc), sc)
     }
-    check('R1 legacy 交集逻辑存在',
-      idx86.includes("hostToggle(dshHome, 'restart.legacy', true)") && idx86.includes('settings.autoRestart !== false'))
+    check('R1 master 交集逻辑存在且默认开',
+      idx86.includes("hostToggle(dshHome, 'restart.master', true)") && idx86.includes('toggle === true && master === true'))
+    const fnBody = idx86.slice(idx86.indexOf('function autoRestartEnabled('), idx86.indexOf('function autoRestartEnabled(') + 1200)
+    check('R1 重启判据不再读 settings.autoRestart', !/legacyOk|settings\.autoRestart/.test(fnBody))
     const callCount = (idx86.match(/autoRestartEnabled\(dshHome,/g) || []).length
     check('R1 8 处场景判据都改走 autoRestartEnabled', callCount >= 8, String(callCount))
   }

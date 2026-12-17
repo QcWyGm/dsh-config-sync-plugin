@@ -2387,10 +2387,11 @@ function hostToggle(dshHome, id, dflt) {
 }
 
 /**
- * 同步完成后的重启开关：按场景独立读取高级开关 restart.<scenario>。
- * 面板没保存过时按 schema 默认（autoPush 关、其余开）；
- * restart.legacy 默认开，表示仍与 settings.json.autoRestart 总开关取交集；
- * 关掉 restart.legacy 则完全按分场景开关走，忽略老总开关。
+ * 同步完成后的重启开关：先过总开关 restart.master（0.4.87），再按场景读 restart.<scenario>。
+ * 面板没保存过时按 schema 默认（master 开、autoPush 关、其余开）。
+ * 0.4.87 起彻底不再读 settings.json 里藏起来的 autoRestart：它没有面板 UI、也不跨机同步，
+ * 历史机器里 autoRestart=false 会静默否决所有场景开关，造成「开关都开却不重启」。
+ * 现在总开关 restart.master 可在面板控制、随同步到另一台机器，取代老 autoRestart。
  */
 function autoRestartEnabled(dshHome, scenario, settings) {
   const schemaDefault = scenario === 'autoPush' ? false : true
@@ -2404,9 +2405,8 @@ function autoRestartEnabled(dshHome, scenario, settings) {
     restore: 'restart.restore',
   }
   const toggle = hostToggle(dshHome, idByScenario[scenario] || ('restart.' + scenario), schemaDefault)
-  const honorLegacy = hostToggle(dshHome, 'restart.legacy', true)
-  const legacyOk = honorLegacy ? (settings ? settings.autoRestart !== false : true) : true
-  return toggle === true && legacyOk
+  const master = hostToggle(dshHome, 'restart.master', true)
+  return toggle === true && master === true
 }
 
 function contentFingerprint(file, appRoot) {

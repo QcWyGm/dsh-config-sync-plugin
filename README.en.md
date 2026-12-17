@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.86** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.87** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -305,7 +305,7 @@ The dialog groups by category, with bool checkboxes / number inputs (min–max s
 
 - **Defaults are the recommended values**: the dialog footer has a single **Restore defaults** button (it only changes the form; you still click **Save**). Since 0.4.28 there's no separate "recommended value" field.
 - **65 synced / 12 local-only**: synced toggles are saved in full to `<repo>/settings/config-sync-toggles.json` (a diff would layer incorrectly onto another machine's defaults); a pull on the other machine merges only those 65 ids. Local-only toggles (snapshot type checking, point-in-time rollback, landing blockers, Force override, full pending scan, three self-checks, etc.) always keep the machine's own setting.
-- **Per-scenario restart after sync** (0.4.86): a new "Restart after sync" category has 7 switches deciding whether DSH comes back after automatic push / automatic pull / manual push / manual pull / empty-repo initialize pull / restore, plus a "honor legacy setting" master. Only **restart after automatic push is off by default** (auto-push usually runs while DSH is exiting, so restarting would resurrect a client the user just closed); all others are on. All sync to the other machine. An existing `settings.json.autoRestart=false` still suppresses restart while "honor legacy setting" is on.
+- **Master switch + per-scenario restart after sync** (0.4.87): the "Restart after sync" category gains a master switch `restart.master`, replacing the old `autoRestart` hidden in `settings.json` (no panel UI, no cross-machine sync; on historical machines `autoRestart=false` silently overrode every scenario switch, causing "synced but no restart"). The master is now panel-controllable, synced to the other machine, and on by default; 6 switches below decide whether DSH comes back after automatic pull / automatic push / manual pull / manual push / empty-repo initialize pull / restore. Only **restart after automatic push is off by default** (auto-push usually runs while DSH is exiting, so restarting would resurrect a client the user just closed); all others are on. All 7 sync to the other machine.
 - Wiring covers change detection, mirror deletion, enumeration caps, restore strategy, landing validation, notice consolidation, conflict backup hashing, restart-after-sync, and other hard-coded points. `selftest.endToEnd` really runs `capture.ps1` → `apply.ps1` in a temp sandbox and compares SHA256 file by file; `selftest.isolatedHome` points `DSH_HOME` at a temp dir **before** `import index.js`; `selftest.repoAutoDetect` locates the config repo automatically. There's also an assertion that all 77 ids in `toggles-schema.json` are referenced in `index.js` / `client.js` / `runtime/*.ps1` / `tools/*.mjs` — a single miss is `[X]`.
 
 ### Shortcuts

@@ -52,8 +52,8 @@ const CAT_INTRO = {
     en: 'What `tools/selftest.mjs` actually verifies. Across 1936 lines and 404 assertions in 0.4.27, the .ps1 files ran zero times — every check greps the source.',
   },
   restart: {
-    zh: '同步动作写盘、推送、落地之后，要不要把 DSH 客户端重新启动起来。每个场景各自一个开关，全部随同步。**默认只有「自动推送后重启」是关的** —— 自动推送常发生在用户退出 DSH 的过程中，重启会把刚关掉的窗口又拉起来；其余场景（自动拉取、手动拉取、手动推送、空仓库初始化拉取、还原）默认都重启。最后一项兼容旧的 `settings.json.autoRestart=false`：打开时仍尊重旧设置，旧机器升级后行为不变。',
-    en: 'Whether DSH should be relaunched after a sync action finishes writing / pushing / landing. One switch per scenario, all synced. **Only "restart after automatic push" is off by default** — auto-push usually runs while the user is exiting DSH, so restarting would resurrect a window they just closed; every other scenario (auto pull, manual pull, manual push, empty-repo initialize pull, restore) restarts by default. The last switch honors a legacy `settings.json.autoRestart=false`, so upgraded machines keep their old behaviour.',
+    zh: '同步动作写盘、推送、落地之后，要不要把 DSH 客户端重新启动起来。0.4.87 起先由「同步后重启总开关」`restart.master` 统一决定，再由下面每个场景开关独立微调，全部随同步。**总开关和其余场景默认都开，只有「自动推送后重启」是关的** —— 自动推送常发生在用户退出 DSH 的过程中，重启会把刚关掉的窗口又拉起来。旧版藏在 `settings.json` 里的 `autoRestart` 没有面板 UI、也不跨机同步，历史机器上 `autoRestart=false` 会静默否决所有场景开关，造成「拉取完成却不重启」；0.4.87 改用 `restart.master` 取代它，默认开且两机一致。',
+    en: 'Whether DSH should be relaunched after a sync action finishes writing / pushing / landing. Since 0.4.87 a master switch `restart.master` decides globally, then each scenario switch below fine-tunes it; all synced. **The master switch and every scenario are on by default except "restart after automatic push"** — auto-push usually runs while the user is exiting DSH, so restarting would resurrect a window they just closed. The old `autoRestart` hidden in `settings.json` had no panel UI and no sync, so an old `autoRestart=false` silently overrode every scenario switch, causing "synced but no restart"; 0.4.87 replaces it with `restart.master`, on by default and identical on both machines.',
   },
 }
 
