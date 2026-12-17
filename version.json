@@ -5,9 +5,9 @@
   "notes": "0.4.86 新增「同步后重启」按场景独立开关：自动拉取/自动推送/手动拉取/手动推送/空仓库初始化拉取/还原各自决定是否把 DSH 拉回来，默认仅「自动推送后重启」是关的——自动推送多发生在退出 DSH 的过程中，重启会把刚关掉的客户端又拉起来，其余场景默认全开；全部随同步到另一台机器，并兼容旧 settings.json autoRestart=false。修复 pnpm-lock 对 scope 包的误报（每次 capture 都误判 lockfile 变化）与 bili 压缩状态「未接管」会话被逐条误报 missing。验证：selftest / verify-toggles-save / check-toggles-wired 全绿，11 类 77 项（65 随同步 / 12 本机）。",
   "notesEn": "0.4.86 adds per-scenario \"restart after sync\" toggles: auto pull / auto push / manual pull / manual push / empty-repo initialize pull / restore each decide whether to relaunch DSH. Only \"restart after auto push\" is off by default (auto push usually runs while DSH is exiting, so restarting would resurrect the client the user just closed); all other scenarios default on. All sync to the other machine and honor a legacy settings.json autoRestart=false. Also fixes pnpm-lock false positives on scoped packages (lockfile misdetected as changed on every capture) and bili compression \"unmanaged\" sessions being reported one-by-one as missing. Verified: selftest / verify-toggles-save / check-toggles-wired all green, 11 groups 77 toggles (65 synced / 12 local).",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes":860413,
-  "sha256":"88bd129bc29a85898dc9cca84223296e147c1c3afbf427e603bb2e0a5cee7f81",
-  "npmBytes": 0,
-  "npmSha256": "",
-  "npmShasum": ""
+  "tgzBytes": 860413,
+  "sha256": "88bd129bc29a85898dc9cca84223296e147c1c3afbf427e603bb2e0a5cee7f81",
+  "npmBytes": 852785,
+  "npmSha256": "8b3a8bdd9c9d1a28ce4b486bfc66bf20ed7f455e68b4705ee90963e293599c5c",
+  "npmShasum": "db49eae6794f4993c1c7ccf981c481d0c43b91e7"
 }
