@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.81** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.82** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -437,6 +437,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.82 根治 bundle 陈旧指纹包无限累积导致 Gitee 仓库超限
+
+1. **问题**：`Remove-StaleBundles` 一直是死代码（只定义、零调用），每次 bundle 指纹变化只新增包、从不删旧包。实测 `conversations_main` 一个 slot 堆 21 个包（3 指纹 × 7 分片）共 1157MB，全仓库 22 个 stale 包 901MB，把 Gitee 1GB 配额撑爆、push 被 pre-receive 拒绝。
+2. **修复**：把 `Remove-StaleBundles` 接进 `Sync-BundleSlot` 的两条成功路径——新包落盘后按 slot 清理旧指纹包（每 slot 保留最近 1 个兜底），缓存命中路径也清理历史遗留包以便升级后自愈；删除包数写 skipped notice。active 包（manifest 引用）绝不被误删，非 bundle 文件不动，幂等。stale 正则统一为 `[0-9a-fA-F]` 与 0.4.81 白名单正则对齐。
+3. **验证**：`node --check` 四项、selftest、clientcheck 全通过；隔离功能测试验证 active 保留/stale 清理/幂等/非包文件不动；全部 ps1 BOM+ParseFile syntaxErrs=0。其余同步行为与 0.4.81 一致。
 
 ### 0.4.81 修复新组 bundle 包漏加 .gitignore 白名单导致目标机校验失败
 

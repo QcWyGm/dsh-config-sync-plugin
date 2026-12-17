@@ -547,7 +547,7 @@ function Remove-StaleBundles([string]$OutDir, [string]$KeepSlots) {
   foreach ($f in $all) {
     $name = $f.Name
     if ($referenced.ContainsKey($name)) { continue }
-    $m = [regex]::Match($name, '^bundle-(.+)-\d{4}-[0-9a-f]{12}\.tgz$')
+    $m = [regex]::Match($name, '^bundle-(.+)-\d{4}-[0-9a-fA-F]{12}\.tgz$')
     if (-not $m.Success) { continue }
     $slot = $m.Groups[1].Value
     if ($keep.Count -gt 0 -and $keep -notcontains $slot) { continue }
@@ -722,6 +722,8 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
     if ($prev -and $prev.packages -and ([string]$prev.fingerprint -eq $fp.Fingerprint)) {
       # 0.4.81：缓存命中也要保证白名单在（升级前漏加过的组，重跑一次即可自愈）
       Ensure-BundlePackageTracked $RepoRoot @($prev.packages | ForEach-Object { [string]$_.name }) | Out-Null
+      # 0.4.82: 清理历史遗留 stale 包（指纹变化后旧包不自动删，实测累积 901MB 撑爆 Gitee 配额）
+      Remove-StaleBundles $outDir '' | Out-Null
       return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($prev.packages); ChangedFiles = 0; ReusedFiles = $fp.Files; ElapsedMs = $fp.ElapsedMs; Cached = $true }
     }
   }
@@ -738,6 +740,11 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
   if ($pkgs.Count -eq 0) { return $null }
   Write-BundleManifest $outDir $key $fp.Fingerprint $pkgs $Status $RollbackRef | Out-Null
   # 0.4.81：新包落盘后立即放行 .gitignore，确保 git add -A 能把它们收进索引并 push。
+  # 0.4.82: 新包落盘后清理旧指纹包，避免每次指纹变化累积一份完整副本（撑爆 Gitee 1GB 配额）
+  $staleRemoved = Remove-StaleBundles $outDir ''
+  if ($staleRemoved -gt 0 -and (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue)) {
+    Add-SyncNotice -Kind 'skipped' -Path $Slot -Reason ('已清理 {0} 个过期 bundle 包，避免仓库配额膨胀' -f $staleRemoved)
+  }
   $allowed = Ensure-BundlePackageTracked $RepoRoot @($pkgs | ForEach-Object { [string]$_.name })
   if ($allowed -gt 0 -and (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue)) {
     Add-SyncNotice -Kind 'skipped' -Path $Slot -Reason ('已自动放行 {0} 个 bundle 包的 .gitignore 白名单' -f $allowed)

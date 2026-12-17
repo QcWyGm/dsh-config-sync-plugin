@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.81** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.82** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -439,6 +439,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.82 Root-fix for unlimited stale bundle fingerprint packages overflowing the Gitee repo
+
+1. **Problem**: `Remove-StaleBundles` was dead code (defined, never called); every fingerprint change added packages and never removed old ones. One `conversations_main` slot accumulated 21 packages (3 fingerprints × 7 parts) = 1157MB, 22 stale packages repo-wide = 901MB, blowing past the Gitee 1GB quota so push was rejected by pre-receive.
+2. **Fix**: wire `Remove-StaleBundles` into both successful `Sync-BundleSlot` paths — after a new package lands, remove stale fingerprint packages per slot (keep the newest one per slot as fallback); the cache-hit path also cleans legacy stale packages so upgrading self-heals. Removal counts go to a skipped notice. Active packages (manifest-referenced) are never deleted, non-bundle files are untouched, idempotent. The stale regex is unified to `[0-9a-fA-F]` to match the 0.4.81 whitelist regex.
+3. **Verification**: node --check (all four), selftest, clientcheck all pass; isolated functional test verifies active-kept/stale-cleaned/idempotent/non-bundle-untouched; all ps1 BOM+ParseFile syntaxErrs=0. All other sync behavior matches 0.4.81.
 
 ### 0.4.81 Fix new bundle slots missing the .gitignore whitelist, causing verification failures on the target machine
 
