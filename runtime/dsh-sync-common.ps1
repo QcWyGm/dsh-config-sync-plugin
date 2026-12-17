@@ -2201,7 +2201,7 @@ function Invoke-BiliStateSync {
     [string]$RepoRoot,
     [string]$BiliDir
   )
-  $res = [ordered]@{ Ok = $true; Mode = $Mode; Exported = @(); Imported = @(); Missing = @(); Failed = @(); Skipped = $true; Reason = ''; NoBili = $false; BiliDir = ''; Bytes = 0 }
+  $res = [ordered]@{ Ok = $true; Mode = $Mode; Exported = @(); Imported = @(); Missing = @(); Unmanaged = @(); UnmanagedTotal = 0; Failed = @(); Skipped = $true; Reason = ''; NoBili = $false; BiliDir = ''; Bytes = 0 }
   if (-not $RepoDir) { $res.Reason = '没有指定压缩状态目录'; return $res }
   $tool = Get-BiliStateToolPath $ScriptRoot $RepoRoot
   if (-not $tool) { $res.Reason = '找不到 tools\bili-state.mjs'; return $res }
@@ -2236,6 +2236,8 @@ function Invoke-BiliStateSync {
     $res.Exported = @($r.exported)
     $res.Imported = @($r.imported)
     $res.Missing = @($r.missing)
+    $res.Unmanaged = @($r.unmanaged)
+    if ($null -ne $r.unmanagedTotal) { $res.UnmanagedTotal = [int]$r.unmanagedTotal }
     $res.Failed = @($r.failed)
     foreach ($e in @($r.exported)) { if ($e -and $e.bytes) { $res.Bytes += [long]$e.bytes } }
     $res.Skipped = $false
@@ -2281,6 +2283,16 @@ function Write-BiliStateSyncReport($State, [string]$DshHome) {
     foreach ($e in @($State.Imported)) {
       Ok ('  {0}：blocks +{1}、refs +{2}、summary +{3}' -f [string]$e.sessionId, $e.blocks, $e.refs, $e.content)
     }
+  }
+  # 本机 bili 从未接管的会话（mnemon-task/-review/-run 这类派生短会话）不算异常：
+  # 它们从来没进过压缩管线，两机表现一致，聚合一行说明即可，不逐条告警、不写通知。
+  $unmanagedTotal = 0
+  if ($null -ne $State.UnmanagedTotal) { $unmanagedTotal = [int]$State.UnmanagedTotal }
+  if ($unmanagedTotal -gt 0) {
+    $detail = (@($State.Unmanaged) | Where-Object { $_ } | ForEach-Object {
+      '{0} {1} 个（如 {2}）' -f [string]$_.group, [int]$_.count, ((@($_.samples) | ForEach-Object { [string]$_ }) -join '、')
+    }) -join '；'
+    Say ('  {0} 个会话本机 billion-context 从未接管（派生短会话，无压缩记录属正常，无需同步）：{1}' -f $unmanagedTotal, $detail)
   }
   foreach ($m in @($State.Missing)) {
     Warn ('  仓库里没有这个会话的压缩记录：{0}（B 机继续该会话可能报上下文超长）' -f [string]$m)

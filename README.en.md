@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.82** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.85** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -439,6 +439,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.85 Fix two cross-machine sync false alarms (pnpm-lock scope packages + unmanaged sessions)
+
+1. **Problem**: The capture pnpm-lock consistency regex could not recognize pnpm v9 single quotes around scope packages (e.g. `'@liustack/modlens@3.28.1':`), reporting 3 false inconsistencies every capture and wasting a `pnpm install --lockfile-only` run; billion-context compression state reported never-adopted derived sessions (mnemon-run/review/task, session-*) one-by-one as missing, flooding the report.
+2. **Fix**: The regex is now line-anchored with optional quotes and precise colon/paren; verified false alarms drop 3->0 over 22 deps while real stale versions (0.4.8 prefix, old versions) are still detected. Export emits aggregated unmanaged groups (by prefix, 3 samples each, unmanagedTotal); the report prints a single summary line and stops sending context-state notices for unmanaged sessions, while real missing entries are still warned one-by-one.
+3. **Verified**: node --check x4, selftest (new C1/C2/C3 assertions), clientcheck all green; 8 runtime ps1 BOM+ParseFile syntaxErrs=0; the 25 sessions that reported "first-frame boundary anomaly" on the other machine all validate with the current algorithm on repo copies (end 173-250, 0 anomalies) - a legacy 0.4.80 data issue that self-heals after upgrading and re-pulling.
+
 
 ### 0.4.83 Fix: no resolution options shown when push is rejected
 

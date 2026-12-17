@@ -1003,7 +1003,10 @@ if ((Test-Path -LiteralPath $lockSrc0454) -and (Test-Path -LiteralPath $pkgSrc04
       $depSpec0454 = [string]$prop.Value
       # 只校验裸版本号依赖；link:/file:/workspace: 由 apply 侧改写，不进 lock 的 packages 版本段
       if ($depSpec0454 -notmatch '^\d') { continue }
-      $rx0454 = [regex]::Escape($depName0454) + '@' + [regex]::Escape($depSpec0454) + '[:(]'
+      # pnpm v9 的 lockfile 会给带 scope 的包名套单引号，行形如 "  '@scope/pkg@1.2.3':"，peer 链再跟括号。
+      # 旧式 "name@ver[:(]" 对 scope 包必然不命中 → 每次 capture 都误报 3 项并白跑一次 pnpm install。
+      # 行首锚定 + 可选单引号 + 冒号/括号收尾：既命中真依赖行，也不会被 "0.4.8" 命中成 "0.4.84"。
+      $rx0454 = '(?m)^\s+''?' + [regex]::Escape($depName0454) + '@' + [regex]::Escape($depSpec0454) + '''?(?:\s*:|[(])'
       if (-not [regex]::IsMatch($lockText0454, $rx0454)) {
         [void]$stale0454.Add([pscustomobject]@{ Name = $depName0454; Spec = $depSpec0454; Rx = $rx0454 })
       }

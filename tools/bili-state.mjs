@@ -341,7 +341,10 @@ function parseArgs(argv) {
 function cmdSync(specFile, outFile) {
   const spec = JSON.parse(readFileSync(specFile, 'utf8'))
   const mode = spec.mode
-  const result = { ok: true, mode, exported: [], imported: [], missing: [], skipped: [], failed: [], biliDir: null }
+  // missing  = 库里本该有、却查不到（真异常，值得逐条报警）
+  // unmanaged= 本机 bili 从未接管过的会话（mnemon-task/-review/-run 这类派生短会话），
+  //            本来就不会有压缩记录，属于正常态，只在报告里聚合一行，不逐条告警。
+  const result = { ok: true, mode, exported: [], imported: [], missing: [], unmanaged: [], skipped: [], failed: [], biliDir: null }
   if (spec.biliDir) process.env.BILI_DATA_DIR = spec.biliDir
   const dir = biliSessionsDir()
   result.biliDir = dir
@@ -361,12 +364,22 @@ function cmdSync(specFile, outFile) {
     const db = openDb(dir, true)
     try {
       const hasSess = db.prepare('SELECT 1 AS x FROM sessions WHERE session_id = ?')
+      const hasOrphan = db.prepare('SELECT 1 AS x FROM blocks WHERE session_id = ? LIMIT 1')
       const sessInfo = db.prepare('PRAGMA table_info(sessions)').all()
       const blocksInfo = db.prepare('PRAGMA table_info(blocks)').all()
+      // bili 的 sessions 表就是「本机 bili 接管过的会话」全集。查不到 = 这个会话从来没进过压缩管线
+      // （mnemon-task / mnemon-review / mnemon-run 这类派生短会话，几百字节，DSH 根本不会去压它），
+      // 不是同步丢东西：B 机继续它时的表现与 A 机完全一致。归到 unmanaged 聚合，不逐条报 missing。
+      // 只有「sessions 没这行、blocks 里却有它的块」才算真异常（库内部不一致，导不出来）。
+      const unmanagedSids = []
       for (const sid of spec.sessions || []) {
-        if (!hasSess.get(sid)) { result.missing.push(sid); continue }
+        const row = db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(sid)
+        if (!row) {
+          if (hasSess.get(sid) || hasOrphan.get(sid)) result.missing.push(sid)
+          else unmanagedSids.push(sid)
+          continue
+        }
         try {
-          const row = db.prepare('SELECT * FROM sessions WHERE session_id = ?').get(sid)
           delete row.metadata_json
           const blocks = db.prepare('SELECT * FROM blocks WHERE session_id = ? AND active = 1 ORDER BY ord').all(sid)
           const refs = db.prepare('SELECT * FROM refs WHERE session_id = ? ORDER BY ord').all(sid)
@@ -393,6 +406,22 @@ function cmdSync(specFile, outFile) {
         } catch (err) {
           result.failed.push({ sessionId: sid, error: String(err && err.message ? err.message : err) })
         }
+      }
+      // 聚合：按会话名前缀分组计数（mnemon-task / mnemon-review / mnemon-run / session-* / other），
+      // 只留每组前 3 个样例。400 条明细会灌满报告和通知表，聚合后一行说清就够。
+      if (unmanagedSids.length) {
+        const groups = new Map()
+        for (const sid of unmanagedSids) {
+          let key = 'other'
+          if (sid.startsWith('mnemon-')) key = sid.split('-').slice(0, 2).join('-')
+          else if (sid.startsWith('session-')) key = 'session-*'
+          const g = groups.get(key) || { group: key, count: 0, samples: [] }
+          g.count++
+          if (g.samples.length < 3) g.samples.push(sid)
+          groups.set(key, g)
+        }
+        result.unmanaged = [...groups.values()].sort((a, b) => b.count - a.count)
+        result.unmanagedTotal = unmanagedSids.length
       }
     } finally { db.close() }
   } else if (mode === 'import') {

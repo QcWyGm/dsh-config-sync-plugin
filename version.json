@@ -1,13 +1,13 @@
 {
-    "version":  "0.4.84",
-    "tgz":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.84/dsh-config-sync-plugin-0.4.84.tgz",
-    "releasedAt":  "2026-12-17",
-    "notes":  "0.4.84 静态大目录分包改为默认关闭（显式 opt-in），runtime 白名单退役。根因：bundle 白名单机制（Test-BundleCandidatePath + bundle.excludeSlots + Ensure-BundlePackageTracked 自动接包）在另一台机器把 Gitee 仓库推到 1GB 配额死锁——71 个 tgz 合计 889MB、conversations 单包 92MB，且 conversation bundle 与逐文件双写互相打架。本版 bundle.enabled 默认 false，capture/apply/面板全链路只在显式开启时走分包；Ensure-BundlePackageTracked 退化为 no-op 保留旧调用点；dsh-bundle.ps1/dsh-sync-common.ps1 补 UTF-8 BOM（宿主回落 PS5.1 时无 BOM 中文文件解析炸裂）；同步仓库孤儿快照重建剔除历史大文件与凭据文件。验证：ParseFile 0 错误、node --check 0 错误、Test-BundleEnabled 默认 False。",
-    "notesEn":  "0.4.84 makes static big-directory bundling opt-in (bundle.enabled defaults to false), retiring the legacy runtime whitelist. Root cause: the whitelist (Test-BundleCandidatePath + bundle.excludeSlots + Ensure-BundlePackageTracked) pushed the Gitee repo into its 1GB quota deadlock on another machine — 71 tgz totalling 889MB with a 92MB conversations pack fighting per-file copies. This release gates every capture/apply/panel path behind the explicit toggle, turns Ensure-BundlePackageTracked into a no-op shim, adds UTF-8 BOM to dsh-bundle.ps1/dsh-sync-common.ps1 (PS5.1 fallback chokes on BOM-less CJK), and rebuilds the sync repo as a single-snapshot history. Verified: ParseFile 0 errors, node --check clean, Test-BundleEnabled defaults False.",
-    "minClient":  "0.2.2-rc.2",
-    "tgzBytes": 690395,
-    "sha256":"111747102da827ebf1c76aff548097cc8918dec57a56a7eebf7245efdb085279",
-    "npmBytes": 679700,
-    "npmSha256": "48079ec4508a8b30150321a5d55aecbeda93ee231ece05dff9aba2338d9945d1",
-    "npmShasum": "5ca459f22171b82949d8ff44515763749fbf128a"
+  "version": "0.4.85",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.85/dsh-config-sync-plugin-0.4.85.tgz",
+  "releasedAt": "2026-12-17",
+  "notes": "0.4.85 修复两处跨机同步误报。\n1) capture 的 pnpm-lock 一致性正则认不出 pnpm v9 给 scope 包加的单引号（形如 '@liustack/modlens@3.28.1':），每次采集误报 3 个 scope 依赖不一致、白跑一次 pnpm install --lockfile-only；改为行首锚定 + 可选引号 + 精确冒号/括号，实测 22 个依赖的误报从 3 降到 0，真 stale（0.4.8 前缀、旧版本号）仍能识别。\n2) billion-context 压缩状态把从未接管的派生会话（mnemon-run/review/task、session-*）逐条当 missing 刷屏告警；export 侧新增 unmanaged 分组聚合（按前缀归类、每组留 3 个样本、回传 unmanagedTotal），common 报告改为一行汇总且不再对未接管会话发 context-state 通知，真 missing 仍逐条告警。实测另一台机 pull 日志的 18 个未接管记忆文件与 119 个未接管会话不再刷屏。\n验证：node --check 四项、selftest（新增 C1/C2/C3 断言）、clientcheck 全绿；8 个 runtime ps1 的 BOM+ParseFile syntaxErrs=0；25 个另一台机报「首帧边界异常」的会话用当前算法在仓库副本上全部验证通过（end 173-250，0 异常），属旧版 0.4.80 数据问题，升级后重新拉取可自愈。",
+  "notesEn": "0.4.85 fixes two cross-machine sync false alarms.\n1) capture pnpm-lock consistency regex could not recognize pnpm v9 single quotes around scope packages (e.g. '@liustack/modlens@3.28.1':), reporting 3 false inconsistencies every capture and wasting one pnpm install --lockfile-only run; now anchored to line start with optional quotes and precise colon/paren, verified false alarms drop 3->0 over 22 deps while real stale versions (0.4.8 prefix, old versions) still detected.\n2) billion-context compression state reported never-adopted derived sessions (mnemon-run/review/task, session-*) one-by-one as missing; export now emits aggregated unmanaged groups (by prefix, 3 samples each, unmanagedTotal), common report prints one summary line and stops sending context-state notices for unmanaged sessions, real missing still warned one-by-one. Verified against the other machine pull log: 18 unmanaged memory files and 119 unmanaged sessions no longer flood the report.\nVerified: node --check x4, selftest (new C1/C2/C3 assertions), clientcheck all green; 8 runtime ps1 BOM+ParseFile syntaxErrs=0; the 25 sessions that reported \"first-frame boundary anomaly\" on the other machine (old 0.4.80) all validate with the current algorithm on repo copies (end 173-250, 0 anomalies) - legacy data issue, self-heals after upgrading and re-pulling.",
+  "minClient": "0.2.2-rc.2",
+  "tgzBytes":854484,
+  "sha256":"5069eff410d4855ecf6f51ae5169de90f9dc63e310f29500a351fdabac765bdf",
+  "npmBytes": 679700,
+  "npmSha256": "48079ec4508a8b30150321a5d55aecbeda93ee231ece05dff9aba2338d9945d1",
+  "npmShasum": "5ca459f22171b82949d8ff44515763749fbf128a"
 }

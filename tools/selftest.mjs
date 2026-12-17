@@ -1496,6 +1496,112 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
   check('B4 writeContentBaseline 写入 fpVersion:2',
     idxSrc.includes('complete: true, fpVersion: 2, at: Date.now()'), 'index.js')
 
+  // --- C1：0.4.85 pnpm-lock 一致性正则必须认得 scope 包 ---
+  // 旧式 "name@ver[:(]" 不带行首锚定也不认 pnpm v9 给 scope 包套的单引号，
+  // 实测对本机 22 个依赖误报 3 个（@liustack/modlens 等），每次 capture 白跑一次
+  // pnpm install --lockfile-only（约 14s）并持续刷 WARN。
+  const capSrcC = readFileSync(join(hereSelf2(), '..', 'runtime', 'capture.ps1'), 'utf8')
+  const commonSrcC = readFileSync(join(hereSelf2(), '..', 'runtime', 'dsh-sync-common.ps1'), 'utf8')
+  check('C1 capture 的 lock 正则改为行首锚定 + 可选单引号', capSrcC.includes("(?m)^\\s+''?'"), 'capture.ps1 $rx0454')
+  check('C1 lock 正则以冒号/括号收尾', capSrcC.includes("'''?(?:\\s*:|[(])'"), 'capture.ps1 $rx0454')
+  check('C1 旧的无锚定正则已移除', !capSrcC.includes("'[:(]'"), 'capture.ps1 仍含旧式 [:(] 结尾')
+  {
+    const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    const oldRx = (n, s) => new RegExp(esc(n) + '@' + esc(s) + '[:(]')
+    const newRx = (n, s) => new RegExp("^\\s+'?" + esc(n) + '@' + esc(s) + "'?(?:\\s*:|[(])", 'm')
+    const fakeLock = [
+      "lockfileVersion: '9.0'",
+      '',
+      'importers:',
+      '',
+      '  .:',
+      '    dependencies:',
+      "      '@liustack/modlens':",
+      '        specifier: 3.28.1',
+      '        version: 3.28.1',
+      '      dsh-config-sync-plugin:',
+      '        specifier: 0.4.84',
+      '        version: 0.4.84',
+      '',
+      'packages:',
+      '',
+      "  '@liustack/modlens@3.28.1':",
+      '    resolution: {integrity: sha512-aaa}',
+      '',
+      '  dsh-config-sync-plugin@0.4.84:',
+      '    resolution: {integrity: sha512-bbb}',
+      '',
+    ].join('\n')
+    check('C1 旧正则确实漏掉 scope 包（证明修复必要）',
+      oldRx('@liustack/modlens', '3.28.1').test(fakeLock) === false)
+    check('C1 新正则命中 scope 包', newRx('@liustack/modlens', '3.28.1').test(fakeLock) === true)
+    check('C1 新正则命中普通包', newRx('dsh-config-sync-plugin', '0.4.84').test(fakeLock) === true)
+    check('C1 新正则不把 0.4.8 误判成 0.4.84', newRx('dsh-config-sync-plugin', '0.4.8').test(fakeLock) === false)
+    check('C1 新正则对真 stale 仍报不一致', newRx('@liustack/modlens', '3.27.0').test(fakeLock) === false)
+  }
+
+  // --- C2：0.4.85 bili 压缩状态「未接管」不再逐条误报 missing ---
+  const biliTool = join(hereSelf2(), 'bili-state.mjs')
+  if (!existsSync(biliTool)) {
+    check('C2 bili-state.mjs 存在', false, biliTool)
+  } else {
+    const biliSrc = readFileSync(biliTool, 'utf8')
+    check('C2 导出侧区分 unmanaged 分组', biliSrc.includes('unmanagedSids') && biliSrc.includes('result.unmanaged'))
+    check('C2 导出侧回传 unmanagedTotal', biliSrc.includes('unmanagedTotal'))
+    check('C2 真异常（sessions 有行/有孤儿块）仍进 missing',
+      biliSrc.includes('hasSess.get(sid) || hasOrphan.get(sid)'))
+    const fx2 = mkdtempSync(join(tmpdir(), 'cfg-sync-bili-'))
+    const bdir = join(fx2, 'bili', 'sessions')
+    mkdirSync(bdir, { recursive: true })
+    try {
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(join(bdir, 'index.db'))
+      db.exec([
+        'CREATE TABLE sessions (session_id TEXT PRIMARY KEY, status TEXT DEFAULT \'\', updated_at INTEGER DEFAULT 0, metadata_json TEXT DEFAULT \'{}\')',
+        'CREATE TABLE blocks (session_id TEXT, block_id TEXT, ord INTEGER, active INTEGER, summary_hash TEXT, one_hash TEXT)',
+        'CREATE TABLE refs (session_id TEXT, ord INTEGER, raw_id TEXT)',
+        'CREATE TABLE dead_refs (session_id TEXT, ord INTEGER)',
+        'CREATE TABLE ccr_entries (session_id TEXT, ord INTEGER, content_hash TEXT)',
+        'CREATE TABLE session_ext (session_id TEXT)',
+        'CREATE TABLE checkpoints (cp_id TEXT, session_id TEXT, state_hash TEXT)',
+        'CREATE TABLE content (hash TEXT PRIMARY KEY, byte_len INTEGER, refcount INTEGER, algo TEXT, bytes BLOB)',
+      ].join(';\n'))
+      db.prepare('INSERT INTO sessions (session_id) VALUES (?)').run('real-session-1')
+      db.prepare("INSERT INTO blocks (session_id, block_id, ord, active, summary_hash) VALUES ('real-session-1','b1',0,1,'h1')").run()
+      db.prepare("INSERT INTO content (hash, byte_len, refcount, algo, bytes) VALUES ('h1',2,1,'sha256',?)").run(Buffer.from('ok', 'utf8'))
+      db.close()
+      const specFile = join(fx2, 'spec.json')
+      const outFile = join(fx2, 'out.json')
+      writeFileSync(specFile, JSON.stringify({
+        mode: 'export',
+        repoDir: join(fx2, 'repo'),
+        biliDir: bdir,
+        sessions: ['real-session-1', 'ghost-plain', 'mnemon-task-v1-x', 'mnemon-review-v1-y', 'mnemon-run-v1-z'],
+      }), 'utf8')
+      const rr = spawnSync(process.execPath, [biliTool, 'sync', specFile, outFile], { encoding: 'utf8' })
+      let rep = null
+      try { rep = JSON.parse(readFileSync(outFile, 'utf8')) } catch { /* 未产出 */ }
+      check('C2 夹具 export 退出码=0', rr.status === 0, (rr.stderr || '').slice(0, 200))
+      check('C2 夹具真实会话被导出', !!rep && rep.exported.length === 1 && rep.exported[0].sessionId === 'real-session-1',
+        JSON.stringify(rep && rep.exported))
+      check('C2 夹具未接管会话不再算 missing', !!rep && rep.missing.length === 0, JSON.stringify(rep && rep.missing))
+      check('C2 夹具未接管会话聚合为 4 条', !!rep && rep.unmanagedTotal === 4, JSON.stringify(rep && rep.unmanagedTotal))
+      check('C2 夹具分组按前缀归类',
+        !!rep && rep.unmanaged.length === 4
+        && rep.unmanaged.every((g) => ['other', 'mnemon-task', 'mnemon-review', 'mnemon-run'].includes(g.group)),
+        JSON.stringify(rep && rep.unmanaged))
+    } finally {
+      rmSync(fx2, { recursive: true, force: true })
+    }
+  }
+
+  // --- C3：报告侧聚合，且真 missing 仍逐条告警 ---
+  check('C3 common 报告聚合 unmanaged 计数', commonSrcC.includes('UnmanagedTotal') && commonSrcC.includes('State.Unmanaged'))
+  check('C3 common 真 missing 仍逐条 Warn',
+    commonSrcC.includes('仓库里没有这个会话的压缩记录'))
+  check('C3 common 未接管不发 context-state 通知',
+    /未接管[\s\S]{0,600}?foreach \(\$m in @\(\$State\.Missing\)\)/.test(commonSrcC))
+
   // --- B5：node --check 四项 + clientcheck ---
   const root = hereSelf2()
   const four = ['index.js', 'client.js', 'tools/selftest.mjs', 'tools/clientcheck.mjs']

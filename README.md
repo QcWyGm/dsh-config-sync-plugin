@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.82** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.85** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -437,6 +437,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.85 修复两处跨机同步误报（pnpm-lock scope 包 + 未接管会话刷屏）
+
+1. **问题**：capture 的 pnpm-lock 一致性正则认不出 pnpm v9 给 scope 包加的单引号（形如 `'@liustack/modlens@3.28.1':`），每次采集误报 3 个 scope 依赖不一致、白跑一次 `pnpm install --lockfile-only`；billion-context 压缩状态把从未接管的派生会话（mnemon-run/review/task、session-*）逐条当 missing 刷屏告警。
+2. **修复**：正则改为行首锚定 + 可选引号 + 精确冒号/括号，实测 22 个依赖误报从 3 降到 0，真 stale（0.4.8 前缀、旧版本号）仍能识别；export 侧新增 unmanaged 分组聚合（按前缀归类、每组留 3 个样本、回传 unmanagedTotal），报告改为一行汇总且不再对未接管会话发 context-state 通知，真 missing 仍逐条告警。
+3. **验证**：node --check 四项、selftest（新增 C1/C2/C3 断言）、clientcheck 全绿；8 个 runtime ps1 的 BOM+ParseFile syntaxErrs=0；另一台机报「首帧边界异常」的 25 个会话用当前算法在仓库副本上全部通过（end 173-250，0 异常），属旧版 0.4.80 数据问题，升级重拉可自愈。
+
 
 ### 0.4.84 静态大目录分包改为默认关闭、runtime 白名单退役
 
