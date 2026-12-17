@@ -438,6 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.84 静态大目录分包改为默认关闭、runtime 白名单退役
+
+1. **变更**：undle.enabled 默认 alse（0.4.84 起需在高级开关里显式打开），Ensure-BundlePackageTracked 退化为 no-op 保留旧调用点，面板候选清单只在显式开启时展示；同时补齐 dsh-bundle.ps1 / dsh-sync-common.ps1 的 UTF-8 BOM（本机无 pwsh7、宿主回落 PS5.1 时无 BOM 中文文件会解析炸裂）。
+2. **同步仓库**：dsh-config 孤儿快照重建（单提交 e4bfebe），剔除 dev/release 工作目录、workspace/bundles 包与凭据文件，.gitignore 收口。
+3. **验证**：ParseFile 0 错误、
+ode --check 0 错误、Test-BundleEnabled 默认值 False。
+
 ### 0.4.83 修复推送被拒时面板没有任何选择展示
 
 1. **问题**：双机竞态下 push 被拒（non-fast-forward）时，`sync.ps1` 只 `Die` 输出文字，从不写 `sync-conflicts.json`；面板「同步冲突」卡只在清单存在时渲染，分叉处理按钮组（①查看分叉 git log ②保留本机提交 rebase→推送 ③丢弃本机提交 reset→拉取）也只在清单带 `divergence` 字段时出现，而清单只有 pull 路径（0.4.09）会写。

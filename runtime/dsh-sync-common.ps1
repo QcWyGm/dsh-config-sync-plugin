@@ -1218,8 +1218,9 @@ $SyncToggleDefaults = [ordered]@{
   'limits.pluginDataMaxDepth'     = 8
   'limits.truncationNotice'       = $true
   'limits.defaultWorkspaceFiles'  = $false
-  # 静态大目录分包（0.4.40+）。默认开启但保守：只处理候选大目录，其余逐文件不变。
-  'bundle.enabled'                = $true
+  # 0.4.84：默认改为关闭（opt-in）。分包把大目录打成 tgz 入 git，历史体积只增不减、
+  # 还会把占位符包铺到各机器；需要的人显式打开，打开后行为与 0.4.83 一致。
+  'bundle.enabled'                = $false
   'bundle.probeEnabled'           = $false
   'bundle.includeSlots'           = @()
   'bundle.excludeSlots'           = @()

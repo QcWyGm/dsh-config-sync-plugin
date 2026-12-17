@@ -670,35 +670,11 @@ function Set-BundleSlotActive([string]$RepoRoot, [string]$Slot, [string]$Rollbac
 # 历史 bug：仓库 .gitignore 用 `workspace/bundles/*.tgz` 忽略所有包，靠手工逐组加
 # `!workspace/bundles/bundle-<slot>-*.tgz` 放行。0.4.80 新增 conversations:main 组时
 # 漏加白名单 → 7 个包从未被 git add/push → 目标机 pull 后 7/7 校验失败、回退逐文件副本。
-# 这里按「实际生成的包名」精确放行，任何新组都不再依赖人工维护 .gitignore。
+# 0.4.84：bundle 分包默认关闭（bundle.enabled 需显式打开）后，包不再入库，
+# 白名单机制整体退役——本函数保留签名改为 no-op，防止旧调用点报命令不存在。
+# 仓库 .gitignore 现在整目录忽略 workspace/bundles/（只放行 bundle-manifest.json）。
 function Ensure-BundlePackageTracked([string]$RepoRoot, $PackageNames) {
-  $names = @($PackageNames | Where-Object { $_ } | ForEach-Object { [string]$_ })
-  if ($names.Count -eq 0) { return 0 }
-  $gi = Join-Path $RepoRoot '.gitignore'
-  if (-not (Test-Path -LiteralPath $gi)) { return 0 }
-  try {
-    $cur = Get-Content -LiteralPath $gi -Raw -Encoding utf8
-  } catch { return 0 }
-  if (-not $cur) { $cur = '' }
-  $existing = @($cur -split '\r?\n' | ForEach-Object { $_.Trim() })
-  # 按 slot 放行（bundle-<slot>-*.tgz），指纹变化不会让白名单无限增长。
-  $slots = New-Object System.Collections.Generic.HashSet[string]
-  foreach ($n in $names) {
-    # 包名 bundle-<slot>-<seq4>-<fp12>.tgz；剥掉尾部 seq+fp，slot 段可能含 '-'
-    $m = [regex]::Match($n, '^(bundle-.+)-\d{4}-[0-9a-fA-F]{12}\.tgz$')
-    if ($m.Success) { [void]$slots.Add($m.Groups[1].Value) }
-  }
-  $toAdd = New-Object System.Collections.Generic.List[string]
-  foreach ($slot in $slots) {
-    $allow = '!workspace/bundles/' + $slot.Replace([string][char]92, '/') + '-*.tgz'
-    if ($existing -notcontains $allow) { $toAdd.Add($allow) }
-  }
-  if ($toAdd.Count -eq 0) { return 0 }
-  try {
-    $tail = if ($cur.Length -gt 0 -and -not $cur.EndsWith("`n")) { "`n" } else { '' }
-    Add-Content -LiteralPath $gi -Value ($tail + ($toAdd -join "`n")) -Encoding utf8
-  } catch { return 0 }
-  return $toAdd.Count
+  return 0
 }
 
 # 12) capture 侧：把候选大目录打成包并更新 manifest（active）。首次迁移时可传 migrating。
@@ -779,7 +755,8 @@ function Expand-BundlePartition([string]$RepoRoot, [string]$Partition, [string]$
 function Test-BundleEnabled([hashtable]$T) {
   if ($T -and $T.Contains('bundle.enabled')) { return [bool]$T['bundle.enabled'] }
   if (Get-Command Test-SyncToggle -ErrorAction SilentlyContinue) { return (Test-SyncToggle $T 'bundle.enabled') }
-  return $true
+  # 0.4.84：bundle 默认关闭（opt-in），单独点源 smoke test 时也按关闭处理。
+  return $false
 }
 function Get-BundleNum([hashtable]$T, [string]$Id, [int]$Fallback) {
   if ($T -and $T.Contains($Id)) {

@@ -1125,7 +1125,7 @@ function probeBundleCandidates(config) {
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   const flat = flattenToggleSchema(readToggleSchema() || { categories: [] })
   const tv = readToggleValues(dshHome, flat)
-  const enabled = tv['bundle.enabled'] !== false
+  const enabled = tv['bundle.enabled'] === true; // 0.4.84：bundle 默认关闭，显式 opt-in
   const minFiles = Math.max(1, Math.floor(Number(tv['bundle.minFiles']) || 2000))
   const incl = Array.isArray(tv['bundle.includeSlots']) ? tv['bundle.includeSlots'].map(String) : []
   const excl = Array.isArray(tv['bundle.excludeSlots']) ? tv['bundle.excludeSlots'].map(String) : []
@@ -1429,7 +1429,7 @@ async function inspect(config) {
     bundleCandidates: (() => {
       try {
         const tv = readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))
-        if (tv['bundle.enabled'] === false) return []
+        if (tv['bundle.enabled'] !== true) return []; // 0.4.84：默认关闭，显式 opt-in 才出清单
         const minFiles = Number(tv['bundle.minFiles']) || 2000
         const all = scanBundleCandidates(repo, minFiles, dshHome)
         const incl = Array.isArray(tv['bundle.includeSlots']) ? tv['bundle.includeSlots'].map(String) : []

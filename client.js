@@ -3303,6 +3303,8 @@ window.__ModuleLoader__.load({
      * 升级说明与版本回退共用这一份，保证两处口径一致。
      */
     const VERSION_NOTES = {
+      '0.4.84': ['静态大目录分包默认关闭（显式 opt-in），runtime 白名单退役', 'Bundle packing now opt-in; legacy runtime whitelist retired'],
+      '0.4.83': ['修复推送被拒时面板没有任何选择展示', 'Fix: no resolution options shown when push is rejected'],
       '0.4.67': ['修复路径归一化正则吞掉 JSON 合法转义反斜杠', 'Fix path regex eating valid JSON escapes'],
       '0.4.66': ['同步冲突卡：分支分叉一键 rebase / reset', 'Conflict card: one-click rebase / reset on divergence'],
       '0.4.65': ['快照提示改为固定浮层并显示缓存时刻', 'Snapshot toast becomes fixed overlay with cache time'],

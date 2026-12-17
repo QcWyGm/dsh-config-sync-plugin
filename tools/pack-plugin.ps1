@@ -38,7 +38,13 @@ try {
   if ($files.Count -eq 0) { $files = @('index.js', 'client.js', 'package.json', 'cordis.patch.yml', 'README.md', 'README.en.md', 'LICENSE', 'runtime', 'tools') }
   foreach ($item in $files) {
     $from = Join-Path $RepoRoot $item
-    if (Test-Path -LiteralPath $from) { Copy-Item -LiteralPath $from -Destination (Join-Path $pkgDir $item) -Recurse }
+    if (Test-Path -LiteralPath $from) {
+      # 0.4.84：文件项带子目录（docs/TOGGLES.md）时先建父目录，否则 Copy-Item 报 DirectoryNotFoundException
+      $dstPath = Join-Path $pkgDir $item
+      $dstParent = Split-Path -Parent $dstPath
+      if (-not (Test-Path -LiteralPath $dstParent)) { New-Item -ItemType Directory -Path $dstParent -Force | Out-Null }
+      Copy-Item -LiteralPath $from -Destination $dstPath -Recurse
+    }
   }
   # 排除 .git 与临时/备份目录、文件（避免把仓库对象、历史或 apply.ps1.bak-0410 之类临时备份打进 tgz）
   $excludedDirNames = @('.git', '_stage-*', '_v4*', '_refactor-*', '_local-backup-*', '_pre-sync-*')

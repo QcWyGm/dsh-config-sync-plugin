@@ -435,11 +435,11 @@
         {
           "id": "bundle.enabled",
           "type": "bool",
-          "default": true,
+          "default": false,
           "sync": true,
           "labelZh": "启用静态大目录分包",
           "labelEn": "Enable static big-directory bundling",
-          "descZh": "对候选目录走缓存索引 + 分包同步，其余目录仍逐文件。",
+          "descZh": "默认关闭（0.4.84 起需显式打开）：候选目录走缓存索引 + 分包同步，其余目录仍逐文件。",
           "descEn": "Candidate directories use cache index + bundles; everything else stays per-file.",
           "riskZh": "关掉后回到逐文件深哈希，超大目录推送会慢。",
           "riskEn": "Off restores per-file deep hashing; big trees push slowly.",

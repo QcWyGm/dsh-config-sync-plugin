@@ -1,13 +1,13 @@
-{
-  "version": "0.4.83",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.83/dsh-config-sync-plugin-0.4.83.tgz",
-  "releasedAt": "2026-12-17",
-  "notes": "0.4.83 修复推送被拒（non-fast-forward）时面板没有任何选择展示。根因：双机竞态下 push 被远端拒收，sync.ps1 只 Die 输出文字，从不写 sync-conflicts.json；面板「同步冲突」卡只在清单存在（status.conflicts.exists=true）时渲染，分叉处理按钮组（①查看分叉 git log ②保留本机提交 rebase→推送 ③丢弃本机提交 reset→拉取）也只在清单带 divergence 字段时出现，而清单只有 pull 路径（0.4.09）会写——push 路径漏了，Die 文本里「按面板「同步冲突」处理」是空头支票。本版把 push 被拒分类为 nonFastForwardHit 时补写与 pull 同构的分叉清单（Get-DivergenceInfo + items=[] + divergence），面板自动出现「同步冲突」卡与三个处理按钮；处理完自动排队「立即拉取」。结构经 JSON 往返验证与 index.js readConflicts/handleConflict 兼容；语法 ParseFile OK、BOM 保留。",
-  "notesEn": "0.4.83 Fixes the panel showing no resolution options when push is rejected (non-fast-forward). Root cause: under a two-machine race the push is rejected remotely and sync.ps1 only dies with text, never writing sync-conflicts.json; the panel conflict card renders only when the list exists (status.conflicts.exists=true) and the divergence action buttons (view git log / keep local commits via rebase+push / discard via reset+pull) appear only when the list carries divergence — which only the pull path (0.4.09) wrote. This release makes the push-rejected branch write the same-shaped divergence list (Get-DivergenceInfo + items=[] + divergence) so the conflict card and its three actions appear automatically; completing an action auto-queues Pull now. The JSON shape was round-trip verified against index.js readConflicts/handleConflict; ParseFile syntax OK, BOM preserved.",
-  "minClient": "0.2.2-rc.2",
-  "tgzBytes": 669366,
-  "sha256": "9e6623a88161ec0a53c0fe94fc07bbfa58d65209a80d09c49738b65e2ef6e87d",
-  "npmBytes": 677831,
-  "npmSha256": "e87afcd2710660f32783f879c2367d13efb29d9e65e1dc7dd50dd7892abfc36c",
-  "npmShasum": "6353966fb361e8cfcfd018a93652e05db7919589"
+﻿{
+    "version":  "0.4.84",
+    "tgz":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.84/dsh-config-sync-plugin-0.4.84.tgz",
+    "releasedAt":  "2026-12-17",
+    "notes":  "0.4.84 静态大目录分包改为默认关闭（显式 opt-in），runtime 白名单退役。根因：bundle 白名单机制（Test-BundleCandidatePath + bundle.excludeSlots + Ensure-BundlePackageTracked 自动接包）在另一台机器把 Gitee 仓库推到 1GB 配额死锁——71 个 tgz 合计 889MB、conversations 单包 92MB，且 conversation bundle 与逐文件双写互相打架。本版 bundle.enabled 默认 false，capture/apply/面板全链路只在显式开启时走分包；Ensure-BundlePackageTracked 退化为 no-op 保留旧调用点；dsh-bundle.ps1/dsh-sync-common.ps1 补 UTF-8 BOM（宿主回落 PS5.1 时无 BOM 中文文件解析炸裂）；同步仓库孤儿快照重建剔除历史大文件与凭据文件。验证：ParseFile 0 错误、node --check 0 错误、Test-BundleEnabled 默认 False。",
+    "notesEn":  "0.4.84 makes static big-directory bundling opt-in (bundle.enabled defaults to false), retiring the legacy runtime whitelist. Root cause: the whitelist (Test-BundleCandidatePath + bundle.excludeSlots + Ensure-BundlePackageTracked) pushed the Gitee repo into its 1GB quota deadlock on another machine — 71 tgz totalling 889MB with a 92MB conversations pack fighting per-file copies. This release gates every capture/apply/panel path behind the explicit toggle, turns Ensure-BundlePackageTracked into a no-op shim, adds UTF-8 BOM to dsh-bundle.ps1/dsh-sync-common.ps1 (PS5.1 fallback chokes on BOM-less CJK), and rebuilds the sync repo as a single-snapshot history. Verified: ParseFile 0 errors, node --check clean, Test-BundleEnabled defaults False.",
+    "minClient":  "0.2.2-rc.2",
+    "tgzBytes":  0,
+    "sha256":"111747102da827ebf1c76aff548097cc8918dec57a56a7eebf7245efdb085279",
+    "npmBytes": 2203949,
+    "npmSha256": "sha512-bMZLA0FDIA0Yhq8qI0pFWoI4ihj3rjqNME9jyOdcQLqhUKVfVMwT2N99wvHZiNMQbGkSjFTFFzqGRV8Rl7WL9w==",
+    "npmShasum": "5ca459f22171b82949d8ff44515763749fbf128a"
 }
