@@ -1,1535 +1,1634 @@
 {
-  "format": 1,
-  "title": {
-    "en": "QcWyGm plugins",
-    "zh": "QcWyGm 插件"
-  },
-  "description": {
-    "en": "DSH plugins by QcWyGm.",
-    "zh": "QcWyGm 的 DSH 插件。"
-  },
-  "plugins": [
-    {
-      "name": "dsh-config-sync-plugin",
-      "title": {
-        "en": "Config Sync",
-        "zh": "配置同步"
-      },
-      "description": {
-        "zh": "多机 DSH 配置同步：本机与云端仓库的差异一目了然——改了哪些文件、提交领先还是落后、哪些会话和技能还没同步，一键生成退出后执行的推送、拉取、还原脚本。拉取被本地改动挡住时两侧都留底、逐项选保留哪边；每次应用前自动备份，配置快照、插件备份、会话备份都能一键还原，装坏的插件也能整份回滚。仅限 Windows（脚本为 PowerShell）。",
-        "en": "Multi-machine DSH config sync: see exactly how this machine differs from the cloud config repo — changed files, commits ahead or behind, sessions and skills not synced yet — then generate the push, pull and restore scripts that run after the client exits. A blocked pull keeps both sides and lets you pick file by file; every apply snapshots the profile first, and config snapshots, plugin backups and session backups all restore in one click, including rolling back a broken plugin install. Windows only (the scripts are PowerShell)."
-      },
-      "icon": "https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/docs/panel.png",
-      "author": "QcWyGm",
-      "homepage": "https://github.com/QcWyGm/dsh-config-sync-plugin#readme",
-      "repository": {
-        "url": "https://github.com/QcWyGm/dsh-config-sync-plugin"
-      },
-      "versions": [
-        {
-          "version": "0.4.73",
-          "publishTimestamp": "2026-12-15T06:56:58.472Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.73/dsh-config-sync-plugin-0.4.73.tgz",
-            "commit": "4b7a55626550d0c2dbbb1dcf98cac346ce9e6a5c"
-          }
-        },
-        {
-          "version": "0.4.72",
-          "publishTimestamp": "2026-12-14T15:37:48.491Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.72/dsh-config-sync-plugin-0.4.72.tgz",
-            "commit": "8dd609fcdf53c04b09231e0e8c17cbe1517229da"
-          }
-        },
-        {
-          "version": "0.4.71",
-          "publishTimestamp": "2026-12-14T13:49:13.466Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.71/dsh-config-sync-plugin-0.4.71.tgz",
-            "commit": "1b3b323d213e78e8dba53ca09452167d0daacb51"
-          }
-        },
-        {
-          "version": "0.4.70",
-          "publishTimestamp": "2026-12-14T09:54:01.640Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.70/dsh-config-sync-plugin-0.4.70.tgz",
-            "commit": "83eb439376c6ea9acb32505f0bfb3ab89a9fadd5"
-          }
-        },
-        {
-          "version": "0.4.69",
-          "publishTimestamp": "2026-12-14T09:03:01.434Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.69/dsh-config-sync-plugin-0.4.69.tgz",
-            "commit": "4a7d5fc40a1594119fba4654520824fcf1273026"
-          }
-        },
-        {
-          "version": "0.4.68",
-          "publishTimestamp": "2026-12-12T07:36:22.692Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.68/dsh-config-sync-plugin-0.4.68.tgz",
-            "commit": "cc1e8ff276e2e0f5d3b1522874d64bd04ee3b210"
-          }
-        },
-        {
-          "version": "0.4.67",
-          "publishTimestamp": "2026-12-12T04:55:42.561Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.67/dsh-config-sync-plugin-0.4.67.tgz",
-            "commit": "9f46967904bb5154b7ed7ba4809bc53b0682553d"
-          }
-        },
-        {
-          "version": "0.4.66",
-          "publishTimestamp": "2026-12-12T03:27:57.949Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.66/dsh-config-sync-plugin-0.4.66.tgz",
-            "commit": "2d7ec1f5d64ee9b60d93836c9575fb56b1fd0787"
-          }
-        },
-        {
-          "version": "0.4.65",
-          "publishTimestamp": "2026-12-11T10:05:56.785Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.65/dsh-config-sync-plugin-0.4.65.tgz",
-            "commit": "1d16b38a8495d1e5aa21bd45927d47ec90783240"
-          }
-        },
-        {
-          "version": "0.4.64",
-          "publishTimestamp": "2026-12-11T07:57:59.746Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.64/dsh-config-sync-plugin-0.4.64.tgz",
-            "commit": "9e24fc4c9c2dd43318818b6e3d11937ee829ca72"
-          }
-        },
-        {
-          "version": "0.4.63",
-          "publishTimestamp": "2026-12-11T06:27:54.416Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.63/dsh-config-sync-plugin-0.4.63.tgz",
-            "commit": "4af2e51eeb075cddd068fadde106d6ad0b35374f"
-          }
-        },
-        {
-          "version": "0.4.62",
-          "publishTimestamp": "2026-12-09T08:37:07.071Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.62/dsh-config-sync-plugin-0.4.62.tgz",
-            "commit": "e2f64ed691435fe66dbfb8b94668e909d41eb17e"
-          }
-        },
-        {
-          "version": "0.4.61",
-          "publishTimestamp": "2026-12-09T07:07:31.717Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.61/dsh-config-sync-plugin-0.4.61.tgz",
-            "commit": "e745e2c16baac6b3c44e8a47c7dd95e51e4b3ad0"
-          }
-        },
-        {
-          "version": "0.4.60",
-          "publishTimestamp": "2026-12-09T03:20:49.143Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.60/dsh-config-sync-plugin-0.4.60.tgz",
-            "commit": "2ab9b21d9628a53425de7d78303af05298cf359a"
-          }
-        },
-        {
-          "version": "0.4.59",
-          "publishTimestamp": "2026-12-05T05:21:32.910Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.59/dsh-config-sync-plugin-0.4.59.tgz",
-            "commit": "d3ce5216906eab4f68c4bf1aa48e887b94080403"
-          }
-        },
-        {
-          "version": "0.4.58",
-          "publishTimestamp": "2026-12-05T04:45:18.535Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.58/dsh-config-sync-plugin-0.4.58.tgz",
-            "commit": "705182dd5f6c12f004b6106545143b1fcc626c60"
-          }
-        },
-        {
-          "version": "0.4.57",
-          "publishTimestamp": "2026-12-05T03:34:50.385Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.57/dsh-config-sync-plugin-0.4.57.tgz",
-            "commit": "e0f849bce528c463f15f165cb7ec17acf47a8f42"
-          }
-        },
-        {
-          "version": "0.4.56",
-          "publishTimestamp": "2026-12-04T20:10:06.498Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.56/dsh-config-sync-plugin-0.4.56.tgz",
-            "commit": "ffcfaea0733429f4714458bcf3fa56df16ca057f"
-          }
-        },
-        {
-          "version": "0.4.55",
-          "publishTimestamp": "2026-12-04T18:20:55.171Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.55/dsh-config-sync-plugin-0.4.55.tgz",
-            "commit": "20ceeaf5822497951f3289a63e4516374f013c6f"
-          }
-        },
-        {
-          "version": "0.4.54",
-          "publishTimestamp": "2026-12-04T16:32:21.013Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.54/dsh-config-sync-plugin-0.4.54.tgz",
-            "commit": "4f6879ba9f41925c61d7f8c01a17e5ab5098d4ae"
-          }
-        },
-        {
-          "version": "0.4.53",
-          "publishTimestamp": "2026-12-04T14:53:23.010Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.53/dsh-config-sync-plugin-0.4.53.tgz",
-            "commit": "4140e38abebb55e73f527756c9944b61ec7a8094"
-          }
-        },
-        {
-          "version": "0.4.52",
-          "publishTimestamp": "2026-12-04T09:29:21.036Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.52/dsh-config-sync-plugin-0.4.52.tgz",
-            "commit": "63cf05827ea125958d8b9c8b21d4e3afd436688c"
-          }
-        },
-        {
-          "version": "0.4.51",
-          "publishTimestamp": "2026-12-04T00:54:05.474Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.51/dsh-config-sync-plugin-0.4.51.tgz",
-            "commit": "5dfabbad81214403f3c39a2185b55099d9b99651"
-          }
-        },
-        {
-          "version": "0.4.50",
-          "publishTimestamp": "2026-12-03T07:09:28.978Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.50/dsh-config-sync-plugin-0.4.50.tgz",
-            "commit": "c96321ef83e23f0b9e0030e414bb65a8d346eabf"
-          }
-        },
-        {
-          "version": "0.4.49",
-          "publishTimestamp": "2026-12-02T09:52:56.318Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.49/dsh-config-sync-plugin-0.4.49.tgz",
-            "commit": "df2512ce2f70e7fdeed75b8e6c79f84008bbabbe"
-          }
-        },
-        {
-          "version": "0.4.48",
-          "publishTimestamp": "2026-12-02T09:03:22.746Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.48/dsh-config-sync-plugin-0.4.48.tgz",
-            "commit": "e16816fcf53c69e1f7092a562aaa817b2c02ea5f"
-          }
-        },
-        {
-          "version": "0.4.47",
-          "publishTimestamp": "2026-12-02T08:25:03.852Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.47/dsh-config-sync-plugin-0.4.47.tgz",
-            "commit": "288cf1718b68b314c384a4abe8ff75c90d9625b3"
-          }
-        },
-        {
-          "version": "0.4.46",
-          "publishTimestamp": "2026-12-02T07:14:41.818Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.46/dsh-config-sync-plugin-0.4.46.tgz",
-            "commit": "591997c5383477235ef3a216fd03280438569ae7"
-          }
-        },
-        {
-          "version": "0.4.45",
-          "publishTimestamp": "2026-12-01T15:13:32.322Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.45/dsh-config-sync-plugin-0.4.45.tgz",
-            "commit": "d21caacc624c2f356012aadbea7fbd78383c00c1"
-          }
-        },
-        {
-          "version": "0.4.44",
-          "publishTimestamp": "2026-12-01T14:24:14.886Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.44/dsh-config-sync-plugin-0.4.44.tgz",
-            "commit": "f81d9af6013e034cdb1dea7d33e034769ee3b5c3"
-          }
-        },
-        {
-          "version": "0.4.43",
-          "publishTimestamp": "2026-12-01T14:07:32.178Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.43/dsh-config-sync-plugin-0.4.43.tgz",
-            "commit": "81048a958c73bd55d74f67617ef23f67f80fd3b4"
-          }
-        },
-        {
-          "version": "0.4.42",
-          "publishTimestamp": "2026-12-01T13:02:27.663Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.42/dsh-config-sync-plugin-0.4.42.tgz",
-            "commit": "0c27f7bd0c05dac56c21f4b82a727b915546581b"
-          }
-        },
-        {
-          "version": "0.4.41",
-          "publishTimestamp": "2026-12-01T12:45:20.995Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.41/dsh-config-sync-plugin-0.4.41.tgz",
-            "commit": "8b34f46dd2f147408324b0d90902f28590985ad0"
-          }
-        },
-        {
-          "version": "0.4.40",
-          "publishTimestamp": "2026-12-01T09:53:38.739Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.40/dsh-config-sync-plugin-0.4.40.tgz",
-            "commit": "f7951def23b6f24054b240c7d103955c12a8f151"
-          }
-        },
-        {
-          "version": "0.4.39",
-          "publishTimestamp": "2026-12-01T07:46:56.124Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.39/dsh-config-sync-plugin-0.4.39.tgz",
-            "commit": "9cd58cd368c55cd1982ffdf1778432b1d202395c"
-          }
-        },
-        {
-          "version": "0.4.38",
-          "publishTimestamp": "2026-12-01T06:49:02.319Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.38/dsh-config-sync-plugin-0.4.38.tgz",
-            "commit": "ddc1481390858be0ffebbc3655ba355d832bd65b"
-          }
-        },
-        {
-          "version": "0.4.37",
-          "publishTimestamp": "2026-12-01T06:21:30.941Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.37/dsh-config-sync-plugin-0.4.37.tgz",
-            "commit": "92240ff288f2072831ef34b416bf03d4f335e7fa"
-          }
-        },
-        {
-          "version": "0.4.36",
-          "publishTimestamp": "2026-12-01T05:59:25.062Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.36/dsh-config-sync-plugin-0.4.36.tgz",
-            "commit": "db24100b10a0e71b85b758b34e18e56533f9359c"
-          }
-        },
-        {
-          "version": "0.4.35",
-          "publishTimestamp": "2026-12-01T05:33:14.359Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.35/dsh-config-sync-plugin-0.4.35.tgz",
-            "commit": "8177b37be0be189e651f487f92e524688a6d00e5"
-          }
-        },
-        {
-          "version": "0.4.34",
-          "publishTimestamp": "2026-11-30T13:46:53.857Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.34/dsh-config-sync-plugin-0.4.34.tgz",
-            "commit": "70cb508d71c63b094b5e0f7cd21aa7a3c84f65da"
-          }
-        },
-        {
-          "version": "0.4.33",
-          "publishTimestamp": "2026-11-30T13:11:05.475Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.33/dsh-config-sync-plugin-0.4.33.tgz",
-            "commit": "59f99595ef2493715b6fae8e1c86c6bc319284bb"
-          }
-        },
-        {
-          "version": "0.4.32",
-          "publishTimestamp": "2026-11-30T07:17:00.992Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.32/dsh-config-sync-plugin-0.4.32.tgz",
-            "commit": "710adfbb5c9a315d564133d7b59c6a890e07125f"
-          }
-        },
-        {
-          "version": "0.4.31",
-          "publishTimestamp": "2026-11-30T04:44:15.612Z",
-          "source": {
-            "type": "github",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.31/dsh-config-sync-plugin-0.4.31.tgz",
-            "commit": "5d616944996ef702710c726c9d118d6cc5a360cb"
-          }
-        },
-        {
-          "version": "0.4.30",
-          "publishTimestamp": 1796009352682,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "1f5b4d263cc91e7298574663d368bee8e757cac9"
-          }
-        },
-        {
-          "version": "0.4.29",
-          "publishTimestamp": 1796004729659,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "cde4fcf5a6bc88a393f5d430fa6244a9bbc8f878"
-          }
-        },
-        {
-          "version": "0.4.28",
-          "publishTimestamp": 1796001735907,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "074e0b9add5e9d331279a06017693306fe69ea08"
-          }
-        },
-        {
-          "version": "0.4.27",
-          "publishTimestamp": 1795858885328,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "95f2493d7194fc02e00304230200c2539111be54"
-          }
-        },
-        {
-          "version": "0.4.26",
-          "publishTimestamp": 1795855089438,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "1b4692e1863ff3710f4ed766bcd1cd7650ee7a45"
-          }
-        },
-        {
-          "version": "0.4.25",
-          "publishTimestamp": 1795837049941,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "b21a3b196b75147b601a64bfeaa11cb2cad26aa0"
-          }
-        },
-        {
-          "version": "0.4.24",
-          "publishTimestamp": 1795834896690,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "e19827fb48bd6bc05ea307a0e5787d450fdcf9fd"
-          }
-        },
-        {
-          "version": "0.4.23",
-          "publishTimestamp": 1795801905031,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "90f0de6cf091e6e5da9e01600e2a368d1b544247"
-          }
-        },
-        {
-          "version": "0.4.22",
-          "publishTimestamp": 1795796201407,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "d93ec1bb7e3f42fe0377a37da6202a90e69007c3"
-          }
-        },
-        {
-          "version": "0.4.19",
-          "publishTimestamp": 1795781248069,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "3543d95394010a2e56ef12b2fd815c61404f0b37"
-          }
-        },
-        {
-          "version": "0.4.18",
-          "publishTimestamp": 1795778929744,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "1c56bd33c93164e0c4ae17cac91cff6b4ea4064a"
-          }
-        },
-        {
-          "version": "0.4.17",
-          "publishTimestamp": 1795746170159,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "57d84c62789ed7599596b47c1b55c729b9d0e0b1"
-          }
-        },
-        {
-          "version": "0.4.16",
-          "publishTimestamp": 1795694273609,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "6e14918694532ee3000dfdee78e9d030c0a94020"
-          }
-        },
-        {
-          "version": "0.4.15",
-          "publishTimestamp": 1795687792106,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "952c3e04c55564ea5506f8ec50b0d6ff6b4f30d1"
-          }
-        },
-        {
-          "version": "0.4.14",
-          "publishTimestamp": 1795683171341,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "5364c5ec74ae13c4209dc8db396c3282afbf624e"
-          }
-        },
-        {
-          "version": "0.4.13",
-          "publishTimestamp": 1795675998395,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "bcd2530dcc9b807a7fea45e8682e666466f5f837"
-          }
-        },
-        {
-          "version": "0.4.12",
-          "publishTimestamp": 1795670039971,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "7848ffa458caede053ce3d06ce4cec5e398068c1"
-          }
-        },
-        {
-          "version": "0.4.11",
-          "publishTimestamp": 1795662909571,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "587d4e4003537ac985550bbf992dbedbfa51b5a2"
-          }
-        },
-        {
-          "version": "0.4.10",
-          "publishTimestamp": 1795620715808,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "ebc3ce4e1ac4052b5c9968369a721d71e49ed284"
-          }
-        },
-        {
-          "version": "0.4.09",
-          "publishTimestamp": 1795615789620,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "8707aa8ecd4849cdf3619039ca8ecb99f45f6db3"
-          },
-          "npmVersion": "0.4.9"
-        },
-        {
-          "version": "0.4.08",
-          "publishTimestamp": 1795609160538,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "fee2cb0e6d266113256fbd7a956c4510ea066b3b"
-          },
-          "npmVersion": "0.4.8"
-        },
-        {
-          "version": "0.4.07",
-          "publishTimestamp": 1795607764368,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "5a74c2e0319501265b325a890075188499b40ead"
-          },
-          "npmVersion": "0.4.7"
-        },
-        {
-          "version": "0.4.06",
-          "publishTimestamp": 1795601043058,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "517cca86cab89052d59be890f155eb993faa0a91"
-          },
-          "npmVersion": "0.4.6"
-        },
-        {
-          "version": "0.4.05",
-          "publishTimestamp": 1795592515739,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "0f7671394d2a14cb7adaf2f49c46cb4b6ffe8972"
-          },
-          "npmVersion": "0.4.5"
-        },
-        {
-          "version": "0.4.04",
-          "publishTimestamp": 1795578100104,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "716dd7d69463f1ff55078afb726851a0e18a0ef6"
-          },
-          "npmVersion": "0.4.4"
-        },
-        {
-          "version": "0.4.03",
-          "publishTimestamp": 1795577148784,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "6da51b85f2f442cb1fab785aba04d8402e203c60"
-          },
-          "npmVersion": "0.4.3"
-        },
-        {
-          "version": "0.4.02",
-          "publishTimestamp": 1795575938320,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "666ad9d875e026d04b9da31f2a4e43777142f08e"
-          },
-          "npmVersion": "0.4.2"
-        },
-        {
-          "version": "0.4.01",
-          "publishTimestamp": 1795575274252,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f6b60c28e3e7ad47dfeaeb7cf2a91dcabf1d1b67"
-          },
-          "npmVersion": "0.4.1"
-        },
-        {
-          "version": "0.3.99",
-          "publishTimestamp": 1795572503438,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "cb5f21c248f2e9769309b0655da6fa9ca86cbe91"
-          }
-        },
-        {
-          "version": "0.3.98",
-          "publishTimestamp": 1795570082703,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "588b0cb895cf6ce8b844898e60209592ee3fe57d"
-          }
-        },
-        {
-          "version": "0.3.97",
-          "publishTimestamp": 1795536871488,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "26a87c3eda42901769814c7d03de01e2a98bcc29"
-          }
-        },
-        {
-          "version": "0.3.96",
-          "publishTimestamp": 1795535959682,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "622ca7c0889c0ab163b884b142f5b65c1bbb2865"
-          }
-        },
-        {
-          "version": "0.3.95",
-          "publishTimestamp": 1795534988739,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "2969c6806dbcf86efb2a9d0315f5ac119662311a"
-          }
-        },
-        {
-          "version": "0.3.94",
-          "publishTimestamp": 1795533984546,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "7957a1885f4cdf2c8d1ef5a4d6ec42fc61e0d6df"
-          }
-        },
-        {
-          "version": "0.3.93",
-          "publishTimestamp": 1795532857061,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "e77a25d36aa7893e5532be9c89f90540af2f7aec"
-          }
-        },
-        {
-          "version": "0.3.92",
-          "publishTimestamp": 1795526592831,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "2c899ddfa3ceae027ead7508ef890231e03fae38"
-          }
-        },
-        {
-          "version": "0.3.91",
-          "publishTimestamp": 1795524982759,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "ac21fd0be0e7980e191c58b1269236ff300c7c2b"
-          }
-        },
-        {
-          "version": "0.3.90",
-          "publishTimestamp": 1795521672172,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "58862c19eca438de286eb04ee515f2d7dc82e221"
-          }
-        },
-        {
-          "version": "0.3.89",
-          "publishTimestamp": 1795492811283,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "9d2b7f3e0a2bc2d3b91c42d285a79c1a7823cb50"
-          }
-        },
-        {
-          "version": "0.3.88",
-          "publishTimestamp": 1795492101387,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "77634557c8eee5d0f41d967f9f0d23c4c4d5bc75"
-          }
-        },
-        {
-          "version": "0.3.87",
-          "publishTimestamp": 1795491741398,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "369d410687902fb162c4509d99436f068fee768b"
-          }
-        },
-        {
-          "version": "0.3.86",
-          "publishTimestamp": 1795448000000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "fccb8065bf0a857268d55e2bce0426a4bd08aa48"
-          }
-        },
-        {
-          "version": "0.3.85",
-          "publishTimestamp": 1795447800000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "2e5b1c9e672908ed2e89d0cf512d26236230ec9f"
-          }
-        },
-        {
-          "version": "0.3.84",
-          "publishTimestamp": 1795446000000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "fb66d3244bf10b1c77676647410e0b0de65635c5"
-          }
-        },
-        {
-          "version": "0.3.83",
-          "publishTimestamp": 1795442400000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "36707ece1f083fe5c06d36fc4c20d7db339969b3"
-          }
-        },
-        {
-          "version": "0.3.82",
-          "publishTimestamp": 1795436445000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "5e4b2cd014bbd2c437b29585f4aafe85bb7a68ec"
-          }
-        },
-        {
-          "version": "0.3.81",
-          "publishTimestamp": 1795418823685,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f1888d4cf5d6e83a81f899a85419e005e8dd0cd5"
-          }
-        },
-        {
-          "version": "0.3.80",
-          "publishTimestamp": 1795415921600,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "8b5968bc9a500b0365fbdf92a1c6d9a8f65753b5"
-          }
-        },
-        {
-          "version": "0.3.79",
-          "publishTimestamp": 1795203648696,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "6fb833b7e5858b67094b793bb0b543067df25c48"
-          }
-        },
-        {
-          "version": "0.3.78",
-          "publishTimestamp": 1795200782032,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "e8f04a3a89724c7df85d37d37992a2df6b1a4c14"
-          }
-        },
-        {
-          "version": "0.3.77",
-          "publishTimestamp": 1795197977482,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "0b5d56d1c1038e11d6ac85b31706901600f05d89"
-          }
-        },
-        {
-          "version": "0.3.76",
-          "publishTimestamp": 1795194359208,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "a52c93f6949f7de66f2b04c7c0f2b55f214af00a"
-          }
-        },
-        {
-          "version": "0.3.75",
-          "publishTimestamp": 1795186459969,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f10926733e467ff45fae6ce2eed11e83ee6bc560"
-          }
-        },
-        {
-          "version": "0.3.74",
-          "publishTimestamp": 1795186459969,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "8796caa9086df5c27b2633b00054391ddf971020"
-          }
-        },
-        {
-          "version": "0.3.73",
-          "publishTimestamp": 1795185483553,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "cd5d03f3731ae648913c105ef22eca92201d7cfc"
-          }
-        },
-        {
-          "version": "0.3.72",
-          "publishTimestamp": 1795176304730,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "ce02df89b8321bfe600c3c2892d726b31fd0299c"
-          }
-        },
-        {
-          "version": "0.3.70",
-          "publishTimestamp": 1795104556886,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "626b6c22a2d3a11416df6f32df1686ca7537a3b8"
-          }
-        },
-        {
-          "version": "0.3.69",
-          "publishTimestamp": 1795101952000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "c091e9e0a15e27a3361a073ac8cca7ce82140d2a"
-          }
-        },
-        {
-          "version": "0.3.68",
-          "publishTimestamp": 1795096505000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "dfdf1560ef92c1e9d25576f0237ebd4e463b64db"
-          }
-        },
-        {
-          "version": "0.3.67",
-          "publishTimestamp": 1795094973000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "1af15249ad78b2186fa91c155c068d167c36d41f"
-          }
-        },
-        {
-          "version": "0.3.66",
-          "publishTimestamp": 1795091254000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "b13f2f7b44dafac48845d36863f5bc234ed0e730"
-          }
-        },
-        {
-          "version": "0.3.65",
-          "publishTimestamp": 1795017142000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "e19317c69f097f250fba228ea00289abaad75d32"
-          }
-        },
-        {
-          "version": "0.3.64",
-          "publishTimestamp": 1795012301000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "aa3d3872bf75e96f9379a69d905ab0c4d2fe0556"
-          }
-        },
-        {
-          "version": "0.3.63",
-          "publishTimestamp": 1795009233000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "6d4976cf387a50dede0f2868db3cef6f28c0bace"
-          }
-        },
-        {
-          "version": "0.3.62",
-          "publishTimestamp": 1795006149000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "d3f1e1894c020a7303ea74efe4d060f31ab25c6a"
-          }
-        },
-        {
-          "version": "0.3.61",
-          "publishTimestamp": 1794918180000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "8f078742fe79659b2e838ee0f7a79af33d8bebcd"
-          }
-        },
-        {
-          "version": "0.3.60",
-          "publishTimestamp": 1794852193000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "28fc40dc2b5b422ac6217e65ce683e0408478858"
-          }
-        },
-        {
-          "version": "0.3.59",
-          "publishTimestamp": 1794842058000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "6858d897ed51ed546749dc9fe4bb443506daceea"
-          }
-        },
-        {
-          "version": "0.3.58",
-          "publishTimestamp": 1794836713000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "a112dfe03329f74a244de609ccd257eb846638e3"
-          }
-        },
-        {
-          "version": "0.3.56",
-          "publishTimestamp": 1794828380000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "cfa11600948a2d4670ccef355483a0c484824339"
-          }
-        },
-        {
-          "version": "0.3.55",
-          "publishTimestamp": 1794745575000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "dcb5de6621e70d59a3b586167b25822f0f4c2125"
-          }
-        },
-        {
-          "version": "0.3.54",
-          "publishTimestamp": 1794686763000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "dfe759cf16ac98a3b6d7a087e4281a88aafc9e37"
-          }
-        },
-        {
-          "version": "0.3.53",
-          "publishTimestamp": 1794681534000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "232667ddc35661d860cf16f5be0e8584506f4d22"
-          }
-        },
-        {
-          "version": "0.3.52",
-          "publishTimestamp": 1794681043000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "a54021c2e2327a8d83ab705bb8be202e03367cb3"
-          }
-        },
-        {
-          "version": "0.3.51",
-          "publishTimestamp": 1794680106000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "daf750fc63781ec7152be8de2d22516e498bced2"
-          }
-        },
-        {
-          "version": "0.3.50",
-          "publishTimestamp": 1794677365000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "b656ece983c16912353f28c00ec32186450a0423"
-          }
-        },
-        {
-          "version": "0.3.49",
-          "publishTimestamp": 1794671288000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "1abf25209013e845ce83d6951863a48b7a0afc22"
-          }
-        },
-        {
-          "version": "0.3.48",
-          "publishTimestamp": 1794668425000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "d629133d4810868e7bae4fe6d476a990a7d0b6b5"
-          }
-        },
-        {
-          "version": "0.3.47",
-          "publishTimestamp": 1794655851000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "32bf65c858bb9feeb2eb874247f7998c0dcd6b97"
-          }
-        },
-        {
-          "version": "0.3.46",
-          "publishTimestamp": 1794631761000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "23a2a180433707f6046ebfe0e833a250e540df0b"
-          }
-        },
-        {
-          "version": "0.3.45",
-          "publishTimestamp": 1794628521000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "2fd0a33e182d63cf339d88e28fcc1a9389273bc2"
-          }
-        },
-        {
-          "version": "0.3.44",
-          "publishTimestamp": 1794600924000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "6bf956caf4c98a620bcccdb4cdadbc298e6404aa"
-          }
-        },
-        {
-          "version": "0.3.43",
-          "publishTimestamp": 1794595889000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "0d1e0a8c6990fc0f191a3fa9865c88f9f6d095e2"
-          }
-        },
-        {
-          "version": "0.3.42",
-          "publishTimestamp": 1794594457000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "a6559224608ff3d7a0022e59bf14491231558be1"
-          }
-        },
-        {
-          "version": "0.3.41",
-          "publishTimestamp": 1794592993000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "d6fa57520ef1b369fac3d1e57a57fd3e3ff166b7"
-          }
-        },
-        {
-          "version": "0.3.38",
-          "publishTimestamp": 1794591044000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "ea0806b5005c3367445d1a4a37249aa66d1afa88"
-          }
-        },
-        {
-          "version": "0.3.37",
-          "publishTimestamp": 1794590469000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "a6d002b1cb425caa786612cd65268de0ba5e6cb2"
-          }
-        },
-        {
-          "version": "0.3.36",
-          "publishTimestamp": 1794589205000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "3792c23ab657c36248842b507867aafe209bbb8a"
-          }
-        },
-        {
-          "version": "0.3.35",
-          "publishTimestamp": 1794675000000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "8ac85b52c48a9960ec266a36346c15bde233fa80"
-          }
-        },
-        {
-          "version": "0.3.34",
-          "publishTimestamp": 1794584100000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "2959b0a40fd0a1d9dc09f931d094cd8a554b5712"
-          }
-        },
-        {
-          "version": "0.3.33",
-          "publishTimestamp": 1794584100000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "fdccb4758483a9c1c2783e008a29cd0a7defd817"
-          }
-        },
-        {
-          "version": "0.3.32",
-          "publishTimestamp": 1794583500000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f3634549523af3e170d625bf007b91c1a3d9a326"
-          }
-        },
-        {
-          "version": "0.3.31",
-          "publishTimestamp": 1794582600000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "eb05c3c77a24876a79069105b95d60e443ab9d98"
-          }
-        },
-        {
-          "version": "0.3.30",
-          "publishTimestamp": 1794581520000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f6f56683bc2c092aca9d69bdd5560dc3ad8e5d2a"
-          }
-        },
-        {
-          "version": "0.3.29",
-          "publishTimestamp": 1794579922000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "047df6218b1b4e23cd465bf92322d2a86a83f9f9"
-          }
-        },
-        {
-          "version": "0.3.28",
-          "publishTimestamp": 1794540554000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "164b533de40eeb71579c36c1957804f898279a74"
-          }
-        },
-        {
-          "version": "0.3.27",
-          "publishTimestamp": 1794538977000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "31de2fc2d7ecc0308910efa2598646a379024cc2"
-          }
-        },
-        {
-          "version": "0.3.26",
-          "publishTimestamp": 1794499109000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "7eaa2a369fae6c1c0c11f60034dea772c3a1f35d"
-          }
-        },
-        {
-          "version": "0.3.25",
-          "publishTimestamp": 1794497666000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "20aa3671d0f01d82f5c5c805cfa23e8d0536d2df"
-          }
-        },
-        {
-          "version": "0.3.24",
-          "publishTimestamp": 1794494566000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "201da72e66d771458e3f954f9f751d6cb06f2f34"
-          }
-        },
-        {
-          "version": "0.3.23",
-          "publishTimestamp": 1794491867000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f08c79f43c2e73e98cdfddde893311c5a18f0281"
-          }
-        },
-        {
-          "version": "0.3.22",
-          "publishTimestamp": 1794490814000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "741ad9acf2e27e3d99f5f49d01478ac2c924f2fb"
-          }
-        },
-        {
-          "version": "0.3.21",
-          "publishTimestamp": 1794489014000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "741ad9acf2e27e3d99f5f49d01478ac2c924f2fb"
-          }
-        },
-        {
-          "version": "0.3.20",
-          "publishTimestamp": 1794489194000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "7dfefb46350bd2361bb57ede74ca4263ea8f0fe5"
-          }
-        },
-        {
-          "version": "0.3.18",
-          "publishTimestamp": 1794488206000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "95f093d3404cc09c9379e82eb08ee96b0ee03d0e"
-          }
-        },
-        {
-          "version": "0.3.16",
-          "publishTimestamp": 1794468951000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "18a1b0e975f47a212d16f2be3af37dfb03dcd2e7"
-          }
-        },
-        {
-          "version": "0.3.15",
-          "publishTimestamp": 1794468634000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "0305261d1f0105cc02497729f786832d9d884af4"
-          }
-        },
-        {
-          "version": "0.3.14",
-          "publishTimestamp": 1794464479000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "d7e141a46cd34a40862a07eebd53051d432b34b0"
-          }
-        },
-        {
-          "version": "0.3.13",
-          "publishTimestamp": 1794463017000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "26b4951873e3997abc2f6341fd06ff2ff9dbf3eb"
-          }
-        },
-        {
-          "version": "0.3.12",
-          "publishTimestamp": 1794462261000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "983ba0f171fee5e11efe9cea913132ef1ceffd18"
-          }
-        },
-        {
-          "version": "0.3.11",
-          "publishTimestamp": 1794462157000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "8f66f9bf0e6c1b3c84cccbcb1e079c1a320803db"
-          }
-        },
-        {
-          "version": "0.3.10",
-          "publishTimestamp": 1794461812000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "186983e166e6642aa97823269e97fcd9418b440f"
-          }
-        },
-        {
-          "version": "0.3.9",
-          "publishTimestamp": 1794458803000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f7a04c462a459c0517c0475c66101ae784fa6c3d"
-          }
-        },
-        {
-          "version": "0.3.8",
-          "publishTimestamp": 1794457414000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "a5ffe89f1c635c67ff4a46dde7387e88b00beff3"
-          }
-        },
-        {
-          "version": "0.3.7",
-          "publishTimestamp": 1794455934000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "9d050e78edc84b7e837df88a65fdada0f21a1bbf"
-          }
-        },
-        {
-          "version": "0.3.6",
-          "publishTimestamp": 1794452903000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "70ffa0114b287b2a1fb45244bd18f0c904a40dbd"
-          }
-        },
-        {
-          "version": "0.3.5",
-          "publishTimestamp": 1794452445000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "45cce666a079d9feb864bf3640ec9f501f2d9e74"
-          }
-        },
-        {
-          "version": "0.3.4",
-          "publishTimestamp": 1794450483000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "7cec96d22a50b8ade68b50cab17e7613f1c91c17"
-          }
-        },
-        {
-          "version": "0.3.3",
-          "publishTimestamp": 1794448847000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "fd3648f40fe660febe6dc47c98b6e877280b1ad4"
-          }
-        },
-        {
-          "version": "0.3.2",
-          "publishTimestamp": 1794448227000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "d0167bfd752553fa178206b05662da2a1caefc48"
-          }
-        },
-        {
-          "version": "0.3.1",
-          "publishTimestamp": 1794585600000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "0cd114c569c942cb534b220c1f077474a99b65bb"
-          }
-        },
-        {
-          "version": "0.3.0",
-          "publishTimestamp": 1794499200000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "53a21a97d5d138c6b3bc2e7f20a57a2b27d7853c"
-          }
-        },
-        {
-          "version": "0.2.9",
-          "publishTimestamp": 1794412800000,
-          "source": {
-            "type": "git",
-            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin",
-            "commit": "f2fd2f41f8e2a613b6bf88ed4e98477297f2781b"
-          }
-        }
-      ]
-    }
-  ]
+    "format":  1,
+    "title":  {
+                  "en":  "QcWyGm plugins",
+                  "zh":  "QcWyGm 插件"
+              },
+    "description":  {
+                        "en":  "DSH plugins by QcWyGm.",
+                        "zh":  "QcWyGm 的 DSH 插件。"
+                    },
+    "plugins":  [
+                    {
+                        "name":  "dsh-config-sync-plugin",
+                        "title":  {
+                                      "en":  "Config Sync",
+                                      "zh":  "配置同步"
+                                  },
+                        "description":  {
+                                            "zh":  "多机 DSH 配置同步：本机与云端仓库的差异一目了然——改了哪些文件、提交领先还是落后、哪些会话和技能还没同步，一键生成退出后执行的推送、拉取、还原脚本。拉取被本地改动挡住时两侧都留底、逐项选保留哪边；每次应用前自动备份，配置快照、插件备份、会话备份都能一键还原，装坏的插件也能整份回滚。仅限 Windows（脚本为 PowerShell）。",
+                                            "en":  "Multi-machine DSH config sync: see exactly how this machine differs from the cloud config repo — changed files, commits ahead or behind, sessions and skills not synced yet — then generate the push, pull and restore scripts that run after the client exits. A blocked pull keeps both sides and lets you pick file by file; every apply snapshots the profile first, and config snapshots, plugin backups and session backups all restore in one click, including rolling back a broken plugin install. Windows only (the scripts are PowerShell)."
+                                        },
+                        "icon":  "https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/docs/panel.png",
+                        "author":  "QcWyGm",
+                        "homepage":  "https://github.com/QcWyGm/dsh-config-sync-plugin#readme",
+                        "repository":  {
+                                           "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin"
+                                       },
+                        "versions":  [
+                                         {
+                                             "version":  "0.4.84",
+                                             "publishTimestamp":  "2026-12-17T11:04:29.000Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.84/dsh-config-sync-plugin-0.4.84.tgz",
+                                                            "commit":  "227f088dfc6e00504599d73ffcc7c1f2c3fd572d"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.83",
+                                             "publishTimestamp":  "2026-12-17T09:01:04.326Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.83/dsh-config-sync-plugin-0.4.83.tgz",
+                                                            "commit":  "eabcca696ea2eb2fae6a7c45329f29910d179067"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.82",
+                                             "publishTimestamp":  "2026-12-17T05:41:56.019Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.82/dsh-config-sync-plugin-0.4.82.tgz",
+                                                            "commit":  "5fd41bc70a440ec003c1488f09c9d9b50672fb7b"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.81",
+                                             "publishTimestamp":  "2026-12-16T17:51:56.142Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.81/dsh-config-sync-plugin-0.4.81.tgz",
+                                                            "commit":  "256cdfad4af9289b8a94a9bf8c75b873533a4e8b"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.80",
+                                             "publishTimestamp":  "2026-12-16T17:01:35.599Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.80/dsh-config-sync-plugin-0.4.80.tgz",
+                                                            "commit":  "fddb354b5043e7d9004cfd65ed2f673d6aa816ae"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.79",
+                                             "publishTimestamp":  "2026-12-16T13:03:37.225Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.79/dsh-config-sync-plugin-0.4.79.tgz",
+                                                            "commit":  "432ce8cfcba45ac6b27655c227f912d29a2fdae2"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.78",
+                                             "publishTimestamp":  "2026-12-16T12:26:11.784Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.78/dsh-config-sync-plugin-0.4.78.tgz",
+                                                            "commit":  "cda682430a325628dde651adb489d2a649938e25"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.77",
+                                             "publishTimestamp":  "2026-12-16T11:43:44.628Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.77/dsh-config-sync-plugin-0.4.77.tgz",
+                                                            "commit":  "af36f7b6b3b5862c67da763d7db6d7a7d39bceba"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.76",
+                                             "publishTimestamp":  "2026-12-15T15:22:39.216Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.76/dsh-config-sync-plugin-0.4.76.tgz",
+                                                            "commit":  "905ef2bf85eba8712c55f6e796dce4497764fd4d"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.75",
+                                             "publishTimestamp":  "2026-12-15T14:40:06.461Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.75/dsh-config-sync-plugin-0.4.75.tgz",
+                                                            "commit":  "ef84f5af75aa680b8efdb792080e8b9cd6ee59d5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.74",
+                                             "publishTimestamp":  "2026-12-15T13:16:37.143Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.74/dsh-config-sync-plugin-0.4.74.tgz",
+                                                            "commit":  "f1e8b97ba6d84190bfe2a2c74c0f9127335596cf"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.73",
+                                             "publishTimestamp":  "2026-12-15T06:56:58.472Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.73/dsh-config-sync-plugin-0.4.73.tgz",
+                                                            "commit":  "4b7a55626550d0c2dbbb1dcf98cac346ce9e6a5c"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.72",
+                                             "publishTimestamp":  "2026-12-14T15:37:48.491Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.72/dsh-config-sync-plugin-0.4.72.tgz",
+                                                            "commit":  "8dd609fcdf53c04b09231e0e8c17cbe1517229da"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.71",
+                                             "publishTimestamp":  "2026-12-14T13:49:13.466Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.71/dsh-config-sync-plugin-0.4.71.tgz",
+                                                            "commit":  "1b3b323d213e78e8dba53ca09452167d0daacb51"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.70",
+                                             "publishTimestamp":  "2026-12-14T09:54:01.640Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.70/dsh-config-sync-plugin-0.4.70.tgz",
+                                                            "commit":  "83eb439376c6ea9acb32505f0bfb3ab89a9fadd5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.69",
+                                             "publishTimestamp":  "2026-12-14T09:03:01.434Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.69/dsh-config-sync-plugin-0.4.69.tgz",
+                                                            "commit":  "4a7d5fc40a1594119fba4654520824fcf1273026"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.68",
+                                             "publishTimestamp":  "2026-12-12T07:36:22.692Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.68/dsh-config-sync-plugin-0.4.68.tgz",
+                                                            "commit":  "cc1e8ff276e2e0f5d3b1522874d64bd04ee3b210"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.67",
+                                             "publishTimestamp":  "2026-12-12T04:55:42.561Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.67/dsh-config-sync-plugin-0.4.67.tgz",
+                                                            "commit":  "9f46967904bb5154b7ed7ba4809bc53b0682553d"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.66",
+                                             "publishTimestamp":  "2026-12-12T03:27:57.949Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.66/dsh-config-sync-plugin-0.4.66.tgz",
+                                                            "commit":  "2d7ec1f5d64ee9b60d93836c9575fb56b1fd0787"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.65",
+                                             "publishTimestamp":  "2026-12-11T10:05:56.785Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.65/dsh-config-sync-plugin-0.4.65.tgz",
+                                                            "commit":  "1d16b38a8495d1e5aa21bd45927d47ec90783240"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.64",
+                                             "publishTimestamp":  "2026-12-11T07:57:59.746Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.64/dsh-config-sync-plugin-0.4.64.tgz",
+                                                            "commit":  "9e24fc4c9c2dd43318818b6e3d11937ee829ca72"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.63",
+                                             "publishTimestamp":  "2026-12-11T06:27:54.416Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.63/dsh-config-sync-plugin-0.4.63.tgz",
+                                                            "commit":  "4af2e51eeb075cddd068fadde106d6ad0b35374f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.62",
+                                             "publishTimestamp":  "2026-12-09T08:37:07.071Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.62/dsh-config-sync-plugin-0.4.62.tgz",
+                                                            "commit":  "e2f64ed691435fe66dbfb8b94668e909d41eb17e"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.61",
+                                             "publishTimestamp":  "2026-12-09T07:07:31.717Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.61/dsh-config-sync-plugin-0.4.61.tgz",
+                                                            "commit":  "e745e2c16baac6b3c44e8a47c7dd95e51e4b3ad0"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.60",
+                                             "publishTimestamp":  "2026-12-09T03:20:49.143Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.60/dsh-config-sync-plugin-0.4.60.tgz",
+                                                            "commit":  "2ab9b21d9628a53425de7d78303af05298cf359a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.59",
+                                             "publishTimestamp":  "2026-12-05T05:21:32.910Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.59/dsh-config-sync-plugin-0.4.59.tgz",
+                                                            "commit":  "d3ce5216906eab4f68c4bf1aa48e887b94080403"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.58",
+                                             "publishTimestamp":  "2026-12-05T04:45:18.535Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.58/dsh-config-sync-plugin-0.4.58.tgz",
+                                                            "commit":  "705182dd5f6c12f004b6106545143b1fcc626c60"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.57",
+                                             "publishTimestamp":  "2026-12-05T03:34:50.385Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.57/dsh-config-sync-plugin-0.4.57.tgz",
+                                                            "commit":  "e0f849bce528c463f15f165cb7ec17acf47a8f42"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.56",
+                                             "publishTimestamp":  "2026-12-04T20:10:06.498Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.56/dsh-config-sync-plugin-0.4.56.tgz",
+                                                            "commit":  "ffcfaea0733429f4714458bcf3fa56df16ca057f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.55",
+                                             "publishTimestamp":  "2026-12-04T18:20:55.171Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.55/dsh-config-sync-plugin-0.4.55.tgz",
+                                                            "commit":  "20ceeaf5822497951f3289a63e4516374f013c6f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.54",
+                                             "publishTimestamp":  "2026-12-04T16:32:21.013Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.54/dsh-config-sync-plugin-0.4.54.tgz",
+                                                            "commit":  "4f6879ba9f41925c61d7f8c01a17e5ab5098d4ae"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.53",
+                                             "publishTimestamp":  "2026-12-04T14:53:23.010Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.53/dsh-config-sync-plugin-0.4.53.tgz",
+                                                            "commit":  "4140e38abebb55e73f527756c9944b61ec7a8094"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.52",
+                                             "publishTimestamp":  "2026-12-04T09:29:21.036Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.52/dsh-config-sync-plugin-0.4.52.tgz",
+                                                            "commit":  "63cf05827ea125958d8b9c8b21d4e3afd436688c"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.51",
+                                             "publishTimestamp":  "2026-12-04T00:54:05.474Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.51/dsh-config-sync-plugin-0.4.51.tgz",
+                                                            "commit":  "5dfabbad81214403f3c39a2185b55099d9b99651"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.50",
+                                             "publishTimestamp":  "2026-12-03T07:09:28.978Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.50/dsh-config-sync-plugin-0.4.50.tgz",
+                                                            "commit":  "c96321ef83e23f0b9e0030e414bb65a8d346eabf"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.49",
+                                             "publishTimestamp":  "2026-12-02T09:52:56.318Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.49/dsh-config-sync-plugin-0.4.49.tgz",
+                                                            "commit":  "df2512ce2f70e7fdeed75b8e6c79f84008bbabbe"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.48",
+                                             "publishTimestamp":  "2026-12-02T09:03:22.746Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.48/dsh-config-sync-plugin-0.4.48.tgz",
+                                                            "commit":  "e16816fcf53c69e1f7092a562aaa817b2c02ea5f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.47",
+                                             "publishTimestamp":  "2026-12-02T08:25:03.852Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.47/dsh-config-sync-plugin-0.4.47.tgz",
+                                                            "commit":  "288cf1718b68b314c384a4abe8ff75c90d9625b3"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.46",
+                                             "publishTimestamp":  "2026-12-02T07:14:41.818Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.46/dsh-config-sync-plugin-0.4.46.tgz",
+                                                            "commit":  "591997c5383477235ef3a216fd03280438569ae7"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.45",
+                                             "publishTimestamp":  "2026-12-01T15:13:32.322Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.45/dsh-config-sync-plugin-0.4.45.tgz",
+                                                            "commit":  "d21caacc624c2f356012aadbea7fbd78383c00c1"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.44",
+                                             "publishTimestamp":  "2026-12-01T14:24:14.886Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.44/dsh-config-sync-plugin-0.4.44.tgz",
+                                                            "commit":  "f81d9af6013e034cdb1dea7d33e034769ee3b5c3"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.43",
+                                             "publishTimestamp":  "2026-12-01T14:07:32.178Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.43/dsh-config-sync-plugin-0.4.43.tgz",
+                                                            "commit":  "81048a958c73bd55d74f67617ef23f67f80fd3b4"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.42",
+                                             "publishTimestamp":  "2026-12-01T13:02:27.663Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.42/dsh-config-sync-plugin-0.4.42.tgz",
+                                                            "commit":  "0c27f7bd0c05dac56c21f4b82a727b915546581b"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.41",
+                                             "publishTimestamp":  "2026-12-01T12:45:20.995Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.41/dsh-config-sync-plugin-0.4.41.tgz",
+                                                            "commit":  "8b34f46dd2f147408324b0d90902f28590985ad0"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.40",
+                                             "publishTimestamp":  "2026-12-01T09:53:38.739Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.40/dsh-config-sync-plugin-0.4.40.tgz",
+                                                            "commit":  "f7951def23b6f24054b240c7d103955c12a8f151"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.39",
+                                             "publishTimestamp":  "2026-12-01T07:46:56.124Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.39/dsh-config-sync-plugin-0.4.39.tgz",
+                                                            "commit":  "9cd58cd368c55cd1982ffdf1778432b1d202395c"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.38",
+                                             "publishTimestamp":  "2026-12-01T06:49:02.319Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.38/dsh-config-sync-plugin-0.4.38.tgz",
+                                                            "commit":  "ddc1481390858be0ffebbc3655ba355d832bd65b"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.37",
+                                             "publishTimestamp":  "2026-12-01T06:21:30.941Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.37/dsh-config-sync-plugin-0.4.37.tgz",
+                                                            "commit":  "92240ff288f2072831ef34b416bf03d4f335e7fa"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.36",
+                                             "publishTimestamp":  "2026-12-01T05:59:25.062Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.36/dsh-config-sync-plugin-0.4.36.tgz",
+                                                            "commit":  "db24100b10a0e71b85b758b34e18e56533f9359c"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.35",
+                                             "publishTimestamp":  "2026-12-01T05:33:14.359Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.35/dsh-config-sync-plugin-0.4.35.tgz",
+                                                            "commit":  "8177b37be0be189e651f487f92e524688a6d00e5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.34",
+                                             "publishTimestamp":  "2026-11-30T13:46:53.857Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.34/dsh-config-sync-plugin-0.4.34.tgz",
+                                                            "commit":  "70cb508d71c63b094b5e0f7cd21aa7a3c84f65da"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.33",
+                                             "publishTimestamp":  "2026-11-30T13:11:05.475Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.33/dsh-config-sync-plugin-0.4.33.tgz",
+                                                            "commit":  "59f99595ef2493715b6fae8e1c86c6bc319284bb"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.32",
+                                             "publishTimestamp":  "2026-11-30T07:17:00.992Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.32/dsh-config-sync-plugin-0.4.32.tgz",
+                                                            "commit":  "710adfbb5c9a315d564133d7b59c6a890e07125f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.31",
+                                             "publishTimestamp":  "2026-11-30T04:44:15.612Z",
+                                             "source":  {
+                                                            "type":  "github",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.31/dsh-config-sync-plugin-0.4.31.tgz",
+                                                            "commit":  "5d616944996ef702710c726c9d118d6cc5a360cb"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.30",
+                                             "publishTimestamp":  1796009352682,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "1f5b4d263cc91e7298574663d368bee8e757cac9"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.29",
+                                             "publishTimestamp":  1796004729659,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "cde4fcf5a6bc88a393f5d430fa6244a9bbc8f878"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.28",
+                                             "publishTimestamp":  1796001735907,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "074e0b9add5e9d331279a06017693306fe69ea08"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.27",
+                                             "publishTimestamp":  1795858885328,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "95f2493d7194fc02e00304230200c2539111be54"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.26",
+                                             "publishTimestamp":  1795855089438,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "1b4692e1863ff3710f4ed766bcd1cd7650ee7a45"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.25",
+                                             "publishTimestamp":  1795837049941,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "b21a3b196b75147b601a64bfeaa11cb2cad26aa0"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.24",
+                                             "publishTimestamp":  1795834896690,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "e19827fb48bd6bc05ea307a0e5787d450fdcf9fd"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.23",
+                                             "publishTimestamp":  1795801905031,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "90f0de6cf091e6e5da9e01600e2a368d1b544247"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.22",
+                                             "publishTimestamp":  1795796201407,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "d93ec1bb7e3f42fe0377a37da6202a90e69007c3"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.19",
+                                             "publishTimestamp":  1795781248069,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "3543d95394010a2e56ef12b2fd815c61404f0b37"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.18",
+                                             "publishTimestamp":  1795778929744,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "1c56bd33c93164e0c4ae17cac91cff6b4ea4064a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.17",
+                                             "publishTimestamp":  1795746170159,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "57d84c62789ed7599596b47c1b55c729b9d0e0b1"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.16",
+                                             "publishTimestamp":  1795694273609,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "6e14918694532ee3000dfdee78e9d030c0a94020"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.15",
+                                             "publishTimestamp":  1795687792106,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "952c3e04c55564ea5506f8ec50b0d6ff6b4f30d1"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.14",
+                                             "publishTimestamp":  1795683171341,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "5364c5ec74ae13c4209dc8db396c3282afbf624e"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.13",
+                                             "publishTimestamp":  1795675998395,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "bcd2530dcc9b807a7fea45e8682e666466f5f837"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.12",
+                                             "publishTimestamp":  1795670039971,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "7848ffa458caede053ce3d06ce4cec5e398068c1"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.11",
+                                             "publishTimestamp":  1795662909571,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "587d4e4003537ac985550bbf992dbedbfa51b5a2"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.10",
+                                             "publishTimestamp":  1795620715808,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "ebc3ce4e1ac4052b5c9968369a721d71e49ed284"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.4.09",
+                                             "publishTimestamp":  1795615789620,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "8707aa8ecd4849cdf3619039ca8ecb99f45f6db3"
+                                                        },
+                                             "npmVersion":  "0.4.9"
+                                         },
+                                         {
+                                             "version":  "0.4.08",
+                                             "publishTimestamp":  1795609160538,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "fee2cb0e6d266113256fbd7a956c4510ea066b3b"
+                                                        },
+                                             "npmVersion":  "0.4.8"
+                                         },
+                                         {
+                                             "version":  "0.4.07",
+                                             "publishTimestamp":  1795607764368,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "5a74c2e0319501265b325a890075188499b40ead"
+                                                        },
+                                             "npmVersion":  "0.4.7"
+                                         },
+                                         {
+                                             "version":  "0.4.06",
+                                             "publishTimestamp":  1795601043058,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "517cca86cab89052d59be890f155eb993faa0a91"
+                                                        },
+                                             "npmVersion":  "0.4.6"
+                                         },
+                                         {
+                                             "version":  "0.4.05",
+                                             "publishTimestamp":  1795592515739,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "0f7671394d2a14cb7adaf2f49c46cb4b6ffe8972"
+                                                        },
+                                             "npmVersion":  "0.4.5"
+                                         },
+                                         {
+                                             "version":  "0.4.04",
+                                             "publishTimestamp":  1795578100104,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "716dd7d69463f1ff55078afb726851a0e18a0ef6"
+                                                        },
+                                             "npmVersion":  "0.4.4"
+                                         },
+                                         {
+                                             "version":  "0.4.03",
+                                             "publishTimestamp":  1795577148784,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "6da51b85f2f442cb1fab785aba04d8402e203c60"
+                                                        },
+                                             "npmVersion":  "0.4.3"
+                                         },
+                                         {
+                                             "version":  "0.4.02",
+                                             "publishTimestamp":  1795575938320,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "666ad9d875e026d04b9da31f2a4e43777142f08e"
+                                                        },
+                                             "npmVersion":  "0.4.2"
+                                         },
+                                         {
+                                             "version":  "0.4.01",
+                                             "publishTimestamp":  1795575274252,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f6b60c28e3e7ad47dfeaeb7cf2a91dcabf1d1b67"
+                                                        },
+                                             "npmVersion":  "0.4.1"
+                                         },
+                                         {
+                                             "version":  "0.3.99",
+                                             "publishTimestamp":  1795572503438,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "cb5f21c248f2e9769309b0655da6fa9ca86cbe91"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.98",
+                                             "publishTimestamp":  1795570082703,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "588b0cb895cf6ce8b844898e60209592ee3fe57d"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.97",
+                                             "publishTimestamp":  1795536871488,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "26a87c3eda42901769814c7d03de01e2a98bcc29"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.96",
+                                             "publishTimestamp":  1795535959682,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "622ca7c0889c0ab163b884b142f5b65c1bbb2865"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.95",
+                                             "publishTimestamp":  1795534988739,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "2969c6806dbcf86efb2a9d0315f5ac119662311a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.94",
+                                             "publishTimestamp":  1795533984546,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "7957a1885f4cdf2c8d1ef5a4d6ec42fc61e0d6df"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.93",
+                                             "publishTimestamp":  1795532857061,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "e77a25d36aa7893e5532be9c89f90540af2f7aec"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.92",
+                                             "publishTimestamp":  1795526592831,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "2c899ddfa3ceae027ead7508ef890231e03fae38"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.91",
+                                             "publishTimestamp":  1795524982759,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "ac21fd0be0e7980e191c58b1269236ff300c7c2b"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.90",
+                                             "publishTimestamp":  1795521672172,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "58862c19eca438de286eb04ee515f2d7dc82e221"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.89",
+                                             "publishTimestamp":  1795492811283,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "9d2b7f3e0a2bc2d3b91c42d285a79c1a7823cb50"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.88",
+                                             "publishTimestamp":  1795492101387,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "77634557c8eee5d0f41d967f9f0d23c4c4d5bc75"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.87",
+                                             "publishTimestamp":  1795491741398,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "369d410687902fb162c4509d99436f068fee768b"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.86",
+                                             "publishTimestamp":  1795448000000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "fccb8065bf0a857268d55e2bce0426a4bd08aa48"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.85",
+                                             "publishTimestamp":  1795447800000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "2e5b1c9e672908ed2e89d0cf512d26236230ec9f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.84",
+                                             "publishTimestamp":  1795446000000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "fb66d3244bf10b1c77676647410e0b0de65635c5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.83",
+                                             "publishTimestamp":  1795442400000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "36707ece1f083fe5c06d36fc4c20d7db339969b3"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.82",
+                                             "publishTimestamp":  1795436445000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "5e4b2cd014bbd2c437b29585f4aafe85bb7a68ec"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.81",
+                                             "publishTimestamp":  1795418823685,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f1888d4cf5d6e83a81f899a85419e005e8dd0cd5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.80",
+                                             "publishTimestamp":  1795415921600,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "8b5968bc9a500b0365fbdf92a1c6d9a8f65753b5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.79",
+                                             "publishTimestamp":  1795203648696,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "6fb833b7e5858b67094b793bb0b543067df25c48"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.78",
+                                             "publishTimestamp":  1795200782032,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "e8f04a3a89724c7df85d37d37992a2df6b1a4c14"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.77",
+                                             "publishTimestamp":  1795197977482,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "0b5d56d1c1038e11d6ac85b31706901600f05d89"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.76",
+                                             "publishTimestamp":  1795194359208,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "a52c93f6949f7de66f2b04c7c0f2b55f214af00a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.75",
+                                             "publishTimestamp":  1795186459969,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f10926733e467ff45fae6ce2eed11e83ee6bc560"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.74",
+                                             "publishTimestamp":  1795186459969,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "8796caa9086df5c27b2633b00054391ddf971020"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.73",
+                                             "publishTimestamp":  1795185483553,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "cd5d03f3731ae648913c105ef22eca92201d7cfc"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.72",
+                                             "publishTimestamp":  1795176304730,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "ce02df89b8321bfe600c3c2892d726b31fd0299c"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.70",
+                                             "publishTimestamp":  1795104556886,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "626b6c22a2d3a11416df6f32df1686ca7537a3b8"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.69",
+                                             "publishTimestamp":  1795101952000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "c091e9e0a15e27a3361a073ac8cca7ce82140d2a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.68",
+                                             "publishTimestamp":  1795096505000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "dfdf1560ef92c1e9d25576f0237ebd4e463b64db"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.67",
+                                             "publishTimestamp":  1795094973000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "1af15249ad78b2186fa91c155c068d167c36d41f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.66",
+                                             "publishTimestamp":  1795091254000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "b13f2f7b44dafac48845d36863f5bc234ed0e730"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.65",
+                                             "publishTimestamp":  1795017142000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "e19317c69f097f250fba228ea00289abaad75d32"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.64",
+                                             "publishTimestamp":  1795012301000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "aa3d3872bf75e96f9379a69d905ab0c4d2fe0556"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.63",
+                                             "publishTimestamp":  1795009233000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "6d4976cf387a50dede0f2868db3cef6f28c0bace"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.62",
+                                             "publishTimestamp":  1795006149000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "d3f1e1894c020a7303ea74efe4d060f31ab25c6a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.61",
+                                             "publishTimestamp":  1794918180000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "8f078742fe79659b2e838ee0f7a79af33d8bebcd"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.60",
+                                             "publishTimestamp":  1794852193000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "28fc40dc2b5b422ac6217e65ce683e0408478858"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.59",
+                                             "publishTimestamp":  1794842058000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "6858d897ed51ed546749dc9fe4bb443506daceea"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.58",
+                                             "publishTimestamp":  1794836713000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "a112dfe03329f74a244de609ccd257eb846638e3"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.56",
+                                             "publishTimestamp":  1794828380000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "cfa11600948a2d4670ccef355483a0c484824339"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.55",
+                                             "publishTimestamp":  1794745575000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "dcb5de6621e70d59a3b586167b25822f0f4c2125"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.54",
+                                             "publishTimestamp":  1794686763000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "dfe759cf16ac98a3b6d7a087e4281a88aafc9e37"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.53",
+                                             "publishTimestamp":  1794681534000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "232667ddc35661d860cf16f5be0e8584506f4d22"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.52",
+                                             "publishTimestamp":  1794681043000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "a54021c2e2327a8d83ab705bb8be202e03367cb3"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.51",
+                                             "publishTimestamp":  1794680106000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "daf750fc63781ec7152be8de2d22516e498bced2"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.50",
+                                             "publishTimestamp":  1794677365000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "b656ece983c16912353f28c00ec32186450a0423"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.49",
+                                             "publishTimestamp":  1794671288000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "1abf25209013e845ce83d6951863a48b7a0afc22"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.48",
+                                             "publishTimestamp":  1794668425000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "d629133d4810868e7bae4fe6d476a990a7d0b6b5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.47",
+                                             "publishTimestamp":  1794655851000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "32bf65c858bb9feeb2eb874247f7998c0dcd6b97"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.46",
+                                             "publishTimestamp":  1794631761000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "23a2a180433707f6046ebfe0e833a250e540df0b"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.45",
+                                             "publishTimestamp":  1794628521000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "2fd0a33e182d63cf339d88e28fcc1a9389273bc2"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.44",
+                                             "publishTimestamp":  1794600924000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "6bf956caf4c98a620bcccdb4cdadbc298e6404aa"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.43",
+                                             "publishTimestamp":  1794595889000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "0d1e0a8c6990fc0f191a3fa9865c88f9f6d095e2"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.42",
+                                             "publishTimestamp":  1794594457000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "a6559224608ff3d7a0022e59bf14491231558be1"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.41",
+                                             "publishTimestamp":  1794592993000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "d6fa57520ef1b369fac3d1e57a57fd3e3ff166b7"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.38",
+                                             "publishTimestamp":  1794591044000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "ea0806b5005c3367445d1a4a37249aa66d1afa88"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.37",
+                                             "publishTimestamp":  1794590469000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "a6d002b1cb425caa786612cd65268de0ba5e6cb2"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.36",
+                                             "publishTimestamp":  1794589205000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "3792c23ab657c36248842b507867aafe209bbb8a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.35",
+                                             "publishTimestamp":  1794675000000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "8ac85b52c48a9960ec266a36346c15bde233fa80"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.34",
+                                             "publishTimestamp":  1794584100000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "2959b0a40fd0a1d9dc09f931d094cd8a554b5712"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.33",
+                                             "publishTimestamp":  1794584100000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "fdccb4758483a9c1c2783e008a29cd0a7defd817"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.32",
+                                             "publishTimestamp":  1794583500000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f3634549523af3e170d625bf007b91c1a3d9a326"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.31",
+                                             "publishTimestamp":  1794582600000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "eb05c3c77a24876a79069105b95d60e443ab9d98"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.30",
+                                             "publishTimestamp":  1794581520000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f6f56683bc2c092aca9d69bdd5560dc3ad8e5d2a"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.29",
+                                             "publishTimestamp":  1794579922000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "047df6218b1b4e23cd465bf92322d2a86a83f9f9"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.28",
+                                             "publishTimestamp":  1794540554000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "164b533de40eeb71579c36c1957804f898279a74"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.27",
+                                             "publishTimestamp":  1794538977000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "31de2fc2d7ecc0308910efa2598646a379024cc2"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.26",
+                                             "publishTimestamp":  1794499109000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "7eaa2a369fae6c1c0c11f60034dea772c3a1f35d"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.25",
+                                             "publishTimestamp":  1794497666000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "20aa3671d0f01d82f5c5c805cfa23e8d0536d2df"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.24",
+                                             "publishTimestamp":  1794494566000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "201da72e66d771458e3f954f9f751d6cb06f2f34"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.23",
+                                             "publishTimestamp":  1794491867000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f08c79f43c2e73e98cdfddde893311c5a18f0281"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.22",
+                                             "publishTimestamp":  1794490814000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "741ad9acf2e27e3d99f5f49d01478ac2c924f2fb"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.21",
+                                             "publishTimestamp":  1794489014000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "741ad9acf2e27e3d99f5f49d01478ac2c924f2fb"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.20",
+                                             "publishTimestamp":  1794489194000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "7dfefb46350bd2361bb57ede74ca4263ea8f0fe5"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.18",
+                                             "publishTimestamp":  1794488206000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "95f093d3404cc09c9379e82eb08ee96b0ee03d0e"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.16",
+                                             "publishTimestamp":  1794468951000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "18a1b0e975f47a212d16f2be3af37dfb03dcd2e7"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.15",
+                                             "publishTimestamp":  1794468634000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "0305261d1f0105cc02497729f786832d9d884af4"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.14",
+                                             "publishTimestamp":  1794464479000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "d7e141a46cd34a40862a07eebd53051d432b34b0"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.13",
+                                             "publishTimestamp":  1794463017000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "26b4951873e3997abc2f6341fd06ff2ff9dbf3eb"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.12",
+                                             "publishTimestamp":  1794462261000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "983ba0f171fee5e11efe9cea913132ef1ceffd18"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.11",
+                                             "publishTimestamp":  1794462157000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "8f66f9bf0e6c1b3c84cccbcb1e079c1a320803db"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.10",
+                                             "publishTimestamp":  1794461812000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "186983e166e6642aa97823269e97fcd9418b440f"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.9",
+                                             "publishTimestamp":  1794458803000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f7a04c462a459c0517c0475c66101ae784fa6c3d"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.8",
+                                             "publishTimestamp":  1794457414000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "a5ffe89f1c635c67ff4a46dde7387e88b00beff3"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.7",
+                                             "publishTimestamp":  1794455934000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "9d050e78edc84b7e837df88a65fdada0f21a1bbf"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.6",
+                                             "publishTimestamp":  1794452903000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "70ffa0114b287b2a1fb45244bd18f0c904a40dbd"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.5",
+                                             "publishTimestamp":  1794452445000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "45cce666a079d9feb864bf3640ec9f501f2d9e74"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.4",
+                                             "publishTimestamp":  1794450483000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "7cec96d22a50b8ade68b50cab17e7613f1c91c17"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.3",
+                                             "publishTimestamp":  1794448847000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "fd3648f40fe660febe6dc47c98b6e877280b1ad4"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.2",
+                                             "publishTimestamp":  1794448227000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "d0167bfd752553fa178206b05662da2a1caefc48"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.1",
+                                             "publishTimestamp":  1794585600000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "0cd114c569c942cb534b220c1f077474a99b65bb"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.3.0",
+                                             "publishTimestamp":  1794499200000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "53a21a97d5d138c6b3bc2e7f20a57a2b27d7853c"
+                                                        }
+                                         },
+                                         {
+                                             "version":  "0.2.9",
+                                             "publishTimestamp":  1794412800000,
+                                             "source":  {
+                                                            "type":  "git",
+                                                            "url":  "https://github.com/QcWyGm/dsh-config-sync-plugin",
+                                                            "commit":  "f2fd2f41f8e2a613b6bf88ed4e98477297f2781b"
+                                                        }
+                                         }
+                                     ]
+                    }
+                ]
 }
