@@ -1263,9 +1263,7 @@
           "id": "exclude.pluginDataSkipDirs",
           "type": "list",
           "default": [
-            "profiles", "skills", ".agent-presets", "storages", "sessions", "attachments", "logs", "backups",
-            "update-staging", "electron", "dsh-runtimes", "dsh-market", ".dsh-plugin-market", "dsh-session-manager",
-            "im", "node_modules", "cache"
+            "backups"
           ],
           "sync": true,
           "labelZh": "插件数据一级目录跳过",

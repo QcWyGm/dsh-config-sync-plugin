@@ -3877,9 +3877,7 @@ const EXTRA_CONFIG_NAME = 'config-sync-extra.json'
 /** GitHub 单文件硬上限 100MB，超过必被拒收，所以配置里调多大都按这个封顶。 */
 const EXTRA_HARD_MAX_BYTES = 104857600
 const EXTRA_DEFAULT_SKIP_DIRS = [
-  'profiles', 'skills', '.agent-presets', 'storages', 'sessions', 'attachments', 'logs', 'backups',
-  'update-staging', 'electron', 'dsh-runtimes', 'dsh-market', '.dsh-plugin-market', 'dsh-session-manager',
-  'im', 'node_modules', 'cache',
+  'backups',
 ]
 const EXTRA_DEFAULT_EXCLUDE = [
   '*.db', '*.db-*', '*.db3', '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.db-shm', '*.db-wal',

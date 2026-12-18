@@ -439,6 +439,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.96 插件数据一级目录跳过默认值收窄为备份目录
+
+1. `exclude.pluginDataSkipDirs`（插件数据一级目录跳过）默认值改为只保留 `backups`，不再默认跳过 `profiles`、`skills`、`.agent-presets`、`sessions`、`attachments`、`logs`、`cache` 等目录。
+2. 需要继续跳过这些目录时，在「高级开关 → 排除名单 → 插件数据一级目录跳过」中自行添加；`sessions.bak-*`、`attachments.bak-*`、`*.bak` 备份槽仍由插件数据枚举逻辑固定跳过。
+3. `toggles-schema.json`、`runtime/dsh-sync-common.ps1`、`index.js` 默认值同步，文档重新生成，selftest 断言同步更新。
+
 ### 0.4.95 排除名单默认值收窄为备份相关
 
 1. `exclude.repoPaths`（仓库额外排除路径）默认值只保留三项备份相关路径：`conversations/_session-log-guard-backup/`、`plugin-data/sessions.bak-forcecloud-*/`、`plugin-data/attachments.bak-forcecloud-*/`。

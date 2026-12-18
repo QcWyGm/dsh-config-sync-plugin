@@ -818,14 +818,20 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && !commonSrc.includes("if ($j.pluginData.PSObject.Properties['exclude']) { $pd.exclude = @("), 'dsh-sync-common.ps1')
   check('单文件上限卡在 GitHub 硬限 100MB（配置调大也压回来）',
     commonSrc.includes('$SyncExtraHardMaxBytes = 104857600') && commonSrc.includes('[Math]::Min($v, [int64]$SyncExtraHardMaxBytes)'), 'dsh-sync-common.ps1')
-  check('插件数据按 dav 目录枚举，系统/已覆盖目录进默认 skipDirs',
-    commonSrc.includes('function Get-PluginDataSlots') && commonSrc.includes("'profiles', 'skills', '.agent-presets', 'storages'"), 'dsh-sync-common.ps1')
-  // 0.4.61（issue #5）：cache 是插件槽名，槽根那层不参与 rel 匹配，只能靠 skipDirs 挡；
-  // snapshots/checkpoints/versions/backups 是各插件的历史快照目录，靠 exclude 挡。
-  check('插件数据默认排除 cache 槽与历史快照目录（issue #5）',
-    commonSrc.includes("'im', 'node_modules', 'cache'")
-    && commonSrc.includes("'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups'")
-    && indexSrc.includes("'im', 'node_modules', 'cache'")
+  check('插件数据按 dav 目录枚举',
+    commonSrc.includes('function Get-PluginDataSlots'), 'dsh-sync-common.ps1')
+  check('插件数据一级跳过默认只保留备份目录 backups，schema/PS/index 一致',
+    /\$SyncExtraDefaultSkipDirs\s*=\s*@\(\s*'backups'\s*\)/.test(commonSrc)
+    && /const EXTRA_DEFAULT_SKIP_DIRS = \[\s*'backups',?\s*\]/.test(indexSrc)
+    && (() => {
+      const s = JSON.parse(readFileSync(join(pluginRoot, 'toggles-schema.json'), 'utf8'))
+      const c = (s.categories || []).find((x) => x.id === 'exclude')
+      const t = c && (c.toggles || []).find((x) => x.id === 'exclude.pluginDataSkipDirs')
+      return JSON.stringify(t && t.default) === JSON.stringify(['backups'])
+    })(),
+    'common/index/schema')
+  check('插件数据默认排除名单保留历史快照目录（exclude）',
+    commonSrc.includes("'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups'")
     && indexSrc.includes("'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups'"),
     'common/index')
   // 0.4.91：备份槽（sessions.bak-* / attachments.bak-*）不得入仓——槽名这一层 exclude 覆盖不到，

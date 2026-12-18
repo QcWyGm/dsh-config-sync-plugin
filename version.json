@@ -1,13 +1,10 @@
 {
-  "version": "0.4.95",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.95/dsh-config-sync-plugin-0.4.95.tgz",
+  "version": "0.4.96",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.96/dsh-config-sync-plugin-0.4.96.tgz",
   "releasedAt": "2026-12-18",
-  "notes": "0.4.95 调整排除名单默认值：仓库额外排除路径（exclude.repoPaths）默认只保留备份相关三项（会话日志护栏备份、sessions.bak-forcecloud-*、attachments.bak-forcecloud-*），不再默认排除 local-plugins、浏览器 profile、_release/_dev 等目录；需要排除这些目录可在「高级开关 → 排除名单」自行添加。",
-  "notesEn": "0.4.95 adjusts exclusion defaults: extra repo exclusion paths (exclude.repoPaths) now default to the three backup-related entries only (session-log guard backup, sessions.bak-forcecloud-*, attachments.bak-forcecloud-*), dropping default exclusions for local-plugins, browser profiles, _release/_dev, etc. Add those paths yourself under Advanced switches -> Exclusions if needed.",
+  "notes": "0.4.96 调整插件数据一级目录跳过默认值：exclude.pluginDataSkipDirs 默认只保留备份目录 backups，不再默认跳过 profiles、skills、sessions、attachments、logs、cache 等目录；需要跳过这些目录可在「高级开关 → 排除名单」自行添加。sessions.bak-* 等备份槽仍固定跳过。",
+  "notesEn": "0.4.96 narrows the plugin-data top-level skip default: exclude.pluginDataSkipDirs now defaults to the backups directory only, no longer skipping profiles, skills, sessions, attachments, logs, cache, etc. by default; add them under Advanced switches -> Exclusions if needed. Backup slots like sessions.bak-* remain always skipped.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 705709,
-  "sha256": "dd4e7b85bd54461c0a83135e0100ee35fe43c016461782284697afa136690650",
-  "npmSha256": "83590fc47ba0af37d09369e623e24f3cb2195a0104ea68cccc0576c0ddc08b67",
-  "npmBytes": 713165,
-  "npmShasum": "72da9c84279168081facad0359ab6c44e7bed886"
+  "tgzBytes": 705692,
+  "sha256": "f94daeec76bbc178c5fc4ed7732ee1c8b4fbd7376d23cfbedb0f67d884427c13"
 }

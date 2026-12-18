@@ -441,6 +441,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.96 Plugin-data top-level skip default narrowed to backups
+
+1. `exclude.pluginDataSkipDirs` now defaults to `backups` only, no longer skipping `profiles`, `skills`, `.agent-presets`, `sessions`, `attachments`, `logs`, `cache`, etc. by default.
+2. Add those directories yourself under Advanced switches -> Exclusions -> Plugin-data top-level skip dirs if you still want them skipped; backup slots such as `sessions.bak-*`, `attachments.bak-*`, `*.bak` remain always skipped by plugin-data enumeration.
+3. Defaults stay in sync across `toggles-schema.json`, `runtime/dsh-sync-common.ps1`, and `index.js`; docs regenerated and selftest assertions updated.
+
 ### 0.4.95 Exclusion defaults narrowed to backup-related entries
 
 1. `exclude.repoPaths` (extra repo exclusion paths) now defaults to three backup-related entries only: `conversations/_session-log-guard-backup/`, `plugin-data/sessions.bak-forcecloud-*/`, `plugin-data/attachments.bak-forcecloud-*/`.

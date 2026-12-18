@@ -875,16 +875,13 @@ $SyncScopeGroups = @('profile', 'prompt', 'skills', 'presets', 'storages-record'
 $SyncExtraHardMaxBytes = 104857600
 
 $SyncExtraDefaultSkipDirs = @(
-  'profiles', 'skills', '.agent-presets', 'storages', 'sessions', 'attachments', 'logs', 'backups',
-  'update-staging', 'electron', 'dsh-runtimes', 'dsh-market', '.dsh-plugin-market', 'dsh-session-manager',
-  'im', 'node_modules', 'cache'
+  'backups'
 )
 
-# 0.4.61（issue #5）：'*cache*' 只能挡住插件目录内部的 cache 子目录，挡不住 <DshHome>\cache 本身
-# 作为 plugin-data 一级槽（相对路径从槽根起算，槽名这一层永远不进 rel，规则匹配不到）。
-# 所以 cache 必须同时进 skipDirs（一级不枚举）；而 snapshots 一类是槽内部子目录，只能靠 exclude 挡。
-# dsh-config-manager\sync\snapshots\**、rewind-snapshots\** 属于「另一个配置管理器的备份」，
-# 同步它们等于配置同步在同步配置同步的备份，默认排除。
+# 0.4.95：一级跳过默认只保留备份目录 backups；其它系统目录需跳过时，
+# 可在「高级开关 → 排除名单 → 插件数据一级目录跳过」自行添加。
+# 历史快照类子目录（snapshots / rewind-snapshots / checkpoints / versions / backups）仍由 exclude 规则排除；
+# sessions.bak-* / attachments.bak-* 一类备份槽由 Get-PluginDataSlots 的固定规则跳过。
 $SyncExtraDefaultExclude = @(
   '*.db', '*.db-*', '*.db3', '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.db-shm', '*.db-wal',
   '*.node', '*.exe', '*.dll', '*.asar', '*.pak', '*.bin', '*.iso', '*.img',

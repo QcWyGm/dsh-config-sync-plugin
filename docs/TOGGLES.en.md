@@ -664,7 +664,7 @@ Which paths/files stay out of the sync repo. Since 0.4.94 the exclusions once sc
 | `exclude.conversationsFiles` | bool | on | — | **synced** |
 | `exclude.repoPaths` | list | 3 entries | — | **synced** |
 | `exclude.pluginDataPatterns` | list | 56 entries | — | **synced** |
-| `exclude.pluginDataSkipDirs` | list | 17 entries | — | **synced** |
+| `exclude.pluginDataSkipDirs` | list | 1 entries | — | **synced** |
 | `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **synced** |
 
 ### `exclude.conversationsFiles` — Exclude per-file conversation copies

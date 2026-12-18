@@ -664,7 +664,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 | `exclude.conversationsFiles` | bool | 开 | — | **随同步** |
 | `exclude.repoPaths` | list | 3 项 | — | **随同步** |
 | `exclude.pluginDataPatterns` | list | 56 项 | — | **随同步** |
-| `exclude.pluginDataSkipDirs` | list | 17 项 | — | **随同步** |
+| `exclude.pluginDataSkipDirs` | list | 1 项 | — | **随同步** |
 | `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **随同步** |
 
 ### `exclude.conversationsFiles` — 排除会话逐文件副本
