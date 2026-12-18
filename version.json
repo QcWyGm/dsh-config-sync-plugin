@@ -6,5 +6,8 @@
   "notesEn": "0.4.97 fixes a single locked file aborting the whole capture: CopyTrackedTokens now catches per-file read/write errors for plugin-data/extra paths, skips the file with a skipped notice, and continues capturing the rest.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 706390,
-  "sha256": "8f0b47cd8d7fd84d6f0fe098cae0e705e44520619aec310d8d4ed0f7dea23df9"
+  "sha256": "8f0b47cd8d7fd84d6f0fe098cae0e705e44520619aec310d8d4ed0f7dea23df9",
+  "npmSha256": "bbdbfdb993ec7a439a8a6e3bffc03920efbe3b6b8d6144570f4895b11ec1b526",
+  "npmBytes": 713900,
+  "npmShasum": "a1c84fe59e660542901d06229f9c12a65d3e86ce"
 }
