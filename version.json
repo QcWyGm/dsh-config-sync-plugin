@@ -6,5 +6,8 @@
   "notesEn": "0.4.96 narrows the plugin-data top-level skip default: exclude.pluginDataSkipDirs now defaults to the backups directory only, no longer skipping profiles, skills, sessions, attachments, logs, cache, etc. by default; add them under Advanced switches -> Exclusions if needed. Backup slots like sessions.bak-* remain always skipped.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 705692,
-  "sha256": "f94daeec76bbc178c5fc4ed7732ee1c8b4fbd7376d23cfbedb0f67d884427c13"
+  "sha256": "f94daeec76bbc178c5fc4ed7732ee1c8b4fbd7376d23cfbedb0f67d884427c13",
+  "npmSha256": "6bdd3bbc40937b9d48d50034913582c8706a2e631bc7fedf9d9cabd2548fc206",
+  "npmBytes": 713164,
+  "npmShasum": "b8fb3d7b0865d7b4f869714748e124333a8fa52e"
 }
