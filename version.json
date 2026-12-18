@@ -6,5 +6,8 @@
   "notesEn": "0.4.94 consolidates exclusion rules into advanced toggles (exclude category, 5 synced toggles): exclude per-file conversation copies, extra repo paths (written to the local .git/info/exclude before push), plugin-data exclusion patterns, plugin-data top-level skip dirs, and the plugin-data max file size. The panel's Plugin data & extra paths card no longer edits the old duplicate fields. Bundle packages are tracked in the repo again (.gitignore allows workspace/bundles/bundle-*.tgz). Verified: selftest green, clientcheck, node --check x4, PS1 BOM/ParseFile.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 705366,
-  "sha256": "6842d556c894944bf598839b2c7ccfaef1bf7d8feb0208e04ef4ead128192c61"
+  "sha256": "6842d556c894944bf598839b2c7ccfaef1bf7d8feb0208e04ef4ead128192c61",
+  "npmSha256": "0834f393023fa0ea62390f5663634b17c4fcc4b70c5ddc813928054a4a36a5f7",
+  "npmBytes": 712790,
+  "npmShasum": "7f47c03c4b467e56e99184863dad15b8d9319163"
 }
