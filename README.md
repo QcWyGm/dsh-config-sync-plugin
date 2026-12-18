@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.87** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.88** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,6 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.88 修复「探测通过但推送失败」（issue #8：sshKey 未传导到执行体）
+
+1. **问题**：面板状态探测会读 sshKey 拼出 `GIT_SSH_COMMAND`，所以「立即推送/拉取」看起来可用；但真正干活的 sync.ps1 进程链（launcher → 等待态 → 运行态 → sync.ps1 → Start-Job）此前不继承这份环境。没配 `~/.ssh/config` 的机器，git 不知道用哪把私钥，`ls-remote` 直接退出码 128，表现为「探测通过、推送失败」。
+2. **修复**：spawnWatcher 用 `gitProbeEnv(readSettings(dshHome))` 构造 `syncEnv` 并作为子进程 env 注入，整条链自动继承；解析规则仍只有 `gitProbeEnv` 一份，面板与执行体不会两处漂移。
+3. **验证**：node --check 四项、selftest（新增两条 issue#8 断言）、clientcheck 全绿。
+
 
 ### 0.4.85 修复两处跨机同步误报（pnpm-lock scope 包 + 未接管会话刷屏）
 

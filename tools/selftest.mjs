@@ -956,6 +956,16 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && indexSrc.includes("const extraArgs = ['-BackupDir', snap.dir]")
     && indexSrc.includes("extraArgs.push('-SnapshotKind', snap.kind)")
     && indexSrc.includes("extraArgs.push('-PluginDir', PLUGIN_ROOT)"), 'index.js')
+  // 0.4.88 / issue #8：面板探测用 gitProbeEnv 读 sshKey，但真正干活的 sync.ps1 进程链
+  // （launcher → 等待态 → 运行态 → sync.ps1 → Start-Job）此前不继承 GIT_SSH_COMMAND，
+  // 于是「探测通过、推送报 ls-remote 退出码 128」。spawnWatcher 注入同一套解析结果，
+  // 整条链靠环境变量继承；规则只有 gitProbeEnv 一份，面板与执行体不会两处漂移。
+  check('issue#8：spawnWatcher 把 sshKey 解析出的 GIT_SSH_COMMAND 注入执行体进程链',
+    /const syncEnv = gitProbeEnv\(readSettings\(dshHome\)\)/.test(indexSrc)
+    && /spawn\(exe, \[[\s\S]{0,180}?env: syncEnv \}\)/.test(indexSrc), 'index.js')
+  check('issue#8：GIT_SSH_COMMAND 的拼装仍以 ssh.exe 本体起头、带 -i 指向私钥（规则不漂移）',
+    /env\.GIT_SSH_COMMAND = `"\$\{sshExe\}" -i "\$\{key\}" -o BatchMode=yes -o StrictHostKeyChecking=accept-new`/.test(indexSrc)
+    && /if \(hasKey && coreSsh\) env\.GIT_SSH_COMMAND = coreSsh/.test(indexSrc), 'index.js')
   check('restore.ps1 支持 -SnapshotKind 三型（profile / plugin / session）',
     restoreSrc.includes("ValidateSet('profile', 'plugin', 'session')")
     && restoreSrc.includes("$SnapshotKind -eq 'plugin'")

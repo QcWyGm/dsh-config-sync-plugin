@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.87** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.88** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.88 Fix "probe passes but push fails" (issue #8: sshKey not inherited by the worker)
+
+1. **Problem**: The panel status probe reads sshKey and builds `GIT_SSH_COMMAND`, so "push/pull now" looks available; but the sync.ps1 process chain that actually does the work (launcher -> wait state -> run state -> sync.ps1 -> Start-Job) did not inherit that environment. On machines without `~/.ssh/config`, git cannot find the private key and `ls-remote` exits 128 - "probe passes, push fails".
+2. **Fix**: spawnWatcher builds `syncEnv` via `gitProbeEnv(readSettings(dshHome))` and injects it as the child env; the whole chain inherits automatically, and the parsing rule stays in `gitProbeEnv` only, so panel and worker never drift.
+3. **Verified**: node --check x4, selftest (two new issue#8 assertions), clientcheck all green.
+
 
 ### 0.4.85 Fix two cross-machine sync false alarms (pnpm-lock scope packages + unmanaged sessions)
 

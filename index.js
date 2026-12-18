@@ -1808,9 +1808,14 @@ async function spawnWatcher({ mode, repo, appRoot, dshHome, restart, extraArgs =
   ].join('; ')
   const encoded = Buffer.from(inner, 'utf16le').toString('base64')
   let child
+  // issue #8：面板探测走 gitProbeEnv() 读 sshKey 拼 GIT_SSH_COMMAND，但真正干活的
+  // sync.ps1 进程链（launcher → 等待态 → 运行态 → sync.ps1 → Start-Job）此前不继承它，
+  // 于是「探测通过、推送失败（ls-remote 退出码 128）」。把同一套解析结果注入子进程环境，
+  // 整条链自动继承；规则只有 gitProbeEnv 一份，面板与执行体不会两处漂移。
+  const syncEnv = gitProbeEnv(readSettings(dshHome))
   try {
     child = spawn(exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+      { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, env: syncEnv })
   } catch (error) {
     const msg = String((error && error.message) || error)
     logLaunch(dshHome, `启动失败 ${mode} exe=${exe}：${msg}`)
