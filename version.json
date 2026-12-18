@@ -6,5 +6,8 @@
   "notesEn": "0.4.93 fixes invisible git failure causes: runGit previously captured only stdout and dropped stderr, but git errors (Gitee quota exceeded, auth failures, merge conflicts, etc.) are almost always written to stderr, so the panel only showed 'non-zero exit'. stdout+stderr are now merged and passed through, so push/fetch/merge failures surface the real remote error. Verified: node --check x4, selftest green, clientcheck.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 698134,
-  "sha256": "e44eb5957107ca91f8d4658d9f04f179cde578c3c69a3154a6d18440fac7e676"
+  "sha256": "e44eb5957107ca91f8d4658d9f04f179cde578c3c69a3154a6d18440fac7e676",
+  "npmSha256": "072fa71ec57be4dbb3b036238b535e685f7ea584f6a9df76587650a476de91d0",
+  "npmBytes": 705854,
+  "npmShasum": "0543259b9552217e163a733968ec9060011b4dd6"
 }
