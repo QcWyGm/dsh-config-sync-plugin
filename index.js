@@ -493,8 +493,9 @@ function gitProbeEnv(settings) {
 /** 跑一次 git，返回 { ok, out }；失败不抛。 */
 function runGit(args, env, timeout = 20000) {
   return new Promise((resolve) => {
-    execFile(resolveGitExe(), args, { windowsHide: true, timeout, env }, (err, stdout) => {
-      resolve({ ok: !err, out: String(stdout || '') })
+    execFile(resolveGitExe(), args, { windowsHide: true, timeout, env }, (err, stdout, stderr) => {
+      const out = [String(stdout || '').trim(), String(stderr || '').trim()].filter(Boolean).join('\n')
+      resolve({ ok: !err, out })
     })
   })
 }
@@ -4817,6 +4818,13 @@ async function handleConflict(req, res, config) {
           repo: String(obj.repo || ''),
           at: String(obj.divergence.at || ''),
         } : null,
+        remoteAhead: obj.remoteAhead ? {
+          kind: String(obj.remoteAhead.kind || ''),
+          behind: Number(obj.remoteAhead.behind) || 0,
+          branch: String(obj.remoteAhead.branch || ''),
+          remoteHead: String(obj.remoteAhead.remoteHead || ''),
+          at: String(obj.remoteAhead.at || ''),
+        } : null,
         items,
       })
       return
@@ -5293,6 +5301,57 @@ async function handleAuto(req, res, config) {
       return
     }
 
+    /**
+     * 云端领先前置拦截的处理按钮（面板「同步冲突」卡）。
+     * POST /config-sync/auto { action:'resolve-behind', strategy:'stop'|'pull-then-push'|'force-push', repo?, branch? }
+     * - stop：清清单，不排队任何 watcher（用户选择本次不推送）。
+     * - pull-then-push：先 git fetch + merge --ff-only 把云端快进合入（本机领先 0 时才成功），
+     *   再清清单，返回 next:'pull-now' 由前端排队"立即拉取"把云端配置落到本机。
+     * - force-push：备份后 git push --force 用本机 HEAD 覆盖云端（丢弃云端领先提交），
+     *   再清清单，返回 next:'push-now' 由前端排队"立即推送"把本机改动推上去。
+     * 处理前一律备份 HEAD 与 .git 关键引用到 divergence-* 目录（复用 backupDivergenceState）。
+     */
+    if (action === 'resolve-behind') {
+      const strategy = String(body.strategy || '')
+      if (strategy !== 'stop' && strategy !== 'pull-then-push' && strategy !== 'force-push') {
+        throw new Error(t('strategy 只能是 stop / pull-then-push / force-push', 'strategy must be stop / pull-then-push / force-push'))
+      }
+      const targetRepo = String(body.repo || '').trim() || repo
+      if (!targetRepo) throw new Error(t('还没有配置仓库目录', 'Repo directory is not configured'))
+      const saved = readConflicts(dshHome)
+      const rawBranch = body.branch || (saved && saved.remoteAhead && saved.remoteAhead.branch) ||
+        (saved && saved.divergence && saved.divergence.branch) || 'main'
+      const branch = safeDivergenceBranch(rawBranch)
+      const env = gitProbeEnv(settings)
+
+      let backupDir = ''
+      if (strategy !== 'stop') {
+        backupDir = await backupDivergenceState(dshHome, targetRepo, branch, env)
+        const fetch = await runGit(['-C', targetRepo, 'fetch', 'origin', '--prune'], env, 30000)
+        if (!fetch.ok) throw new Error(t(`git fetch 失败：${fetch.out || '非零退出'}（备份留在 ${backupDir}）`, `git fetch failed: ${fetch.out || 'non-zero exit'} (backup: ${backupDir})`))
+      }
+
+      if (strategy === 'pull-then-push') {
+        const ff = await runGit(['-C', targetRepo, 'merge', '--ff-only', `origin/${branch}`], env, 30000)
+        if (!ff.ok) {
+          sendJson(res, 400, {
+            ok: false,
+            conflict: true,
+            error: t(`无法快进合并云端（本机可能也有提交）：${ff.out || 'git merge --ff-only 失败'}。本机改动已备份在 ${backupDir}，请改用面板的分叉处理或手动合并。`, `Cannot fast-forward cloud changes (local commits may exist): ${ff.out || 'git merge --ff-only failed'}. Local state backed up at ${backupDir}; use divergence handling or merge manually.`),
+          })
+          return
+        }
+      } else if (strategy === 'force-push') {
+        const push = await runGit(['-C', targetRepo, 'push', '--force', 'origin', branch], env, 30000)
+        if (!push.ok) throw new Error(t(`强制推送失败：${push.out || '非零退出'}（备份留在 ${backupDir}）`, `Force push failed: ${push.out || 'non-zero exit'} (backup: ${backupDir})`))
+      }
+
+      clearConflictList(dshHome)
+      const next = strategy === 'pull-then-push' ? 'pull-now' : (strategy === 'force-push' ? 'push-now' : null)
+      invalidateStatusCache(); sendJson(res, 200, { ok: true, action, strategy, branch, repo: targetRepo, backupDir, conflictsCleared: true, next })
+      return
+    }
+
     if (action === 'pull-now' || action === 'push-now') {
       const mode = action === 'pull-now' ? 'pull' : 'push'
       // 推送的门禁：真仓库直接推；本机还是空的，只有「云端确实没有文件」才能推 —— 那次推送就是初始化推送。
@@ -5329,7 +5388,7 @@ async function handleAuto(req, res, config) {
       return
     }
 
-    throw new Error(t('action 只能是 check / pull-now / push-now / restore-preview / restore-now / divergence-log / resolve-divergence / cancel', 'action must be check / pull-now / push-now / restore-preview / restore-now / divergence-log / resolve-divergence / cancel'))
+    throw new Error(t('action 只能是 check / pull-now / push-now / restore-preview / restore-now / divergence-log / resolve-divergence / resolve-behind / cancel', 'action must be check / pull-now / push-now / restore-preview / restore-now / divergence-log / resolve-divergence / resolve-behind / cancel'))
   } catch (error) {
     sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
   }

@@ -527,6 +527,41 @@ try {
   check('status 带回冲突概要（面板据此决定是否显示这张卡）',
     statusConf.conflicts && statusConf.conflicts.exists === false && typeof statusConf.conflicts.total === 'number',
     JSON.stringify(statusConf.conflicts || null))
+
+  // 0.4.92：云端领先前置拦截写的清单（remoteAhead 段），面板要能 GET 到并渲染三种处理方式。
+  // 复用同一份清单文件，写入一个带 remoteAhead 的副本，验证透传后再恢复。
+  writeFileSync(conflictFile, JSON.stringify({
+    at: '2026-12-18 15:00:00', repo: repoArg, head: 'aaaaaaa',
+    remote: 'origin/main', remoteHead: 'bbbbbbb', backupDir: '',
+    items: [],
+    remoteAhead: { kind: 'remote-ahead', behind: 8, branch: 'main', remoteHead: 'bbbbbbb', at: '2026-12-18 15:00:00' },
+  }, null, 2), 'utf8')
+  const confBehind = JSON.parse((await call('/config-sync/conflict', { headers: { host: 'localhost:3080' } })).body || '{}')
+  check('冲突接口：云端领先清单 GET 透传 remoteAhead 段（behind/branch/kind）',
+    confBehind.ok === true && confBehind.exists === true && confBehind.remoteAhead
+    && confBehind.remoteAhead.kind === 'remote-ahead' && confBehind.remoteAhead.behind === 8
+    && confBehind.remoteAhead.branch === 'main' && confBehind.remoteAhead.remoteHead === 'bbbbbbb',
+    JSON.stringify(confBehind.remoteAhead || null))
+  check('冲突接口：无分叉时 divergence=null（不与云端领先段混淆）',
+    confBehind.divergence === null, JSON.stringify(confBehind.divergence))
+  // resolve-behind 三策略：stop 清清单、非法 strategy 被拒（不改仓库，安全可测）。
+  const behindStop = JSON.parse((await call('/config-sync/auto', {
+    method: 'POST',
+    headers: { host: 'localhost:3080', 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'resolve-behind', strategy: 'stop', repo: repoArg }),
+  })).body || '{}')
+  check('resolve-behind stop：清清单且不排队 watcher（next=null）',
+    behindStop.ok === true && behindStop.strategy === 'stop' && behindStop.conflictsCleared === true
+    && behindStop.next === null && !existsSync(conflictFile),
+    JSON.stringify(behindStop))
+  const behindBad = JSON.parse((await call('/config-sync/auto', {
+    method: 'POST',
+    headers: { host: 'localhost:3080', 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'resolve-behind', strategy: 'evil', repo: repoArg }),
+  })).body || '{}')
+  check('resolve-behind：非法 strategy 被拒（400，不执行任何 git 操作）',
+    behindBad.ok === false && /strategy/.test(String(behindBad.error || '')),
+    JSON.stringify(behindBad))
 } finally {
   if (prevConflict === null) { try { unlinkSync(conflictFile) } catch { } } else writeFileSync(conflictFile, prevConflict, 'utf8')
   try { rmSync(join(repoArg, '__selftest-probe__'), { recursive: true, force: true }) } catch { }
@@ -580,6 +615,12 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     syncSrc.includes('说明-README.txt') && syncSrc.includes('清单-Conflicts.json'), 'sync.ps1')
   check('冲突备份：每项都记录两份副本是否备份成功（面板据此置灰按钮）',
     syncSrc.includes('localSaved') && syncSrc.includes('cloudSaved'), 'sync.ps1')
+  // 0.4.92：云端领先前置拦截要写结构化清单（remoteAhead 段），面板才能显示三种处理方式。
+  check('sync.ps1 前置拦截写 cloud-ahead 清单（remoteAhead 段 + kind=remote-ahead）',
+    /remoteAhead\s*=\s*\[ordered\]@\{/.test(syncSrc) && syncSrc.includes("'remote-ahead'")
+    && /Get-ConflictPath/.test(syncSrc), 'sync.ps1')
+  check('sync.ps1 前置拦截提示指向面板「同步冲突」卡（不再只说加 -Force）',
+    /Die[^\n]*面板「同步冲突」卡选处理方式/.test(syncSrc), 'sync.ps1')
   // 0.3.42：初始化推送的两个拦路虎（都是实测撞出来的，不能让它们再回来）
   check('初始化推送不会被自己刚写进去的内容挡住（认识同步仓库的标志文件）',
     syncSrc.includes('$isSyncRepo') && syncSrc.includes("Join-Path $RepoRoot 'dsh-sync-common.ps1'"),
@@ -625,6 +666,17 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   // 超时一到就 abort（面板上那句 "This operation was aborted"）。所以内置候选必须带实时反代排在前面。
   // 不要用 jsDelivr 兜清单：它对 @main 这类分支别名缓存很久，发版后仍返回上一版清单（实测 + purge 也没立刻刷新）。
   const indexSrc = readFileSync(join(pluginRoot, 'index.js'), 'utf8')
+  // 0.4.92：resolve-behind 三策略落点（stop / pull-then-push / force-push）。
+  check('index.js 有 resolve-behind action 与三策略（stop/pull-then-push/force-push）',
+    indexSrc.includes("action === 'resolve-behind'")
+    && indexSrc.includes("'pull-then-push'") && indexSrc.includes("'force-push'")
+    && indexSrc.includes("strategy !== 'stop'"), 'index.js')
+  check('index.js pull-then-push 用 merge --ff-only、force-push 用 push --force',
+    /'merge', '--ff-only'/.test(indexSrc) && /'push', '--force'/.test(indexSrc), 'index.js')
+  check('index.js handleConflict GET 透传 remoteAhead 段',
+    /remoteAhead:\s*obj\.remoteAhead\s*\?/.test(indexSrc), 'index.js')
+  check('index.js resolve-behind 处理前先备份 HEAD（backupDivergenceState）',
+    /resolve-behind[\s\S]{0,1600}backupDivergenceState/.test(indexSrc), 'index.js')
   check('更新清单带实时反代候选（gh-proxy 排在最前，raw 兜底）',
     indexSrc.includes('gh-proxy.com') && indexSrc.includes('ghfast.top') &&
     indexSrc.includes('UPDATE_MANIFEST_MIRRORS') && !indexSrc.includes('cdn.jsdelivr.net/gh/QcWyGm'),
@@ -658,6 +710,15 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     installer || 'runtime/install-plugin.ps1')
   check('安装器按候选地址逐个下载', installerSrc.includes("-split '\\|'"), installer || 'runtime/install-plugin.ps1')
   const clientSrc = readFileSync(join(pluginRoot, 'client.js'), 'utf8')
+  // 0.4.92：冲突卡识别 remoteAhead 段并显示三种处理方式按钮。
+  check('client.js 冲突卡识别 state.remoteAhead 并渲染三种处理方式',
+    clientSrc.includes('state.remoteAhead')
+    && clientSrc.includes("resolveBehind('pull-then-push')")
+    && clientSrc.includes("resolveBehind('force-push')")
+    && clientSrc.includes("resolveBehind('stop')"), 'client.js')
+  check('client.js resolveBehind 调 resolve-behind 并按 next 排队 pull/push',
+    clientSrc.includes("action: 'resolve-behind'")
+    && /r\.next === 'pull-now' \|\| r\.next === 'push-now'/.test(clientSrc), 'client.js')
   check('面板按钮走「下载更新 → 重启并安装」，不再运行中安装',
     clientSrc.includes("action: 'prepare'") && clientSrc.includes("action: 'install-restart'") &&
     !clientSrc.includes("action: 'install-live'") &&

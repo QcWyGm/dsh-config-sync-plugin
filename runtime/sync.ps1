@@ -932,7 +932,35 @@ if ($Action -eq 'push') {
   }
   if ($behindCheck -gt 0 -and -not $forceOverride) {
     Warn ("云端比本机领先 {0} 个提交：先拉取（pwsh -File sync.ps1 pull），否则 capture 的镜像删除会把云端独有的文件从仓库删掉。" -f $behindCheck)
-    Die "已停止（未抓取、未提交、未推送）。确认要覆盖云端请加 -Force（或打开 safety.forceOverride）。"
+    # 0.4.92：把「云端领先被前置拦截」写成结构化清单，让面板「同步冲突」卡显示三种处理方式按钮。
+    # 与 pull 分叉清单(divergence)、push non-fast-forward 清单三者区分：本清单带 remoteAhead 段(kind=remote-ahead)。
+    # 此处在 capture 之前，$branch/$headNow 尚未赋值，一律用 Get-GitText 现取；$upstreamProbe.Text 形如 origin/main。
+    try {
+      $raBranch = (Get-GitText 'rev-parse --abbrev-ref HEAD').Text
+      $raHead = (Get-GitText 'rev-parse HEAD').Text
+      $raRemote = $upstreamProbe.Text
+      $raRemoteHead = (Get-GitText ('rev-parse --short ' + $raRemote)).Text
+      Write-ConflictFile ([ordered]@{
+        at         = (Get-Date).ToString('o')
+        repo       = $RepoRoot
+        head       = $raHead
+        remote     = $raRemote
+        remoteHead = $raRemoteHead
+        backupDir  = ''
+        items      = @()
+        remoteAhead = [ordered]@{
+          kind       = 'remote-ahead'
+          behind     = [int]$behindCheck
+          branch     = $raBranch
+          remoteHead = $raRemoteHead
+          at         = (Get-Date).ToString('o')
+        }
+      })
+      Say ("  [!] 云端领先拦截清单已写入面板「同步冲突」卡：{0}" -f (Get-ConflictPath))
+    } catch {
+      Warn ("写云端领先拦截清单失败（不影响停止）：" + $_.Exception.Message)
+    }
+    Die "已停止（未抓取、未提交、未推送）。在面板「同步冲突」卡选处理方式，或确认覆盖云端请加 -Force（或打开 safety.forceOverride）。"
   } elseif ($behindCheck -gt 0) {
     Warn ("云端比本机领先 {0} 个提交（-Force 已越过检查）：镜像删除可能清掉云端独有文件，会话/附件不可再生，请确认。" -f $behindCheck)
   }

@@ -441,6 +441,21 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.93 Fix invisible git failure causes
+
+1. **Problem**: When the panel ran force-push, pull-then-push or other git operations and they failed, it only showed a bare "non-zero exit" with no real cause. The root cause was `runGit` capturing only git's stdout and dropping stderr - while git errors (Gitee quota exceeded, auth failures, merge conflicts, non-fast-forward, etc.) are almost all written to stderr, and stdout is usually empty.
+2. **Fix**: `runGit` now merges stdout and stderr and passes both through, so push / fetch / merge failures show the real remote error in the panel at a glance - quota, credentials, or commit conflicts.
+3. **Verified**: node --check x4, selftest, clientcheck all green.
+
+
+### 0.4.92 Choose how to handle cloud-ahead (pull-then-push / force-push / stop)
+
+1. **Problem**: When the cloud was ahead of the local repo (remote has new commits, local is behind), the old logic aborted at the pre-push check and only showed "stopped", with no clickable entry, forcing manual git work.
+2. **Fix**: The sync-conflict card now recognizes the "cloud-ahead" case and offers three buttons - **pull-then-push** (fast-forward cloud changes then pull), **force-push** (back up then overwrite cloud with local HEAD), **stop** (skip this push). The pre-push check writes a structured conflict into `sync-conflicts.json`, the backend `POST /config-sync/auto` adds a `resolve-behind` action, and local git state is backed up to `backups/divergence-*` before acting.
+3. **Also fixed**: issue #8 sshKey propagation (spawnWatcher injects GIT_SSH_COMMAND), full advanced-toggle wiring audit all passing.
+4. **Verified**: 194 selftest assertions green, clientcheck, node --check x4, PS1 BOM+ParseFile zero errors.
+
+
 ### 0.4.91 Backups no longer enter the repo + root-fix for the oversize cleanup gate + clearer rejected-push hint
 
 1. **Backup data is no longer synced into the repository**: temporary backup directories such as `sessions.bak`, `attachments.bak`, and `*.bak-*` are excluded at the capture source, so they are never packed into the Gitee repo; the backup-slot list in the repo is updated accordingly. The repo size will no longer keep growing with every backup.

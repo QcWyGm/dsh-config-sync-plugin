@@ -1,13 +1,10 @@
 {
-  "version": "0.4.92",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.92/dsh-config-sync-plugin-0.4.92.tgz",
+  "version": "0.4.93",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.93/dsh-config-sync-plugin-0.4.93.tgz",
   "releasedAt": "2026-12-18",
-  "notes": "0.4.92 云端领先三方式冲突卡落地：①sync.ps1 前置拦截写结构化冲突（kind=behind + 计数），保留 stop 语义但面板可点选；②index.js 透传 behind 字段 + POST /config-sync/auto 三动作（pull-then-push/force-push/stop）；③client.js 冲突卡识别云端领先 kind，显示先拉再推/强制推送/停止三按钮。修复 issue #8 sshKey 传导（spawnWatcher 注入 GIT_SSH_COMMAND）、高级开关生效性审计全项通过。验证：selftest 194 项全绿、clientcheck、node --check×4、PS1 BOM+ParseFile 零错误。",
-  "notesEn": "0.4.92 lands the remote-ahead conflict card with three choices: sync.ps1 pre-emptive structured conflict (kind=behind+count), index.js behind passthrough + three POST /config-sync/auto actions (pull-then-push/force-push/stop), client.js behind-kind card with pull-then-push/force-push/stop buttons. Fixes issue #8 sshKey propagation (spawnWatcher injects GIT_SSH_COMMAND) and full advanced-toggle wiring audit. Verified: 194 selftest assertions green, clientcheck, node --check x4, PS1 BOM+ParseFile zero errors.",
+  "notes": "0.4.93 修复 git 命令失败时看不到真实原因：runGit 此前只收集 stdout、丢弃 stderr，而 git 的错误信息（Gitee 配额超限、认证失败、merge 冲突等）几乎都写在 stderr，导致面板只显示「非零退出」。现在把 stdout+stderr 合并透传，push/fetch/merge 失败能直接看到远端真实报错。验证：node --check×4、selftest 全绿、clientcheck。",
+  "notesEn": "0.4.93 fixes invisible git failure causes: runGit previously captured only stdout and dropped stderr, but git errors (Gitee quota exceeded, auth failures, merge conflicts, etc.) are almost always written to stderr, so the panel only showed 'non-zero exit'. stdout+stderr are now merged and passed through, so push/fetch/merge failures surface the real remote error. Verified: node --check x4, selftest green, clientcheck.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 787324,
-  "sha256": "8EB47CF383EA739E77FA05C1B7AFCF335418E35B4D88152D9F0CCA83532DF0A9",
-  "npmSha256": "/f5VbZ7BZITHq/mkSRHCi2nWiRsYnb2Rzq10h2wz4butbPHAknoClNseR0F4/oZ/BhfsCdi8ocCZ2DjGO+E8Nw==",
-  "npmBytes": 2537184,
-  "npmShasum": "1bf69f62895d49bc5821897bcad3b1cca81957ca"
+  "tgzBytes": 698134,
+  "sha256": "e44eb5957107ca91f8d4658d9f04f179cde578c3c69a3154a6d18440fac7e676"
 }

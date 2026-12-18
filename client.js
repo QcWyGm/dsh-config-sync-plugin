@@ -1682,6 +1682,8 @@ window.__ModuleLoader__.load({
 
       const divergenceBranch = () => String((state.divergence && state.divergence.branch) || 'main')
       const divergenceRepo = () => String(state.repo || '')
+      const behindBranch = () => String((state.remoteAhead && state.remoteAhead.branch) || 'main')
+      const behindRepo = () => String(state.repo || '')
 
       const showDivergenceLog = async () => {
         setBusy(true); setErr(''); setMsg('')
@@ -1707,6 +1709,29 @@ window.__ModuleLoader__.load({
           ))
           setState({ ...state, exists: false })
           try { await callAuto({ action: 'pull-now' }) } catch (pullErr) { setErr(String((pullErr && pullErr.message) || pullErr)) }
+          if (typeof props.onSaved === 'function') props.onSaved()
+        } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
+      }
+
+      const resolveBehind = async (strategy) => {
+        const confirmText = strategy === 'force-push'
+          ? M('确认强制推送覆盖云端？\n\n会用本机 HEAD 强推覆盖云端分支，丢弃云端领先的提交（这些提交里若有另一台机器的会话/配置将无法恢复）。处理前已备份 HEAD 与 .git 关键引用到 divergence-* 目录。', 'Force push to overwrite the cloud?\n\nYour local HEAD will be force-pushed to overwrite the cloud branch, dropping the cloud-ahead commits (commits from another machine, including sessions/config, cannot be recovered). HEAD and key git refs are backed up to a divergence-* folder first.')
+          : strategy === 'pull-then-push'
+            ? M('确认先拉取再推送？\n\n会把云端领先的提交快进合并到本机（本机领先 0 时才可行），再排队「立即拉取」把云端配置落到本机；本机改动请在拉取后再点「推送」。处理前已备份 HEAD 到 divergence-* 目录。', 'Pull then push?\n\nCloud-ahead commits will be fast-forward merged locally (works only when local is 0 ahead), then "Pull now" is queued to apply cloud config. Push your local changes afterwards. HEAD is backed up to a divergence-* folder first.')
+            : M('确认停止本次推送？\n\n只是清掉这条拦截记录，本机改动保持原样，不做任何 git 操作。', 'Stop this push?\n\nOnly clears this block record; local changes stay as-is, no git operation is performed.')
+        const ok = (typeof window.confirm === 'function') ? window.confirm(confirmText) : true
+        if (!ok) return
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          const r = await callAuto({ action: 'resolve-behind', strategy, branch: behindBranch(), repo: behindRepo() })
+          setMsg(M(
+            `云端领先处理完成（${strategy}）` + (r.backupDir ? `，备份：${r.backupDir}` : '') + '。',
+            `Cloud-ahead handled (${strategy})` + (r.backupDir ? `, backup: ${r.backupDir}` : '') + '.',
+          ))
+          setState({ ...state, exists: false })
+          if (r.next === 'pull-now' || r.next === 'push-now') {
+            try { await callAuto({ action: r.next }) } catch (nextErr) { setErr(String((nextErr && nextErr.message) || nextErr)) }
+          }
           if (typeof props.onSaved === 'function') props.onSaved()
         } catch (e) { setErr(String((e && e.message) || e)) } finally { setBusy(false) }
       }
@@ -1822,6 +1847,22 @@ window.__ModuleLoader__.load({
           h('div', { style: S.footnote }, M(
             '固定一台推送、另一台只拉取：选定一台作为唯一写入端，另一台关闭自动推送、只保留自动拉取，可避免再次分叉。',
             'Keep one machine as the only writer and set the other to pull-only (disable auto push, keep auto pull) to avoid future divergence.',
+          )),
+        ) : null,
+        state.remoteAhead ? h('div', { style: { border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '6px', padding: '8px', display: 'flex', flexDirection: 'column', gap: '6px' } },
+          h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)', whiteSpace: 'pre-wrap' } },
+            M(
+              '⚠ 云端比本机领先 ' + state.remoteAhead.behind + ' 个提交，自动推送被前置检查拦下（本机改动还没抓取/提交）。选一种处理方式：',
+              '⚠ The cloud is ' + state.remoteAhead.behind + ' commits ahead; auto push was blocked by the preflight check (local changes are not captured/committed yet). Pick a handling option:',
+            )),
+          h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: S.btnPrimary, disabled: busy, onClick: () => resolveBehind('pull-then-push') }, M('① 先拉取再推送（推荐）', '① Pull then push (recommended)')),
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => resolveBehind('force-push') }, M('② 强制推送覆盖云端（丢弃云端领先提交）', '② Force push to overwrite cloud (drop cloud-ahead commits)')),
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => resolveBehind('stop') }, M('③ 停止本次推送', '③ Stop this push')),
+          ),
+          h('div', { style: S.footnote }, M(
+            '先拉取再推送最安全：保留云端提交；强制推送会丢弃另一台机器的云端提交，请确认那些改动可以放弃。',
+            'Pull then push is safest: cloud commits are kept; force push drops the other machine\'s cloud commits — confirm those changes are disposable.',
           )),
         ) : null,
         h('div', { style: S.hint },

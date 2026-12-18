@@ -439,6 +439,21 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.93 修复 git 命令失败看不到真实原因
+
+1. **问题**：面板执行强制推送、先拉再推等 git 操作失败时，只显示「非零退出」这样一句，看不到真实原因。根源在 `runGit` 只收集了 git 的 stdout、把 stderr 丢了——而 git 的报错（Gitee 配额超限、认证失败、merge 冲突、非快进等）几乎全部写在 stderr，stdout 往往是空的。
+2. **修复**：`runGit` 把 stdout 和 stderr 合并透传，push / fetch / merge 失败时面板直接显示远端真实报错，一眼能判断是配额问题、凭据问题还是提交冲突。
+3. **验证**：node --check 四项、selftest、clientcheck 全绿。
+
+
+### 0.4.92 云端领先时面板可选处理方式（先拉再推 / 强制推送 / 停止）
+
+1. **问题**：当云端比本机领先（远端有新提交、本机落后）时，原逻辑在推送前置检查处直接拦截退出，面板只提示停止、没有可点选的入口，用户只能手动 git 操作。
+2. **修复**：同步冲突卡现在能识别「云端领先」这种情况，给出三个按钮——**先拉再推**（把云端快进合入再走拉取）、**强制推送**（备份后用本机 HEAD 覆盖云端）、**停止**（本次不推送）。前置检查把结构化冲突写进 `sync-conflicts.json`，后端 `POST /config-sync/auto` 新增 `resolve-behind` 动作，处理前先备份本机 git 状态到 `backups/divergence-*`。
+3. **同时修复**：issue #8 sshKey 传导（spawnWatcher 注入 GIT_SSH_COMMAND）、高级开关生效性审计全项通过。
+4. **验证**：selftest 194 项全绿、clientcheck、node --check×4、PS1 BOM+ParseFile 零错误。
+
+
 ### 0.4.91 备份数据不再入仓 + 根治仓库超限清史失效 + 推送被拒提示更准
 
 1. **备份数据不再被同步进仓库**：`sessions.bak`、`attachments.bak`、`*.bak-*` 这类临时备份目录从采集源头就排除掉，不再被打包同步进 Gitee 仓库；仓库里的备份槽清单也同步更新。这样仓库体积不会再被一次次备份数据越撑越大。
