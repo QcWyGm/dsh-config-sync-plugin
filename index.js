@@ -1221,7 +1221,10 @@ function probeBundleCandidates(config) {
   }
 }
 
-async function inspect(config) {
+async function inspect(config, opts = {}) {
+  // 方案A：fast 模式跳过 localPending 全盘扫描（sessions/skills/mnemon/工作区…，稳态 ~1s+，
+  // 冷启动更久），用安全占位代替。其余 git/版本/依赖/备份/remote 等全部照算，只是快。
+  const fast = opts.fast === true
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   const resolved = resolveRepo(config?.repoPath, dshHome)
   const repo = resolved.repo
@@ -1265,7 +1268,12 @@ async function inspect(config) {
   const versionMatch = Boolean(localVersion && contractVersion && localVersion === contractVersion)
   // 本机数据（会话/资料）有没有比"上次同步"更新：git 干净也可能有新会话没 capture
   const syncState = readSyncState(dshHome)
-  const local = localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot }, syncState.capturedAt || syncState.lastSyncAt)
+  // fast 占位保留 lastSyncAt（让「上次同步」格显示真实时间），pending=0 且 known 由 lastSyncAt
+  // 决定；前端靠 partial 标记避免把这一步误判成「本机一致」。full 请求会重算并覆盖，
+  // 占位数据绝不进缓存（见 inspectCached）。
+  const local = fast
+    ? { known: Boolean(syncState.lastSyncAt), pending: 0, newestAt: '', sample: [], groups: [] }
+    : localPending(dshHome, syncState.lastSyncAt, config?.profileName, { repo, appRoot }, syncState.capturedAt || syncState.lastSyncAt)
 
   const advice = []
   // 本机仓库处在哪个阶段：空白目录 = 等首次拉取，是正常状态，不该报异常
@@ -1372,11 +1380,18 @@ async function inspect(config) {
       `${local.pending} file(s) changed since the last sync (new sessions/materials) and are not in the repo yet: run Push after DSH exits.`,
     ))
   }
-  if (!advice.length) advice.push(t('仓库与本机一致，没有待办', 'The repo matches this machine — nothing to do.'))
+  // 方案A：fast 阶段还没扫本机文件，此时说「一致」是假结论（full 回来可能冒出十几项待推送）。
+  if (!advice.length) {
+    advice.push(fast
+      ? t('正在检查本机文件改动…', 'Scanning local files…')
+      : t('仓库与本机一致，没有待办', 'The repo matches this machine — nothing to do.'))
+  }
 
   return {
     ok: true,
     at: Date.now(),
+    // 方案A：true = 这是跳过了本机全盘扫描的部分数据，前端据此先渲染快数据再等 full 补齐。
+    partial: fast,
     repo: {
       path: repo,
       // 有路径 ≠ 目录还在：路径被移走/改名时这里必须是 false，面板才会重新强制设置。
@@ -4886,7 +4901,10 @@ function invalidateStatusCache() {
   statusInflight.clear()
   try { if (typeof invalidateFingerprintCache === 'function') invalidateFingerprintCache() } catch { }
 }
-async function inspectCached(config, force) {
+async function inspectCached(config, force, fast) {
+  // 方案A：fast 是部分数据，绝不读写 statusCache / statusInflight ——
+  // 否则首帧的 partial 结果会污染 full 缓存，后续 full 请求命中残缺数据就永远补不回来了。
+  if (fast) return inspect(config, { fast: true })
   const key = statusCacheKey(config)
   if (!force) {
     const hit = statusCache.get(key)
@@ -4916,7 +4934,10 @@ async function handleStatus(req, res, config) {
     const force = /[?&]force=1(?:&|$)/.test(String(req && req.url || '')) || (() => {
       try { const b = req && req.body; return b && (b.force === true || String(b.force) === '1') } catch { return false }
     })()
-    sendJson(res, 200, await inspectCached(config, force))
+    const fast = /[?&]fast=1(?:&|$)/.test(String(req && req.url || '')) || (() => {
+      try { const b = req && req.body; return b && (b.fast === true || String(b.fast) === '1') } catch { return false }
+    })()
+    sendJson(res, 200, await inspectCached(config, force, fast))
   } catch (error) {
     sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
   }

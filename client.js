@@ -556,6 +556,9 @@ window.__ModuleLoader__.load({
       if (repo.behind === null) return { kind: 'idle', text: M('读不到本机 git 状态（git 不可用或没 upstream）', 'Cannot read local git state (git missing or no upstream)') }
       if (uncommittedOf(repo) > 0) return { kind: 'warn', text: M(`本机有 ${uncommittedOf(repo)} 处未提交改动，建议推送`, `${uncommittedOf(repo)} uncommitted change(s) — consider pushing`) }
       if (repo.ahead > 0) return { kind: 'warn', text: M(`本机有 ${repo.ahead} 个提交还没推送`, `${repo.ahead} local commit(s) not pushed yet`) }
+      // 方案A：fast 阶段（partial=true）还没扫本机文件，local.pending 恒为 0。
+      // 这里必须拦一下，否则会误报「仓库与本机一致」——等 full 数据回来再给最终结论。
+      if (data.partial) return { kind: 'idle', text: M('正在检查本机文件改动…', 'Scanning local files…') }
       // git 干净不代表没东西要推：新会话/新资料还躺在 ~\.dsh 里，没 capture 之前仓库是完全干净的
       const local = data.local || {}
       if (local.known && local.pending > 0) {
@@ -631,12 +634,15 @@ window.__ModuleLoader__.load({
       } catch { /* 隐私模式 / 配额满：静默跳过，不影响面板 */ }
     }
 
-    /** 单次 status 请求：15 秒超时（后端正常应在 2 秒内答完，超时基本就是后端卡住了）。__0469_force__ force=true 时加 ?force=1 绕过后端 3s 缓存。 */
-    async function statusOnce(force) {
+    /** 单次 status 请求：15 秒超时（后端正常应在 2 秒内答完，超时基本就是后端卡住了）。__0469_force__ force=true 时加 ?force=1 绕过后端 3s 缓存。方案A：fast=true 走 ?fast=1，后端跳过本机全盘扫描先返回快数据。 */
+    async function statusOnce(force, fast) {
       const controller = typeof AbortController === 'function' ? new AbortController() : null
       const timer = controller ? setTimeout(() => { try { controller.abort() } catch { } }, 15000) : null
       try {
-        const url = force ? '/config-sync/status?force=1' : '/config-sync/status'
+        const qs = []
+        if (force) qs.push('force=1')
+        if (fast) qs.push('fast=1')
+        const url = '/config-sync/status' + (qs.length ? '?' + qs.join('&') : '')
         const res = await fetch(url, {
           cache: 'no-store',
           credentials: 'same-origin',
@@ -647,6 +653,9 @@ window.__ModuleLoader__.load({
         let body
         try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
         if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
+        // 方案A：fast 是部分数据（partial=true），不写 5s 短缓存、不写 localStorage 快照 ——
+        // 否则残缺结果会被启动 toast / 下次冷启动首帧当成完整数据用。full 请求回来才写。
+        if (fast) return body
         // 0.4.63：写 5 秒短缓存，供启动 toast 复用（见 callStatusCached）；refresh 强制刷新不受影响。
         statusSnap = { at: Date.now(), data: body }
         // 0.4.64：把实时结果落 localStorage，供下次冷启动首帧秒显。
@@ -662,11 +671,11 @@ window.__ModuleLoader__.load({
      * 不该让面板停在「读取失败」上等用户手动点「重新检测」。
      * 3 次都失败才抛——并且文案里明确说重试过，免得用户以为是永久故障。
      */
-    async function callStatus(force) {
+    async function callStatus(force, fast) {
       let last = null
       for (let i = 0; i < 3; i++) {
         try {
-          return await statusOnce(force)
+          return await statusOnce(force, fast)
         } catch (e) {
           last = e
           const aborted = Boolean(e && (e.name === 'AbortError' || /abort/i.test(String(e.message || ''))))
@@ -997,8 +1006,17 @@ window.__ModuleLoader__.load({
 
       react.useEffect(() => {
         let alive = true
+        let fullApplied = false
+        // 方案A：没有本地快照时，先发一次 fast（跳过本机全盘扫描，~300ms 回来）让卡片先出内容，
+        // 再发 full 补齐本机待同步数据。有快照时它已是完整数据，直接用它首帧秒显，不再用 partial 覆盖。
+        // fast 用单次请求不重试（避免抖动拖慢首帧，full 自带 3 次重试兜底）；失败静默，等 full。
+        if (!cached) {
+          statusOnce(false, true)
+            .then((d) => { if (alive && !fullApplied) { setData(d); setStale(true) } })
+            .catch(() => {})
+        }
         callStatus()
-          .then((d) => { if (alive) { setData(d); setStale(false) } })
+          .then((d) => { if (alive) { fullApplied = true; setData(d); setStale(false) } })
           .catch((e) => { if (alive) setErr(String((e && e.message) || e)) })
         return () => { alive = false }
       }, [])
@@ -4133,7 +4151,9 @@ window.__ModuleLoader__.load({
         })(), data && data.local && data.local.pending > 0 ? 'warn' : 'ok'),
       )
       // 待办：按「同步内容」分组列出待推送项，点分组展开看具体名称（会话记录名 / 本机 profile 文件）
-      const localBlock = data && data.local && data.local.known ? (() => {
+      // 方案A：partial 阶段 local 是占位（pending=0、groups 空），不渲染这一区，
+      // 免得先闪一句「没有新写入」再被 full 数据打脸。
+      const localBlock = data && data.local && data.local.known && !data.partial ? (() => {
         const local = data.local
         const when = local.lastSyncAt ? new Date(local.lastSyncAt).toLocaleString(localeNow(), { hour12: false }) : '?'
         const groups = Array.isArray(local.groups) ? local.groups : []
@@ -4445,9 +4465,13 @@ window.__ModuleLoader__.load({
             },
           },
             h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: 'var(--dsw-alias-state-warning-primary)', flex: '0 0 auto', animation: 'cs-breathe 1.4s ease-in-out infinite' } }),
-            snapTime
-              ? M(`正在获取实时状态…（下方为 ${snapTime} 的缓存数据）`, `Fetching live status… (cached at ${snapTime})`)
-              : M('正在获取实时状态…（下方为上次缓存）', 'Fetching live status… (cached below)'))
+            // 方案A：stale 现在有两种来源——①本地快照首帧（下方确是缓存）；②fast 部分数据（下方是
+            // 实时快数据，只是本机文件还没扫）。文案要分开说，否则会误称「下方为缓存」。
+            data && data.partial
+              ? M('正在检查本机文件改动…（下方仓库信息已是实时）', 'Scanning local files… (repo info below is live)')
+              : (snapTime
+                ? M(`正在获取实时状态…（下方为 ${snapTime} 的缓存数据）`, `Fetching live status… (cached at ${snapTime})`)
+                : M('正在获取实时状态…（下方为上次缓存）', 'Fetching live status… (cached below)')))
           : null,
       )
     }

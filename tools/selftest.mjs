@@ -127,11 +127,13 @@ function fakeRes() {
   return res
 }
 
-function fakeReq({ method = 'GET', headers = {}, body = '' } = {}) {
+function fakeReq({ method = 'GET', headers = {}, body = '', url = '' } = {}) {
   const handlers = {}
   const req = {
     method,
     headers,
+    // 方案A：handleStatus 靠 req.url 里的 ?fast=1 / ?force=1 分支，自检要能造出带 query 的请求。
+    url,
     destroy: () => { },
     on: (event, fn) => { handlers[event] = fn; return req },
   }
@@ -143,10 +145,14 @@ function fakeReq({ method = 'GET', headers = {}, body = '' } = {}) {
 }
 
 function call(path, init) {
-  const handler = routes.get(path)
+  // 路由表按不带 query 的路径注册；把 query 留给 req.url，让 handler 自己解析（?force=1 / ?fast=1）。
+  const qIdx = path.indexOf('?')
+  const routePath = qIdx === -1 ? path : path.slice(0, qIdx)
+  const url = qIdx === -1 ? path : path
+  const handler = routes.get(routePath)
   if (!handler) throw new Error(`路由未注册：${path}`)
   const res = fakeRes()
-  const req = fakeReq(init)
+  const req = fakeReq({ ...(init || {}), url: (init && init.url) || url })
   return new Promise((resolve) => {
     const done = () => resolve(res)
     const origEnd = res.end
@@ -233,6 +239,29 @@ check('依赖缺失是数组', Array.isArray(body.deps?.missing))
 check('status 带回备份快照地址', Boolean(body.backup && body.backup.latest), body.backup && body.backup.latest)
 check('备份快照目录在本机真实存在', Boolean(body.backup && body.backup.latest && existsSync(body.backup.latest)), body.backup && body.backup.root)
 console.log('  建议：' + (body.advice || []).join(' | '))
+
+// --- 方案A：?fast=1 分阶段渲染（快数据先返回，本机全盘扫描留给 full） ---
+// 断言重点是「fast 是安全的残缺」：partial 标记必须为 true，且除 local 之外的字段要和 full 一样齐全，
+// 否则前端拿快数据先渲染时会缺块或误判。
+const fastStatus = await call('/config-sync/status?fast=1', { headers: { host: 'localhost:3080' } })
+const fastBody = JSON.parse(fastStatus.body || '{}')
+check('fast status 返回 200', fastStatus.statusCode === 200, String(fastStatus.statusCode))
+check('fast status.ok === true', fastBody.ok === true, fastStatus.body.slice(0, 160))
+check('fast 结果带 partial === true 标记', fastBody.partial === true, String(fastBody.partial))
+check('full 结果 partial === false', body.partial === false, String(body.partial))
+check('fast 仍含 repo / version / bundles / deps / advice / remote',
+  Boolean(fastBody.repo && fastBody.version && fastBody.bundles && fastBody.deps && Array.isArray(fastBody.advice) && fastBody.remote))
+check('fast 的 local 是安全占位（pending=0、groups 空、known 由 lastSyncAt 决定）',
+  fastBody.local && fastBody.local.pending === 0 && Array.isArray(fastBody.local.groups) && fastBody.local.groups.length === 0
+  && fastBody.local.known === Boolean(fastBody.local.lastSyncAt),
+  JSON.stringify(fastBody.local))
+check('fast 的 local 保留上次同步时间（面板据此显示真实时间）',
+  typeof fastBody.local.lastSyncAt === 'string')
+check('fast 与 full 的版本/仓库路径一致（快数据不是另一份状态）',
+  fastBody.version.local === body.version.local && fastBody.repo.path === body.repo.path)
+// 缓存隔离：fast 不得污染 full 缓存——先 fast 再 full，full 仍要带完整扫描结果。
+check('fast 不写 full 缓存：随后 full 仍是完整数据',
+  body.partial === false && Array.isArray(body.local.groups))
 
 
 

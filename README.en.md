@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.88** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.89** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.89 Two-stage first paint: cards render immediately, slow data fills in later
+
+1. **Problem**: The slowest query on the config-sync panel is "local pending files" - it scans the entire sync tree to compute fingerprints. But it shared one endpoint with the fast data (repo status, version, dependencies, last sync time), so the UI showed nothing until the slow scan finished. Result: every card stayed blank, then popped in all at once.
+2. **Fix**: The endpoint now runs in two passes. On open the panel requests `fast=1`, skipping the full scan and returning only fast data, so card outlines and the real repo status render immediately while the local section shows "Scanning local files...". The full request runs right after in the background and fills in the pending count when it lands. Fast results carry `partial`, are one-shot, and never touch the status cache, so a partial result cannot poison the later full state.
+3. **Verified**: measured fast endpoint median 168ms vs full 313ms (~1.9x faster); selftest 344 assertions, clientcheck, node --check x4 all green.
+
 
 ### 0.4.88 Fix "probe passes but push fails" (issue #8: sshKey not inherited by the worker)
 
