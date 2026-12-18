@@ -1357,16 +1357,7 @@ $SyncToggleDefaults = [ordered]@{
   'exclude.repoPaths'              = @(
     'conversations/_session-log-guard-backup/',
     'plugin-data/sessions.bak-forcecloud-*/',
-    'plugin-data/attachments.bak-forcecloud-*/',
-    'workspace/SquadLink/reversing/scripts/pe-analyst/out/',
-    'local-plugins/',
-    'plugin-data/our-free-model/rollback/',
-    'plugin-data/mcp/_boot/',
-    'plugin-data/cdp-profile/',
-    'plugin-data/doubao-browser-profile/',
-    'workspace/SquadLink/reversing/',
-    'workspace/dsh-config-sync/_release-*/',
-    'workspace/dsh-config-sync/_dev-*/'
+    'plugin-data/attachments.bak-forcecloud-*/'
   )
   'exclude.pluginDataPatterns'     = @($SyncExtraDefaultExclude)
   'exclude.pluginDataSkipDirs'     = @($SyncExtraDefaultSkipDirs)

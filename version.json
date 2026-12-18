@@ -1,13 +1,10 @@
 {
-  "version": "0.4.94",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.94/dsh-config-sync-plugin-0.4.94.tgz",
+  "version": "0.4.95",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.95/dsh-config-sync-plugin-0.4.95.tgz",
   "releasedAt": "2026-12-18",
-  "notes": "0.4.94 排除名单收编为高级开关（exclude 分类 5 项，随配置同步）：会话逐文件副本排除、仓库额外排除路径（推送前写入本机 .git/info/exclude）、插件数据排除通配、插件数据一级目录跳过、插件数据单文件上限。面板「插件数据与额外路径」卡不再重复编辑旧字段。bundle 包恢复入库（数据仓库 .gitignore 放行 workspace/bundles/bundle-*.tgz）。验证：selftest 全绿、clientcheck、node --check×4、PS1 BOM/ParseFile。",
-  "notesEn": "0.4.94 consolidates exclusion rules into advanced toggles (exclude category, 5 synced toggles): exclude per-file conversation copies, extra repo paths (written to the local .git/info/exclude before push), plugin-data exclusion patterns, plugin-data top-level skip dirs, and the plugin-data max file size. The panel's Plugin data & extra paths card no longer edits the old duplicate fields. Bundle packages are tracked in the repo again (.gitignore allows workspace/bundles/bundle-*.tgz). Verified: selftest green, clientcheck, node --check x4, PS1 BOM/ParseFile.",
+  "notes": "0.4.95 调整排除名单默认值：仓库额外排除路径（exclude.repoPaths）默认只保留备份相关三项（会话日志护栏备份、sessions.bak-forcecloud-*、attachments.bak-forcecloud-*），不再默认排除 local-plugins、浏览器 profile、_release/_dev 等目录；需要排除这些目录可在「高级开关 → 排除名单」自行添加。",
+  "notesEn": "0.4.95 adjusts exclusion defaults: extra repo exclusion paths (exclude.repoPaths) now default to the three backup-related entries only (session-log guard backup, sessions.bak-forcecloud-*, attachments.bak-forcecloud-*), dropping default exclusions for local-plugins, browser profiles, _release/_dev, etc. Add those paths yourself under Advanced switches -> Exclusions if needed.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 705366,
-  "sha256": "6842d556c894944bf598839b2c7ccfaef1bf7d8feb0208e04ef4ead128192c61",
-  "npmSha256": "0834f393023fa0ea62390f5663634b17c4fcc4b70c5ddc813928054a4a36a5f7",
-  "npmBytes": 712790,
-  "npmShasum": "7f47c03c4b467e56e99184863dad15b8d9319163"
+  "tgzBytes": 705709,
+  "sha256": "dd4e7b85bd54461c0a83135e0100ee35fe43c016461782284697afa136690650"
 }

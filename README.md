@@ -439,6 +439,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.95 排除名单默认值收窄为备份相关
+
+1. `exclude.repoPaths`（仓库额外排除路径）默认值只保留三项备份相关路径：`conversations/_session-log-guard-backup/`、`plugin-data/sessions.bak-forcecloud-*/`、`plugin-data/attachments.bak-forcecloud-*/`。
+2. 不再默认排除 `local-plugins/`、浏览器 profile、`_release-*`/`_dev-*`、`SquadLink` 逆向产物等目录；需要排除时可自行在「高级开关 → 排除名单 → 仓库额外排除路径」中添加。
+3. `toggles-schema.json` 与 `runtime/dsh-sync-common.ps1` 默认值同步，文档重新生成，selftest 新增默认值一致性断言。
+
 ### 0.4.94 排除名单收编为高级开关 + bundle 包恢复入库
 
 1. **排除规则统一入口**：原先散落在数据仓库 `.gitignore` 和 `config-sync-extra.json` 里的排除规则，收编成面板「高级开关 → 排除名单」分类下的 5 个开关（随配置同步）：`exclude.conversationsFiles`（会话逐文件副本排除）、`exclude.repoPaths`（仓库额外排除路径）、`exclude.pluginDataPatterns`（插件数据排除通配）、`exclude.pluginDataSkipDirs`（插件数据一级目录跳过）、`exclude.pluginDataMaxFileBytes`（插件数据单文件上限）。

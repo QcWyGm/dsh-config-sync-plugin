@@ -441,6 +441,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.95 Exclusion defaults narrowed to backup-related entries
+
+1. `exclude.repoPaths` (extra repo exclusion paths) now defaults to three backup-related entries only: `conversations/_session-log-guard-backup/`, `plugin-data/sessions.bak-forcecloud-*/`, `plugin-data/attachments.bak-forcecloud-*/`.
+2. Default exclusions no longer include `local-plugins/`, browser profiles, `_release-*`/`_dev-*`, `SquadLink` reversing outputs, etc.; add them yourself under Advanced switches -> Exclusions -> Extra repo exclusion paths if needed.
+3. Defaults stay in sync between `toggles-schema.json` and `runtime/dsh-sync-common.ps1`; docs regenerated; selftest gained a default consistency assertion.
+
 ### 0.4.94 Exclusion rules consolidated into advanced toggles + bundle packages back in the repo
 
 1. **Single home for exclusions**: the rules previously scattered across the data repo's `.gitignore` and `config-sync-extra.json` are now 5 synced advanced toggles under "Advanced switches → Exclusions": `exclude.conversationsFiles` (exclude per-file conversation copies), `exclude.repoPaths` (extra repo exclusion paths), `exclude.pluginDataPatterns` (plugin-data exclusion patterns), `exclude.pluginDataSkipDirs` (plugin-data top-level skip dirs), and `exclude.pluginDataMaxFileBytes` (plugin-data max file size).

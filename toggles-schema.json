@@ -1226,16 +1226,7 @@
           "default": [
             "conversations/_session-log-guard-backup/",
             "plugin-data/sessions.bak-forcecloud-*/",
-            "plugin-data/attachments.bak-forcecloud-*/",
-            "workspace/SquadLink/reversing/scripts/pe-analyst/out/",
-            "local-plugins/",
-            "plugin-data/our-free-model/rollback/",
-            "plugin-data/mcp/_boot/",
-            "plugin-data/cdp-profile/",
-            "plugin-data/doubao-browser-profile/",
-            "workspace/SquadLink/reversing/",
-            "workspace/dsh-config-sync/_release-*/",
-            "workspace/dsh-config-sync/_dev-*/"
+            "plugin-data/attachments.bak-forcecloud-*/"
           ],
           "sync": true,
           "labelZh": "仓库额外排除路径",

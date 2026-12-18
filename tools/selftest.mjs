@@ -1871,6 +1871,14 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
     check('EXCLUDE 5 开关进默认值表 + 同步清单 + 范围表',
       exclIds.every((id) => defsE.includes(`'${id}'`) && idsE.includes(`'${id}'`))
       && /'exclude\.pluginDataMaxFileBytes'\s*=\s*@\(/.test(comE), 'dsh-sync-common.ps1')
+    {
+      const repoDefaults = Array.isArray(flatE['exclude.repoPaths']?.default) ? flatE['exclude.repoPaths'].default : []
+      const psRepoMatch = comE.match(/'exclude\.repoPaths'\s*=\s*@\(([\s\S]*?)\)/)
+      const psRepoDefaults = psRepoMatch ? [...psRepoMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]) : []
+      check('EXCLUDE repoPaths 默认值仅备份相关且 schema/PS 一致',
+        repoDefaults.length === 3 && repoDefaults.every((p) => p.includes('backup') || p.includes('.bak-'))
+        && JSON.stringify(repoDefaults) === JSON.stringify(psRepoDefaults), 'toggles-schema.json / dsh-sync-common.ps1')
+    }
     check('EXCLUDE Write-SyncGitExclude 生成自动段并支持会话开关',
       comE.includes('function Write-SyncGitExclude') && comE.includes('# >>> dsh-config-sync exclude (auto) >>>')
       && comE.includes("Test-SyncToggle $T 'exclude.conversationsFiles'") && comE.includes("Get-SyncToggleList $T 'exclude.repoPaths'"), 'dsh-sync-common.ps1')
