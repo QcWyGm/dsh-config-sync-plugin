@@ -6,5 +6,8 @@
   "notesEn": "0.4.89 two-stage first paint: cards render immediately, slow data fills in later. Problem: local pending files is the slowest query (full directory scan for fingerprints) but shared one endpoint with the fast data (repo status/version/deps/last sync), so the UI showed nothing until the slow scan finished and every card popped in at once. Fix: the endpoint now runs in two passes - on open the panel requests fast=1, skipping the full scan and returning only fast data, so card outlines and real repo status render immediately while the local section shows 'Scanning local files...'; the full request runs right after in the background and fills in the pending count when it lands. Fast results carry partial, are one-shot, and never touch the status cache, so a partial result cannot poison the later full state. Verified: fast endpoint median 168ms vs full 313ms (~1.9x); selftest 344 assertions, clientcheck, node --check x4 all green.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 686575,
-  "sha256": "1dbe08486401f41c5e95ef3b6d90d714a4e6246531599fb0b5a9096a99642877"
+  "sha256": "1dbe08486401f41c5e95ef3b6d90d714a4e6246531599fb0b5a9096a99642877",
+  "npmSha256": "8330d394d904a6091969dae242ef2869dfdd2dd51c077e2bc0380d5ab990f922",
+  "npmBytes": 693940,
+  "npmShasum": "444f26f82ab556fab8c93fe3c477ca237ecfae0b"
 }
