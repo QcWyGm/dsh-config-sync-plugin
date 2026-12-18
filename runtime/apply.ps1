@@ -234,9 +234,17 @@ function Sync-WorkspaceApply {
   foreach ($s in $skippedPlan) { Warn ('跳过资料还原（未勾选同步）工作区：{0}（登记条目仍合并）' -f $s.Title) }
   $filesPlan = @($plan | Where-Object { Test-SyncItemEnabled $Scope 'workspace' $_.Id })
 
+  # 0.4.89：默认工作区槽「内容还原」也受 limits.defaultWorkspaceFiles 约束（与 capture.ps1 313/318 对齐）。
+  # 关闭时登记条目仍并入 workspace.json（保留工作区与会话归属），仅跳过该槽目录内容——
+  # 与 capture 侧「登记条目保留、跳过内容抓取」一致；开启时行为不变。
+  $includeDefaultWsFiles = Test-SyncToggle $T 'limits.defaultWorkspaceFiles'
   # 1) 资料还原（字节保真，覆盖前先备份本机现有文件）
   $nAdd = 0; $nDel = 0; $nBk = 0
   foreach ($e in $filesPlan) {
+    if (-not $includeDefaultWsFiles -and (([string]$e.Slot -ieq 'default-workspace') -or ([string]$e.Title -ieq 'default-workspace'))) {
+      Warn ('按开关跳过默认工作区资料还原（limits.defaultWorkspaceFiles=false）：{0}（登记条目仍合并）' -f $e.Title)
+      continue
+    }
     $srcRoot = Join-Path $wsDir $e.Slot
     # 0.4.40：bundle 解包快路径。若该槽只有 bundle 包（逐文件副本已删），从包还原到本地，
     # 解包器已做 tar-slip 防护 + mtime 精确还原 + BOM 字节保真，等价于逐文件还原。
@@ -869,12 +877,13 @@ function Sync-ConversationApply {
   $blocks = @(
     @{ Repo = 'sessions';                     Dst = (Join-Path $DshHome 'sessions');                                         Remap = $true  },
     @{ Repo = 'attachments';                  Dst = (Join-Path $DshHome 'attachments');                                      Remap = $false },
-    # session_projcache 是可重建的缓存（coldSnapshot）；
-    # 同步旧 projcache 会带来 A 机的 token 计量状态（如超长 surfaceTokens），
-    # 导致 B 机 compaction 无法触发、直接把全量 surface 发给 provider 报 context overflow。
-    # 这里跳过同步，让 DSH 启动时从 session log 重建（基于 B 机实际模型配置）。
+    # 0.4.89：session_projcache 落地侧也由 limits.sessionProjcache 门控（与 capture.ps1 605/611 对齐）。
+    # projcache 是可重建的项目缓存、含 A 机 token 计量状态，cwd 由下方 fix-session-cwd 对齐；
+    # 开关默认关=不落地（维持"让 DSH 从 session log 重建"），显式开=兑现 schema「采集并还原」承诺。
+    @{ Repo = 'session_projcache';            Dst = (Join-Path $DshHome 'storages\session_projcache\sessions');             Remap = $false },
     @{ Repo = 'vision_router_session_policy'; Dst = (Join-Path $DshHome 'storages\vision_router_session_policy\policies');  Remap = $false }
   )
+  $keepProjcache = Test-SyncToggle $T 'limits.sessionProjcache'
   $nAdd = 0; $nBk = 0; $nSkipOrphan = 0
   # 会话日志不能整文件覆盖：本机可能比仓库更新（本机后面又追加了事件），仓库也可能带着
   # 另一条 lineage。直接覆盖会让一方的事件整段消失或首尾拼接，DSH 启动时报 "seq gap"。
@@ -882,6 +891,10 @@ function Sync-ConversationApply {
   $guardJobs = [System.Collections.Generic.List[object]]::new()
   $guardBackupDir = Join-Path $BackupDir 'session-log-guard'
   foreach ($b in $blocks) {
+    if ($b.Repo -eq 'session_projcache' -and -not $keepProjcache) {
+      Say '  已按开关跳过 session_projcache 落地（limits.sessionProjcache = false），让 DSH 从 session log 重建'
+      continue
+    }
     $srcRoot = Join-Path $convDir $b.Repo
     if (-not (Test-Path -LiteralPath $srcRoot)) { continue }
     if (-not (Test-Path -LiteralPath $b.Dst)) { New-Item -ItemType Directory -Path $b.Dst -Force | Out-Null }
@@ -2285,7 +2298,7 @@ function Invoke-PullContentVerify {
       $rel = Get-RelPath $srcRoot $f.FullName
       if (-not $rel) { continue }
       # mnemon 的开关分区：关闭的分区不核对落地（本机不该有、也不该被要求有）
-      if ($p.Label -eq 'mnemon' -and -not (Test-MnemonRelEnabled $T $rel)) { $stat.skipped++; continue }
+      if ($p.Label -eq 'mnemon' -and -not (Test-MnemonRelEnabled $T $rel $AppRoot $DshHome)) { $stat.skipped++; continue }
       $dst = Join-Path $p.Dst $rel
       if (-not (Test-Path -LiteralPath $dst)) {
         $stat.missing++
@@ -2387,13 +2400,13 @@ function Invoke-PullContentVerify {
       $cSrc = Join-Path $RepoRoot $p.Repo
       if (-not (Test-Path -LiteralPath $cSrc)) { continue }
       $repoFiles = @(Get-TreeFiles -Root $cSrc -Quiet)
-      if ([bool]$p.Mnemon) { $repoFiles = @($repoFiles | Where-Object { Test-MnemonRelEnabled $T (Get-RelPath $cSrc $_.FullName) }) }
+      if ([bool]$p.Mnemon) { $repoFiles = @($repoFiles | Where-Object { Test-MnemonRelEnabled $T (Get-RelPath $cSrc $_.FullName) $AppRoot $DshHome }) }
       $repoN = $repoFiles.Count
       $localN = 0
       if (Test-Path -LiteralPath $p.Dst) {
         $lf = @(Get-TreeFiles -Root $p.Dst -Quiet)
         # 本机侧的关闭分区文件也排除，保持口径一致
-        if ([bool]$p.Mnemon) { $lf = @($lf | Where-Object { Test-MnemonRelEnabled $T (Get-RelPath $p.Dst $_.FullName) }) }
+        if ([bool]$p.Mnemon) { $lf = @($lf | Where-Object { Test-MnemonRelEnabled $T (Get-RelPath $p.Dst $_.FullName) $AppRoot $DshHome }) }
         $localN = $lf.Count
       }
       $counts[$p.Key] = [ordered]@{ repo = $repoN; local = $localN; delta = ($repoN - $localN) }

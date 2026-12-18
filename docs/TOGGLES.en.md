@@ -55,7 +55,7 @@ Decides whether a local file counts as changed. Turn the wrong one off and edits
 
 ### `compare.binaryRawHash` — Hash binaries as raw bytes
 
-- **What it does**：Files matching the binary extension list are hashed as raw bytes, with no UTF-8 decode or CRLF normalization.
+- **What it does**：On: hash files matching the binary extension list as raw bytes. Off: hash them with text normalization.
 - **⚠ Risk (what happens if you set it the other way)**：Off decodes .zstd session logs as text: two files differing by one invalid UTF-8 byte hash identically after normalization, so the change is silently dropped.
 - **Wired in**：`capture.ps1 Get-NormalizedHash`
 
@@ -67,7 +67,7 @@ Decides whether a local file counts as changed. Turn the wrong one off and edits
 
 ### `compare.hybridMode` — Hybrid hash for large files
 
-- **What it does**：Small text files are still fully hashed so no content is lost; large files, binaries and session logs use a fast-path check when size and mtime are unchanged, speeding up push scans.
+- **What it does**：On: verify in hybrid mode, replacing the strict deepVerify path.
 - **⚠ Risk (what happens if you set it the other way)**：If a fast-path file changes but an external tool preserves its mtime, that change can be missed this round; the next change to that file for any reason is still captured.
 - **Wired in**：`runtime/capture.ps1`
 
@@ -138,7 +138,7 @@ Delete the repo copy when it no longer exists locally. **The only group that des
 
 - **What it does**：Whether unchecking a group or item in Sync content also deletes the repo copy.
 - **⚠ Risk (what happens if you set it the other way)**：Destructive: unchecking means "skip for now", but with this on it means "delete the cloud copy now". Not reversible.
-- **Wired in**：`dsh-sync-common.ps1 Test-SyncDeleteCloud`
+- **Wired in**：`runtime/dsh-sync-common.ps1 Skip-SyncGroup / Skip-SyncItem`
 
 ### `mirror.mnemonRuntime` — Sync memory runtime data (runtime / data / state)
 
@@ -228,12 +228,12 @@ Pack large, rarely-changing small-file trees (dependencies, libraries) into cont
 |---|---|---|---|---|
 | `bundle.enabled` | bool | off | — | **synced** |
 | `bundle.probeEnabled` | bool | off | — | local only |
-| `bundle.minFiles` | number | 2000 | undefined–undefined | **synced** |
-| `bundle.targetMB` | number | 80 | undefined–undefined | **synced** |
-| `bundle.hardMB` | number | 90 | undefined–undefined | **synced** |
+| `bundle.minFiles` | number | 2000 | 100–100000 | **synced** |
+| `bundle.targetMB` | number | 80 | 10–90 | **synced** |
+| `bundle.hardMB` | number | 90 | 20–94 | **synced** |
 | `bundle.autoDetect` | bool | on | — | **synced** |
 | `bundle.releaseHistory` | bool | off | — | local only |
-| `bundle.repoCapMB` | number | 950 | undefined–undefined | local only |
+| `bundle.repoCapMB` | number | 950 | 100–1024 | local only |
 | `bundle.autoRelease` | bool | off | — | **synced** |
 | `bundle.includeSlots` | list | 0 entries | — | **synced** |
 | `bundle.excludeSlots` | list | 0 entries | — | **synced** |
@@ -264,25 +264,25 @@ Pack large, rarely-changing small-file trees (dependencies, libraries) into cont
 
 ### `bundle.hardMB` — Bundle hard cap (MB)
 
-- **What it does**：Any bundle over this size is refused with a warning; must stay below the 95MB push line.
+- **What it does**：Oversized single files are packed separately and marked Oversize; packing is not rejected.
 - **⚠ Risk (what happens if you set it the other way)**：Exceeding the push line gets rejected by the remote.
 - **Wired in**：`runtime/dsh-bundle.ps1 New-BundlePackages`
 
 ### `bundle.autoDetect` — Auto-detect static directories
 
-- **What it does**：Detect candidates by structure markers and observed stability.
+- **What it does**：On: auto-detect static directory candidates. Off: use only explicitly specified slots.
 - **⚠ Risk (what happens if you set it the other way)**：Misclassifying a frequently-changing tree as static causes frequent full repacks.
 - **Wired in**：`runtime/dsh-bundle.ps1 Get-BundleCandidates`
 
-### `bundle.releaseHistory` — Rewrite Git history to reclaim quota
+### `bundle.releaseHistory` — Auto-clean Git history on push failure
 
-- **What it does**：Use git filter-repo to purge old blobs and truly reclaim the 1GB quota. **Destructive**: rewrites all commit SHAs; every machine must re-clone.
-- **⚠ Risk (what happens if you set it the other way)**：On rewrites history; both machines must delete and re-clone or the next push conflicts.
-- **Wired in**：`runtime/dsh-bundle.ps1 Remove-StaleBundles / index.js`
+- **What it does**：On: on a push failure (quota or oversized file), automatically clean git history and retry with force push; the other machine must re-clone.
+- **⚠ Risk (what happens if you set it the other way)**：Rewrites history and force-pushes; the other machine must delete and re-clone or the next push conflicts.
+- **Wired in**：`runtime/sync.ps1 push 失败分支 Invoke-GitHistoryCleanup`
 
 ### `bundle.repoCapMB` — Repo size cap (MB)
 
-- **What it does**：Refuse push when repo total bytes exceed this, leaving headroom under Gitee 1GB.
+- **What it does**：Cap the repository size; pushes are blocked when the cap is exceeded.
 - **⚠ Risk (what happens if you set it the other way)**：Above 1GB Gitee rejects the push outright.
 - **Wired in**：`runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1`
 
@@ -367,7 +367,7 @@ Whether Restore really writes the pre-sync config back. Measured on 0.4.27: a 68
 
 ### `restore.verifyAfterWrite` — Verify each file after write
 
-- **What it does**：After restoring, hash every written file and compare it with the snapshot source.
+- **What it does**：Verifies after write and reports; does not block.
 - **⚠ Risk (what happens if you set it the other way)**：Off leaves restore with no verification at all — the old version had zero hash checks and still exited 0 on a broken write.
 - **Wired in**：`restore.ps1 校验段`
 
@@ -410,13 +410,13 @@ After a pull, check that what landed locally really matches the repo. 0.4.27 ver
 
 ### `landing.countCompare` — File count compare
 
-- **What it does**：Compare repo file counts with local file counts per category and record the delta in pull-landing-check.json.
+- **What it does**：Only compares count differences and reports them; does not block.
 - **⚠ Risk (what happens if you set it the other way)**：Off leaves only directory-count comparison; losing half the files in one folder stays invisible.
 - **Wired in**：`apply.ps1 Test-PullLanding`
 
 ### `landing.contentVerifyWorkspace` — Per-file hash for workspace slots
 
-- **What it does**：Hash user workspace files under workspace\<slot> during pull landing check. Off by default: workspaces often contain scripts, build artifacts and files rewritten by DSH at runtime, so cross-machine line endings/local edits produce noisy diffs, and a huge slot (~49k files measured) stalls pull finalization for ~10 minutes. Off keeps existence + count checks only.
+- **What it does**：Master switch for per-file hashing across all workspace slots.
 - **⚠ Risk (what happens if you set it the other way)**：Off means workspace content mismatches are not detected at landing (pull restore itself is byte-preserving; missing/count are still reported). Turn on for strict byte parity.
 - **Wired in**：`apply.ps1 Invoke-PullContentVerify`
 
@@ -480,7 +480,7 @@ The same session id across multiple workspace segments fails DSH's workspace ser
 
 - **What it does**：Off by default. When on, apply writes background-session/workspace archive state into dsh-session-manager's workspace-archives.v1.json channel (the enhanced sidebar hides from it). Note session-manager workspace archiving hides the whole workspace from the enhanced sidebar (reversible) and is coarse-grained; prefer the panel Hidden-align card to review manually before enabling permanently.
 - **⚠ Risk (what happens if you set it the other way)**：Auto workspace archiving hides whole workspaces in the session-manager enhanced sidebar (one-click restore); to hide only individual sessions use the panel session-level archive instead of keeping this on.
-- **Wired in**：`apply.ps1 / index.js hidden-align`
+- **Wired in**：`runtime/apply.ps1 Sync-WorkspaceApply`
 
 ## notices · Notices & summary
 

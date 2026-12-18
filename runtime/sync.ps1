@@ -1000,6 +1000,30 @@ if ($Action -eq 'push') {
   # 这里在提交前把超限文件从索引撤回（文件留在磁盘不动），其余内容照常提交、照常推送。
   $pushHardLimit = 95MB   # 100MB 是 Gitee/GitHub/GitLab 的判定线，留 5MB 余量，别卡边界
   $pushWarnLimit = 50MB
+  # ---------- 仓库总量闸门（bundle.repoCapMB，默认 950MB） ----------
+  # 单文件上限挡「单个大文件」；Gitee 免费仓库 1GB 配额挡的是仓库总体积，两者是不同闸门。
+  # 0.4.89 接入 bundle.repoCapMB：提交前量一次仓库总字节（含 .git 历史），超限直接阻断
+  # 推送并提示清理旧包/清史，省得白推一次被远端拒收。口径与 dsh-bundle.ps1 Get-BundleRepoBytes 一致。
+  $repoCapMB = Get-SyncToggleNum $T 'bundle.repoCapMB'
+  if ($repoCapMB -gt 0) {
+    $repoCapBytes = [long]$repoCapMB * 1MB
+    $repoBytes = [long]0
+    if (Get-Command Get-BundleRepoBytes -ErrorAction SilentlyContinue) {
+      # capture/apply 进程点源过 dsh-bundle.ps1 时直接复用其实现
+      $repoBytes = [long](Get-BundleRepoBytes $RepoRoot)
+    } else {
+      # sync.ps1 只点源 dsh-sync-common.ps1，未点源 dsh-bundle.ps1：内联同口径统计兜底
+      try {
+        foreach ($f in @([IO.Directory]::EnumerateFiles($RepoRoot, '*', [IO.SearchOption]::AllDirectories))) {
+          try { $repoBytes += [long]([IO.FileInfo]::new($f)).Length } catch { }
+        }
+      } catch { }
+    }
+    if ($repoBytes -gt $repoCapBytes) {
+      Die (("仓库总量超限（{0:N1} MB > bundle.repoCapMB={1:N0} MB），已阻断推送。" +
+            "`n      处理：清理仓库目录里的旧分包/大文件，或开启 bundle.releaseHistory 释放 git 历史配额。") -f ($repoBytes / 1MB), $repoCapMB)
+    }
+  }
   if ($pending.Count -gt 0) {
     $tooLarge = @()
     foreach ($rel in $pending) {
@@ -1164,11 +1188,12 @@ if ($Action -eq 'push') {
     $nonFastForwardHit = [bool]($pushOut -match 'non-fast-forward|fetch first|\[rejected\]')
 
     # 0.4.62：推送失败后再清史（保速）。仅当失败原因是「远端拒收」类（配额超限 / 文件超限 /
-    # pre-receive 拒绝）时，且高级开关 safety.cleanupGitHistoryOnPushFailure 打开，才重建 orphan
-    # 单根快照并 force push 重试。网络失败、远端领先（竞态）不触发——改写历史对它们无意义。
+    # pre-receive 拒绝）时，才重建 orphan 单根快照并 force push 重试。网络失败、远端领先
+    # （竞态）不触发——改写历史对它们无意义。触发开关二选一：safety.cleanupGitHistoryOnPushFailure
+    # 或 0.4.89 起新接线的 bundle.releaseHistory（释放 git 历史配额），任一打开即复用该函数。
     # 清史成功即正常收尾；失败则不在这里 Die，继续走下面针对原始失败原因的详细报告。
     $cleanupWorthTrying = ($quotaHit -or $rejectedHit -or $remoteOversized.Count -gt 0 -or $histTooLarge.Count -gt 0) -and (-not $networkHit) -and (-not $nonFastForwardHit)
-    if ($cleanupWorthTrying -and (Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure')) {
+    if ($cleanupWorthTrying -and ((Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure') -or (Test-SyncToggle $T 'bundle.releaseHistory'))) {
       if (Invoke-GitHistoryCleanup $branch) {
         Ok "已推送：$(& $git -C $RepoRoot log -1 --oneline)"
         Write-SyncState 'push'

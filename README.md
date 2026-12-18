@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.89** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.90** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,6 +438,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.90 修复一批高级开关「看着能开、实际没接线」
+
+1. **问题**：对高级开关做了一次只读审查，发现一批开关在面板上能切换、schema 也声明生效，但执行体里要么根本没读、要么读的和描述不符，共 18 项。典型现象：镜像删除开关方向写反（默认关的反而被当成允许删除）；比较性能开关没真正接进比对；`skipped` 通知关不掉；10 个声明 `sync=true` 的开关没进跨机同步清单（其中 8 个连默认值表都没有，导出/导入时直接被门槛挡掉，改了也不跨机）；bundle 的自动识别 / 清史 / 仓库容量闸门三处没接真实执行点；两个 limits 开关只在采集侧拦、还原落地侧没拦；数字开关缺 min/max 能填任意值；bundle 徽标写死显示「已启用」。
+2. **修复**：逐项按真实行为补齐接线，并把文档描述纠正为实际行为——5 组镜像删除统一走 `-not` 判定；`binaryRawHash` / `hybridMode` 真正接进比对；`emitSkipped` 关闭时不落库；10 个开关补进同步清单、8 个补进默认值表；`bundle.autoDetect` / `releaseHistory` / `repoCapMB` 接到真实执行点；两个 limits 开关在还原落地侧拦；补齐 min/max，修正 8 项描述与 wired 指向；徽标按 `bundle.enabled` 实际值渲染。
+3. **验证**：selftest 新增 18 条 AUDIT 断言全绿、clientcheck、node --check 四项、8 个 ps1 的 BOM + ParseFile syntaxErrs=0。
+
 
 ### 0.4.89 首屏分两段加载：卡片先出轮廓，慢数据后台再补
 

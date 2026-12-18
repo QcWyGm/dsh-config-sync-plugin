@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.89** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.90** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.90 Fix a batch of advanced toggles that looked enabled but were never wired
+
+1. **Problem**: A read-only audit of the advanced toggles found 18 cases where a toggle can be flipped in the panel and is declared effective in the schema, yet the worker scripts either never read it or read something different from the description. Typical symptoms: mirror-delete switches had reversed polarity (the default-off ones were treated as "allow delete"); comparison-performance switches were not wired into the comparator; `skipped` notices could not be turned off; 10 `sync=true` toggles were missing from the cross-machine sync list (8 of them also had no default-table entry, so export/import dropped them and changes never crossed machines); three bundle switches (autoDetect / releaseHistory / repoCapMB) had no real execution hook; two limits switches only gated collection, not landing; numeric switches had no min/max so any value could be entered; the bundle badge was hard-coded as "Enabled".
+2. **Fix**: Each item is now wired to its real read point and docs corrected to actual behavior - all 5 mirror-delete groups use the `-not` check; `binaryRawHash` / `hybridMode` are wired into compare; `emitSkipped` suppresses skipped notices when off; the 10 toggles are added to the sync list and 8 to the defaults table; `bundle.autoDetect` / `releaseHistory` / `repoCapMB` are wired to real execution points; both limits switches gate on the restore/landing side; min/max and 8 descriptions plus wired pointers are corrected; the badge now renders from the real `bundle.enabled` value.
+3. **Verified**: 18 new AUDIT assertions in selftest all green, clientcheck, node --check x4, and all 8 ps1 BOM + ParseFile syntaxErrs=0.
+
 
 ### 0.4.89 Two-stage first paint: cards render immediately, slow data fills in later
 

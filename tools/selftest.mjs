@@ -1668,6 +1668,111 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
     check('R1 8 处场景判据都改走 autoRestartEnabled', callCount >= 8, String(callCount))
   }
 
+  // --- AUDIT-0.4.90：审查修复生效性（wired 真实读取 + 同步清单 + 镜像门控 + schema 数字/min-max） ---
+  // 审查报告发现「schema 声明 vs 真实行为」有一批不符；本块逐项断言代码侧已按审查结论落地，
+  // 防止发版后开关在面板上看着能用、实际没接线/没跨机同步。每条都指向真实落地的文本。
+  {
+    const rootA = hereSelf2()
+    const rd = (rel) => readFileSync(join(rootA, '..', rel), 'utf8')
+    const cap = rd('runtime/capture.ps1')
+    const com = rd('runtime/dsh-sync-common.ps1')
+    const app = rd('runtime/apply.ps1')
+    const bun = rd('runtime/dsh-bundle.ps1')
+    const syn = rd('runtime/sync.ps1')
+    const sch = JSON.parse(rd('toggles-schema.json'))
+    const reg = JSON.parse(rd('plugin-toggle-registry.json'))
+    const idxA = rd('index.js')
+    const cliA = rd('client.js')
+    const flat = {}
+    for (const cat of (sch.categories || [])) for (const t of (cat.toggles || [])) flat[t.id] = t
+
+    // 第一档：镜像删除反向接线（5 组）——旧版少一层 -not，默认关的开关反被当成「允许删除」。
+    check('AUDIT mirror 5 组删除统一走 -not Test-SyncMirrorAllowed',
+      ['workspace', 'session', 'skills', 'pluginData', 'extra']
+        .every((t) => cap.includes(`-not (Test-SyncMirrorAllowed $T 'mirror.${t}'`)),
+      'capture.ps1')
+    check('AUDIT mirror.skills 用 onDisk 判定（被忽略规则挡掉但本机仍在→保留）',
+      /\$onDisk = Test-Path -LiteralPath \(Join-Path \$skillsSrc \$_\.Name\)[\s\S]{0,180}'mirror\.skills' \(\[bool\]\$onDisk\)/.test(cap), 'capture.ps1')
+    check('AUDIT plugin-toggle-registry mirror.mnemonSkills 覆盖三个根文件',
+      ['ledger', 'preferences', 'auto-adoption-budget']
+        .every((n) => (reg.plugins || []).some((p) => (p.partitions || []).some((q) =>
+          q.toggleId === 'mirror.mnemonSkills' && (q.match || []).some((m) => m.includes('^' + n + '\\.json$'))))),
+      'plugin-toggle-registry.json')
+
+    // 第二档：比较性能开关真实生效。
+    check('AUDIT compare.binaryRawHash 已接 Get-NormalizedHash',
+      cap.includes("Test-SyncBinaryPath $path $T) -and (Test-SyncToggle $T 'compare.binaryRawHash')"), 'capture.ps1')
+    check('AUDIT compare.hybridMode 真实生效（定义不再叠 CmpDeep，判定只用 CmpHybrid）',
+      /\$script:CmpHybrid = \(Test-SyncToggle \$T 'compare\.hybridMode'\) -and -not \[bool\]\$DeepVerify/.test(cap)
+      && /if \(\$script:CmpHybrid\) \{/.test(cap)
+      && !cap.includes('$script:CmpHybrid -and -not $script:CmpDeep'), 'capture.ps1')
+
+    // 第三档：notices.emitSkipped 真拦 skipped；10 个 sync=true 开关进跨机清单 + 默认值表。
+    check('AUDIT notices.emitSkipped 关闭时不落 skipped 通知',
+      com.includes("if ($Kind -eq 'skipped' -and -not (Test-SyncToggle $T 'notices.emitSkipped')) { return }"), 'dsh-sync-common.ps1')
+    {
+      const idsBlock = (com.match(/\$SyncToggleSyncIds = @\([\s\S]*?\r?\n\)/) || [''])[0]
+      const defsBlock = (com.match(/\$SyncToggleDefaults = \[ordered\]@\{[\s\S]*?\r?\n\}/) || [''])[0]
+      const ten = ['restore.verifyMaxFiles', 'notices.backgroundStatusCache', 'safety.cleanupGitHistoryOnPushFailure',
+        'restart.master', 'restart.autoPull', 'restart.autoPush', 'restart.manualPull', 'restart.manualPush',
+        'restart.emptyPull', 'restart.restore']
+      check('AUDIT 10 个 sync=true 开关全进 $SyncToggleSyncIds',
+        ten.every((id) => idsBlock.includes(`'${id}'`)), 'dsh-sync-common.ps1')
+      check('AUDIT 8 个新开关进默认值表（否则 Export/Import 门槛仍挡）',
+        ['notices.backgroundStatusCache', 'restart.master', 'restart.autoPull', 'restart.autoPush',
+          'restart.manualPull', 'restart.manualPush', 'restart.emptyPull', 'restart.restore']
+          .every((id) => defsBlock.includes(`'${id}'`)), 'dsh-sync-common.ps1')
+    }
+
+    // 第四档：bundle 三处接线 + 落地侧门控。
+    check('AUDIT bundle.autoDetect 接 Get-BundleCandidates（关时仅显式 includeSlots）',
+      bun.includes("$autoDetect = [bool]$T['bundle.autoDetect']")
+      && /if \(\$autoDetect\)/.test(bun)
+      && bun.includes("if (-not $reason -and -not $autoDetect -and $incl -contains $slot) { $reason = 'included' }"), 'dsh-bundle.ps1')
+    check('AUDIT bundle.releaseHistory 接真实清史（push 失败 OR 触发 Invoke-GitHistoryCleanup）',
+      syn.includes("(Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure') -or (Test-SyncToggle $T 'bundle.releaseHistory')")
+      && syn.includes('Invoke-GitHistoryCleanup $branch'), 'sync.ps1')
+    check('AUDIT bundle.repoCapMB 仓库总量闸门（推送前量总字节，超限阻断）',
+      syn.includes("Get-SyncToggleNum $T 'bundle.repoCapMB'")
+      && syn.includes('$repoBytes -gt $repoCapBytes')
+      && syn.includes('仓库总量超限（{0:N1} MB > bundle.repoCapMB=')
+      && syn.includes('已阻断推送'), 'sync.ps1')
+    check('AUDIT limits.defaultWorkspaceFiles 落地侧门控（登记条目保留、只跳内容）',
+      app.includes("Test-SyncToggle $T 'limits.defaultWorkspaceFiles'")
+      && app.includes('limits.defaultWorkspaceFiles=false）：{0}（登记条目仍合并）'), 'apply.ps1')
+    check('AUDIT limits.sessionProjcache 落地侧门控（默认关不落地）',
+      app.includes("$keepProjcache = Test-SyncToggle $T 'limits.sessionProjcache'")
+      && app.includes("if ($b.Repo -eq 'session_projcache' -and -not $keepProjcache)"), 'apply.ps1')
+    check('AUDIT apply mnemon 核对点 3 处统一传 $AppRoot $DshHome',
+      (app.match(/Test-MnemonRelEnabled \$T[^\n]*\$AppRoot \$DshHome/g) || []).length >= 3, 'apply.ps1')
+
+    // 第五档：schema 描述按真实行为纠正 + 四项 min/max + wired 纠偏 + 徽标。
+    check('AUDIT schema 描述按真实行为纠正（8 项）',
+      flat['compare.binaryRawHash'].descZh.includes('原始字节哈希')
+      && flat['compare.hybridMode'].descZh.includes('替代 deepVerify')
+      && flat['bundle.autoDetect'].descZh.includes('关闭时仅用显式指定的槽')
+      && flat['bundle.hardMB'].descZh.includes('不拒绝打包')
+      && flat['bundle.repoCapMB'].descZh.includes('超限阻断推送')
+      && flat['bundle.releaseHistory'].descZh.includes('自动清史')
+      && flat['restore.verifyAfterWrite'].descZh.includes('不阻断')
+      && flat['landing.countCompare'].descZh.includes('不阻断')
+      && flat['landing.contentVerifyWorkspace'].descZh.includes('所有工作区槽'), 'toggles-schema.json')
+    check('AUDIT bundle 四项 min/max 补齐且对齐 PS 范围',
+      flat['bundle.minFiles'].min === 100 && flat['bundle.minFiles'].max === 100000
+      && flat['bundle.targetMB'].min === 10 && flat['bundle.targetMB'].max === 90
+      && flat['bundle.hardMB'].min === 20 && flat['bundle.hardMB'].max === 94
+      && flat['bundle.repoCapMB'].min === 100 && flat['bundle.repoCapMB'].max === 1024, 'toggles-schema.json')
+    check('AUDIT wired 指向真实读取点（deleteCloud / smArchiveAlign / releaseHistory）',
+      flat['mirror.deleteCloud'].wired.includes('Skip-SyncGroup')
+      && flat['sessions.smArchiveAlign'].wired.includes('apply.ps1')
+      && flat['bundle.releaseHistory'].wired.includes('Invoke-GitHistoryCleanup'), 'toggles-schema.json')
+    check('AUDIT bundle.enabled 徽标按实际值渲染（默认未启用）',
+      idxA.includes('bundleEnabled: (() => {')
+      && idxA.includes("['bundle.enabled'] === true } catch { return false }")
+      && cliA.includes('const bundleEnabled = props.data && props.data.bundleEnabled === true')
+      && cliA.includes("bundleEnabled ? M('已启用', 'Enabled') : M('未启用', 'Disabled')"), 'index/client')
+  }
+
   // --- B5：node --check 四项 + clientcheck ---
   const root = hereSelf2()
   const four = ['index.js', 'client.js', 'tools/selftest.mjs', 'tools/clientcheck.mjs']

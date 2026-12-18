@@ -55,7 +55,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `compare.binaryRawHash` — 二进制按原始字节哈希
 
-- **作用**：命中二进制扩展名的文件直接对原始字节算 SHA256，不做 UTF-8 解码与 CRLF 归一。
+- **作用**：开启时对二进制扩展名用原始字节哈希，关闭时用文本归一化哈希。
 - **⚠ 风险（反着设会怎样）**：关掉后 .zstd 会话日志会被当文本解码：实测两个只差 1 个非法 UTF-8 字节的文件，归一化后哈希完全相同 → 判为未变更、静默丢事件。本机会话目录 405 个文件全是 .zstd。
 - **生效位置**：`capture.ps1 Get-NormalizedHash`
 
@@ -67,7 +67,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `compare.hybridMode` — 大文件快筛（混合比对）
 
-- **作用**：小文本文件仍全量哈希保证不丢内容；大文件、二进制与会话日志在大小相同且 mtime 未变时用快筛跳过哈希，提升推送扫描速度。
+- **作用**：开启时以混合模式校验（替代 deepVerify 的严格路径）。
 - **⚠ 风险（反着设会怎样）**：快筛文件若内容变了但 mtime 被外部工具保留，本轮可能漏检；下次该文件因其它原因变化时仍会捕获。
 - **生效位置**：`runtime/capture.ps1`
 
@@ -138,7 +138,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 - **作用**：「同步内容」里取消勾选某一组/某一项时，是否顺手删掉仓库里那份。
 - **⚠ 风险（反着设会怎样）**：这是破坏性选项：取消勾选本意是「暂时不同步」，打开后会变成「立刻删掉云端」。删了不可逆。
-- **生效位置**：`dsh-sync-common.ps1 Test-SyncDeleteCloud`
+- **生效位置**：`runtime/dsh-sync-common.ps1 Skip-SyncGroup / Skip-SyncItem`
 
 ### `mirror.mnemonRuntime` — 同步记忆运行数据（runtime / data / state）
 
@@ -228,12 +228,12 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 |---|---|---|---|---|
 | `bundle.enabled` | bool | 关 | — | **随同步** |
 | `bundle.probeEnabled` | bool | 关 | — | 仅本机 |
-| `bundle.minFiles` | number | 2000 | undefined–undefined | **随同步** |
-| `bundle.targetMB` | number | 80 | undefined–undefined | **随同步** |
-| `bundle.hardMB` | number | 90 | undefined–undefined | **随同步** |
+| `bundle.minFiles` | number | 2000 | 100–100000 | **随同步** |
+| `bundle.targetMB` | number | 80 | 10–90 | **随同步** |
+| `bundle.hardMB` | number | 90 | 20–94 | **随同步** |
 | `bundle.autoDetect` | bool | 开 | — | **随同步** |
 | `bundle.releaseHistory` | bool | 关 | — | 仅本机 |
-| `bundle.repoCapMB` | number | 950 | undefined–undefined | 仅本机 |
+| `bundle.repoCapMB` | number | 950 | 100–1024 | 仅本机 |
 | `bundle.autoRelease` | bool | 关 | — | **随同步** |
 | `bundle.includeSlots` | list | 0 项 | — | **随同步** |
 | `bundle.excludeSlots` | list | 0 项 | — | **随同步** |
@@ -264,25 +264,25 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `bundle.hardMB` — 单包硬上限(MB)
 
-- **作用**：任何包超过该大小即拒绝打包并告警；必须低于 95MB 推送硬线。
+- **作用**：超大单文件单独成包并标 Oversize，不拒绝打包。
 - **⚠ 风险（反着设会怎样）**：超过推送硬线会被远端拒收。
 - **生效位置**：`runtime/dsh-bundle.ps1 New-BundlePackages`
 
 ### `bundle.autoDetect` — 自动识别静态目录
 
-- **作用**：按结构特征（依赖/源码标记）+ 行为观测自动判定候选目录。
+- **作用**：开启时自动识别静态目录候选，关闭时仅用显式指定的槽。
 - **⚠ 风险（反着设会怎样）**：误判常变目录为静态会导致频繁整包重传。
 - **生效位置**：`runtime/dsh-bundle.ps1 Get-BundleCandidates`
 
-### `bundle.releaseHistory` — 改写 Git 历史释放配额
+### `bundle.releaseHistory` — 推送失败时自动清理 Git 历史
 
-- **作用**：用 git filter-repo 清除旧文件 blob 真正释放 Gitee 1GB 配额。**破坏性**：会改所有 commit SHA，所有机器必须删库重克隆。
-- **⚠ 风险（反着设会怎样）**：打开会重写历史，A/B 两台机器必须删除本地仓库重新克隆，否则下次推送冲突。
-- **生效位置**：`runtime/dsh-bundle.ps1 Remove-StaleBundles / index.js`
+- **作用**：打开后在推送失败（配额/文件超限）时自动清史并 force push 重试，需另一机重克隆。
+- **⚠ 风险（反着设会怎样）**：会改写历史并 force push，另一机须删库重克隆，否则下次推送冲突。
+- **生效位置**：`runtime/sync.ps1 push 失败分支 Invoke-GitHistoryCleanup`
 
 ### `bundle.repoCapMB` — 仓库总量闸门(MB)
 
-- **作用**：仓库总字节超过该值即拒绝推送并提示清理旧包，低于 Gitee 1GB 上限留余量。
+- **作用**：限制仓库体积上限，超限阻断推送。
 - **⚠ 风险（反着设会怎样）**：设超过 1GB 会被 Gitee 直接拒收。
 - **生效位置**：`runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1`
 
@@ -367,7 +367,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `restore.verifyAfterWrite` — 写完逐文件校验
 
-- **作用**：还原完成后对每个写回的文件算 SHA256，与快照里的源文件比对。
+- **作用**：仅写后校验并提示，不阻断。
 - **⚠ 风险（反着设会怎样）**：关掉后 restore.ps1 全程零校验：旧版里 Get-FileHash / Get-NormalizedHash / SHA256 一个都没有，写坏了也 exit 0。
 - **生效位置**：`restore.ps1 校验段`
 
@@ -410,13 +410,13 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `landing.countCompare` — 文件总量比对
 
-- **作用**：比对「仓库该类文件数」与「本机该类文件数」，差额写进 pull-landing-check.json。
+- **作用**：仅比对数量差额并提示，不阻断。
 - **⚠ 风险（反着设会怎样）**：关掉后只剩目录数比对，一个目录里少一半文件也看不出来。
 - **生效位置**：`apply.ps1 Test-PullLanding`
 
 ### `landing.contentVerifyWorkspace` — 工作区槽位逐文件哈希
 
-- **作用**：拉取落地核对时，对 workspace\<槽> 下的用户工作区文件也逐个算 SHA256。默认关：工作区常含脚本、构建产物与 DSH 运行时改写的文件，跨机换行符/本机改动会产生大量噪音 diff，大槽位（实测约 4.9 万文件）还会让 pull 收尾卡约十分钟；关闭后只核「文件是否落地」与总量计数。
+- **作用**：对所有工作区槽逐文件哈希的总开关。
 - **⚠ 风险（反着设会怎样）**：关闭后工作区文件「内容不同」无法在落地自检中发现（pull 还原本身是字节保真拷贝，缺失与计数仍会报）；需要严格字节对账时打开。
 - **生效位置**：`apply.ps1 Invoke-PullContentVerify`
 
@@ -480,7 +480,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 - **作用**：默认关。开启后 apply 落地时把后台会话/工作区归档状态写入 dsh-session-manager 的 workspace-archives.v1.json 通道（增强侧边栏据此隐藏）。注意 session-manager 的工作区归档是「整个工作区从增强侧边栏消失」（可恢复），粒度较粗；建议先用面板「同步后隐藏对齐」卡手动确认，再决定是否常开。
 - **⚠ 风险（反着设会怎样）**：自动写工作区归档会让对应工作区在 session-manager 增强侧边栏整体隐藏（可一键恢复）；若只想隐藏个别会话，请用面板卡的会话级归档，不要常开此开关。
-- **生效位置**：`apply.ps1 / index.js hidden-align`
+- **生效位置**：`runtime/apply.ps1 Sync-WorkspaceApply`
 
 ## notices · 提示与摘要
 

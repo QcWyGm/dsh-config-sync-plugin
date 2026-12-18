@@ -42,8 +42,8 @@
           "sync": true,
           "labelZh": "二进制按原始字节哈希",
           "labelEn": "Hash binaries as raw bytes",
-          "descZh": "命中二进制扩展名的文件直接对原始字节算 SHA256，不做 UTF-8 解码与 CRLF 归一。",
-          "descEn": "Files matching the binary extension list are hashed as raw bytes, with no UTF-8 decode or CRLF normalization.",
+          "descZh": "开启时对二进制扩展名用原始字节哈希，关闭时用文本归一化哈希。",
+          "descEn": "On: hash files matching the binary extension list as raw bytes. Off: hash them with text normalization.",
           "riskZh": "关掉后 .zstd 会话日志会被当文本解码：实测两个只差 1 个非法 UTF-8 字节的文件，归一化后哈希完全相同 → 判为未变更、静默丢事件。本机会话目录 405 个文件全是 .zstd。",
           "riskEn": "Off decodes .zstd session logs as text: two files differing by one invalid UTF-8 byte hash identically after normalization, so the change is silently dropped.",
           "wired": "capture.ps1 Get-NormalizedHash"
@@ -97,8 +97,8 @@
           "sync": true,
           "labelZh": "大文件快筛（混合比对）",
           "labelEn": "Hybrid hash for large files",
-          "descZh": "小文本文件仍全量哈希保证不丢内容；大文件、二进制与会话日志在大小相同且 mtime 未变时用快筛跳过哈希，提升推送扫描速度。",
-          "descEn": "Small text files are still fully hashed so no content is lost; large files, binaries and session logs use a fast-path check when size and mtime are unchanged, speeding up push scans.",
+          "descZh": "开启时以混合模式校验（替代 deepVerify 的严格路径）。",
+          "descEn": "On: verify in hybrid mode, replacing the strict deepVerify path.",
           "riskZh": "快筛文件若内容变了但 mtime 被外部工具保留，本轮可能漏检；下次该文件因其它原因变化时仍会捕获。",
           "riskEn": "If a fast-path file changes but an external tool preserves its mtime, that change can be missed this round; the next change to that file for any reason is still captured.",
           "wired": "runtime/capture.ps1"
@@ -243,7 +243,7 @@
           "descEn": "Whether unchecking a group or item in Sync content also deletes the repo copy.",
           "riskZh": "这是破坏性选项：取消勾选本意是「暂时不同步」，打开后会变成「立刻删掉云端」。删了不可逆。",
           "riskEn": "Destructive: unchecking means \"skip for now\", but with this on it means \"delete the cloud copy now\". Not reversible.",
-          "wired": "dsh-sync-common.ps1 Test-SyncDeleteCloud"
+          "wired": "runtime/dsh-sync-common.ps1 Skip-SyncGroup / Skip-SyncItem"
         },
         {
           "id": "mirror.mnemonRuntime",
@@ -462,6 +462,8 @@
           "id": "bundle.minFiles",
           "type": "number",
           "default": 2000,
+          "min": 100,
+          "max": 100000,
           "sync": true,
           "labelZh": "候选最小文件数",
           "labelEn": "Minimum files to consider",
@@ -475,6 +477,8 @@
           "id": "bundle.targetMB",
           "type": "number",
           "default": 80,
+          "min": 10,
+          "max": 90,
           "sync": true,
           "labelZh": "单包目标大小(MB)",
           "labelEn": "Bundle target size (MB)",
@@ -488,11 +492,13 @@
           "id": "bundle.hardMB",
           "type": "number",
           "default": 90,
+          "min": 20,
+          "max": 94,
           "sync": true,
           "labelZh": "单包硬上限(MB)",
           "labelEn": "Bundle hard cap (MB)",
-          "descZh": "任何包超过该大小即拒绝打包并告警；必须低于 95MB 推送硬线。",
-          "descEn": "Any bundle over this size is refused with a warning; must stay below the 95MB push line.",
+          "descZh": "超大单文件单独成包并标 Oversize，不拒绝打包。",
+          "descEn": "Oversized single files are packed separately and marked Oversize; packing is not rejected.",
           "riskZh": "超过推送硬线会被远端拒收。",
           "riskEn": "Exceeding the push line gets rejected by the remote.",
           "wired": "runtime/dsh-bundle.ps1 New-BundlePackages"
@@ -504,8 +510,8 @@
           "sync": true,
           "labelZh": "自动识别静态目录",
           "labelEn": "Auto-detect static directories",
-          "descZh": "按结构特征（依赖/源码标记）+ 行为观测自动判定候选目录。",
-          "descEn": "Detect candidates by structure markers and observed stability.",
+          "descZh": "开启时自动识别静态目录候选，关闭时仅用显式指定的槽。",
+          "descEn": "On: auto-detect static directory candidates. Off: use only explicitly specified slots.",
           "riskZh": "误判常变目录为静态会导致频繁整包重传。",
           "riskEn": "Misclassifying a frequently-changing tree as static causes frequent full repacks.",
           "wired": "runtime/dsh-bundle.ps1 Get-BundleCandidates"
@@ -515,23 +521,25 @@
           "type": "bool",
           "default": false,
           "sync": false,
-          "labelZh": "改写 Git 历史释放配额",
-          "labelEn": "Rewrite Git history to reclaim quota",
-          "descZh": "用 git filter-repo 清除旧文件 blob 真正释放 Gitee 1GB 配额。**破坏性**：会改所有 commit SHA，所有机器必须删库重克隆。",
-          "descEn": "Use git filter-repo to purge old blobs and truly reclaim the 1GB quota. **Destructive**: rewrites all commit SHAs; every machine must re-clone.",
-          "riskZh": "打开会重写历史，A/B 两台机器必须删除本地仓库重新克隆，否则下次推送冲突。",
-          "riskEn": "On rewrites history; both machines must delete and re-clone or the next push conflicts.",
-          "wired": "runtime/dsh-bundle.ps1 Remove-StaleBundles / index.js"
+          "labelZh": "推送失败时自动清理 Git 历史",
+          "labelEn": "Auto-clean Git history on push failure",
+          "descZh": "打开后在推送失败（配额/文件超限）时自动清史并 force push 重试，需另一机重克隆。",
+          "descEn": "On: on a push failure (quota or oversized file), automatically clean git history and retry with force push; the other machine must re-clone.",
+          "riskZh": "会改写历史并 force push，另一机须删库重克隆，否则下次推送冲突。",
+          "riskEn": "Rewrites history and force-pushes; the other machine must delete and re-clone or the next push conflicts.",
+          "wired": "runtime/sync.ps1 push 失败分支 Invoke-GitHistoryCleanup"
         },
         {
           "id": "bundle.repoCapMB",
           "type": "number",
           "default": 950,
+          "min": 100,
+          "max": 1024,
           "sync": false,
           "labelZh": "仓库总量闸门(MB)",
           "labelEn": "Repo size cap (MB)",
-          "descZh": "仓库总字节超过该值即拒绝推送并提示清理旧包，低于 Gitee 1GB 上限留余量。",
-          "descEn": "Refuse push when repo total bytes exceed this, leaving headroom under Gitee 1GB.",
+          "descZh": "限制仓库体积上限，超限阻断推送。",
+          "descEn": "Cap the repository size; pushes are blocked when the cap is exceeded.",
           "riskZh": "设超过 1GB 会被 Gitee 直接拒收。",
           "riskEn": "Above 1GB Gitee rejects the push outright.",
           "wired": "runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1"
@@ -682,8 +690,8 @@
           "sync": true,
           "labelZh": "写完逐文件校验",
           "labelEn": "Verify each file after write",
-          "descZh": "还原完成后对每个写回的文件算 SHA256，与快照里的源文件比对。",
-          "descEn": "After restoring, hash every written file and compare it with the snapshot source.",
+          "descZh": "仅写后校验并提示，不阻断。",
+          "descEn": "Verifies after write and reports; does not block.",
           "riskZh": "关掉后 restore.ps1 全程零校验：旧版里 Get-FileHash / Get-NormalizedHash / SHA256 一个都没有，写坏了也 exit 0。",
           "riskEn": "Off leaves restore with no verification at all — the old version had zero hash checks and still exited 0 on a broken write.",
           "wired": "restore.ps1 校验段"
@@ -758,8 +766,8 @@
           "sync": true,
           "labelZh": "文件总量比对",
           "labelEn": "File count compare",
-          "descZh": "比对「仓库该类文件数」与「本机该类文件数」，差额写进 pull-landing-check.json。",
-          "descEn": "Compare repo file counts with local file counts per category and record the delta in pull-landing-check.json.",
+          "descZh": "仅比对数量差额并提示，不阻断。",
+          "descEn": "Only compares count differences and reports them; does not block.",
           "riskZh": "关掉后只剩目录数比对，一个目录里少一半文件也看不出来。",
           "riskEn": "Off leaves only directory-count comparison; losing half the files in one folder stays invisible.",
           "wired": "apply.ps1 Test-PullLanding"
@@ -771,8 +779,8 @@
           "sync": true,
           "labelZh": "工作区槽位逐文件哈希",
           "labelEn": "Per-file hash for workspace slots",
-          "descZh": "拉取落地核对时，对 workspace\\<槽> 下的用户工作区文件也逐个算 SHA256。默认关：工作区常含脚本、构建产物与 DSH 运行时改写的文件，跨机换行符/本机改动会产生大量噪音 diff，大槽位（实测约 4.9 万文件）还会让 pull 收尾卡约十分钟；关闭后只核「文件是否落地」与总量计数。",
-          "descEn": "Hash user workspace files under workspace\\<slot> during pull landing check. Off by default: workspaces often contain scripts, build artifacts and files rewritten by DSH at runtime, so cross-machine line endings/local edits produce noisy diffs, and a huge slot (~49k files measured) stalls pull finalization for ~10 minutes. Off keeps existence + count checks only.",
+          "descZh": "对所有工作区槽逐文件哈希的总开关。",
+          "descEn": "Master switch for per-file hashing across all workspace slots.",
           "riskZh": "关闭后工作区文件「内容不同」无法在落地自检中发现（pull 还原本身是字节保真拷贝，缺失与计数仍会报）；需要严格字节对账时打开。",
           "riskEn": "Off means workspace content mismatches are not detected at landing (pull restore itself is byte-preserving; missing/count are still reported). Turn on for strict byte parity.",
           "wired": "apply.ps1 Invoke-PullContentVerify"
@@ -890,7 +898,7 @@
           "descEn": "Off by default. When on, apply writes background-session/workspace archive state into dsh-session-manager's workspace-archives.v1.json channel (the enhanced sidebar hides from it). Note session-manager workspace archiving hides the whole workspace from the enhanced sidebar (reversible) and is coarse-grained; prefer the panel Hidden-align card to review manually before enabling permanently.",
           "riskZh": "自动写工作区归档会让对应工作区在 session-manager 增强侧边栏整体隐藏（可一键恢复）；若只想隐藏个别会话，请用面板卡的会话级归档，不要常开此开关。",
           "riskEn": "Auto workspace archiving hides whole workspaces in the session-manager enhanced sidebar (one-click restore); to hide only individual sessions use the panel session-level archive instead of keeping this on.",
-          "wired": "apply.ps1 / index.js hidden-align"
+          "wired": "runtime/apply.ps1 Sync-WorkspaceApply"
         }
       ]
     },

@@ -123,6 +123,12 @@ function Get-BundleNormalizedHash([string]$path, [string[]]$binaryExts) {
 function Get-BundleCandidates([string]$RepoRoot, [int]$MinFiles = 2000, [hashtable]$T = @{}) {
   $wsRoot = Join-Path $RepoRoot 'workspace'
   if (-not (Test-Path -LiteralPath $wsRoot)) { return @() }
+  # bundle.autoDetect（默认 true）：关闭时跳过 structure/many-static 自动识别，只保留显式 bundle.includeSlots 指定的槽
+  $autoDetect = $true
+  if ($T -and $T.Contains('bundle.autoDetect')) { $autoDetect = [bool]$T['bundle.autoDetect'] }
+  elseif (Get-Command Test-SyncToggle -ErrorAction SilentlyContinue) { $autoDetect = [bool](Test-SyncToggle $T 'bundle.autoDetect') }
+  $incl = @()
+  if ($T -and $T.Contains('bundle.includeSlots')) { $incl = @($T['bundle.includeSlots'] | ForEach-Object { [string]$_ }) }
   $structureNames = @('pyproject.toml', 'requirements.txt', 'package.json', '.git')
   $structurePaths = @('site-packages', 'vendor', 'exploitdb', 'toolchain')
   $out = New-Object System.Collections.ArrayList
@@ -139,15 +145,19 @@ function Get-BundleCandidates([string]$RepoRoot, [int]$MinFiles = 2000, [hashtab
     }
     if ($files -eq 0) { continue }
     $reason = ''
-    foreach ($n in $structureNames) {
-      if (Test-Path -LiteralPath (Join-Path $dir.FullName $n)) { $reason = 'structure'; break }
-    }
-    if (-not $reason) {
-      foreach ($p in $structurePaths) {
-        if ([string]$dir.FullName.Replace($script:BS, '/').ToLowerInvariant().Contains('/' + $p.ToLowerInvariant() + '/')) { $reason = 'structure'; break }
+    if ($autoDetect) {
+      foreach ($n in $structureNames) {
+        if (Test-Path -LiteralPath (Join-Path $dir.FullName $n)) { $reason = 'structure'; break }
       }
+      if (-not $reason) {
+        foreach ($p in $structurePaths) {
+          if ([string]$dir.FullName.Replace($script:BS, '/').ToLowerInvariant().Contains('/' + $p.ToLowerInvariant() + '/')) { $reason = 'structure'; break }
+        }
+      }
+      if (-not $reason -and $files -ge $MinFiles) { $reason = 'many-static' }
     }
-    if (-not $reason -and $files -ge $MinFiles) { $reason = 'many-static' }
+    # 自动识别关闭时，只保留显式白名单指定的槽（白名单口径对齐 Test-BundleCandidatePath）
+    if (-not $reason -and -not $autoDetect -and $incl -contains $slot) { $reason = 'included' }
     if (-not $reason) { continue }
     [void]$out.Add([pscustomobject]@{
       Slot = $slot

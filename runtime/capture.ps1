@@ -90,7 +90,7 @@ function Get-NormalizedHash($path) {
   # 文本文件按"去掉 CRLF/LF 差异后的内容"比较，避免换行转换制造假变更。
   # 二进制（含 .zst/.zstd 会话日志、归档、图片、可执行）一律按原始字节：
   # UTF8 解码会把非法字节替换成 U+FFFD，两个内容不同的文件会算出同一个哈希（实测碰撞）。
-  if (Test-SyncBinaryPath $path $T) {
+  if ((Test-SyncBinaryPath $path $T) -and (Test-SyncToggle $T 'compare.binaryRawHash')) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
   }
   $bytes = [IO.File]::ReadAllBytes($path)
@@ -125,8 +125,9 @@ function Test-TreeFileChanged($srcInfo, $dstInfo) {
   if ($script:CmpFast -and -not $script:CmpDeep) {
     if ($srcInfo.LastWriteTimeUtc -le $dstInfo.LastWriteTimeUtc) { return $false }
   }
-  # ② 混合快筛（compare.hybridMode）：低风险大文件（扩展名在 fastPathExts 里）且 mtime 未变 → 跳过哈希
-  if ($script:CmpHybrid -and -not $script:CmpDeep) {
+  # ② 混合快筛（compare.hybridMode）：作为 deepVerify 的替代模式，开启即真正生效，不再被 deepVerify 阻断；
+  #    低风险大文件（扩展名在 fastPathExts 里）且 mtime 未变 → 跳过哈希；关闭时行为与旧版完全一致。
+  if ($script:CmpHybrid) {
     $ext = ([IO.Path]::GetExtension($srcInfo.FullName)).ToLowerInvariant()
     if ($script:CmpFastExts -contains $ext -and $srcInfo.LastWriteTimeUtc -le $dstInfo.LastWriteTimeUtc) {
       $script:CmpFastSkipped++
@@ -376,7 +377,7 @@ function Sync-WorkspaceCapture {
       foreach ($rel in @($dstRels.Keys)) {
         if ($srcRels.ContainsKey($rel)) { continue }
         # 被忽略规则/体积挡掉的文件：仓库里的副本必须留着（它可能是云端唯一一份）
-        if (Test-SyncMirrorAllowed $T 'mirror.workspace' ([bool]$blockedRels[$rel])) { continue }
+        if (-not (Test-SyncMirrorAllowed $T 'mirror.workspace' ([bool]$blockedRels[$rel]))) { continue }
         Remove-Item -LiteralPath $dstRels[$rel].FullName -Force
         $changed.Add(('workspace/{0}/{1}（删除）' -f $e.Slot, $rel.Replace($BS,'/'))) | Out-Null
         $nDel++
@@ -713,7 +714,7 @@ function Sync-ConversationCapture {
       foreach ($rel in @($dstRels.Keys)) {
         if ($srcRels.ContainsKey($rel)) { continue }
         $head = @($rel -split '\\')[0]
-        if (Test-SyncMirrorAllowed $T 'mirror.session' ([bool]$blockedDirs[$head])) { continue }
+        if (-not (Test-SyncMirrorAllowed $T 'mirror.session' ([bool]$blockedDirs[$head]))) { continue }
         Remove-Item -LiteralPath $dstRels[$rel].FullName -Force
         $changed.Add(('conversations/{0}/{1}（删除）' -f $b.Dst, $rel.Replace($BS,'/'))) | Out-Null
         $nDel++
@@ -1121,6 +1122,9 @@ if (Test-Path -LiteralPath $skillsSrc) {
     Get-ChildItem -LiteralPath $skillsDst -Directory -Force | Where-Object {
       -not (Test-Path -LiteralPath (Join-Path $skillsSrc $_.Name))
     } | ForEach-Object {
+      # 被忽略规则挡掉、但本机源目录仍在的 Skill → 仓库副本保留（默认 mirror.respectRules）
+      $onDisk = Test-Path -LiteralPath (Join-Path $skillsSrc $_.Name)
+      if (-not (Test-SyncMirrorAllowed $T 'mirror.skills' ([bool]$onDisk))) { return }
       Remove-Item -LiteralPath $_.FullName -Recurse -Force
       $changed.Add("skills\$($_.Name)（删除）") | Out-Null
       Warn "仓库中移除本机已不存在的 Skill：$($_.Name)"
@@ -1621,7 +1625,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
         if (-not $rel) { continue }
         if ($allowed.ContainsKey($rel)) { continue }
         $onDisk = Test-Path -LiteralPath (Join-Path $slot.src $rel)
-        if (Test-SyncMirrorAllowed $T 'mirror.pluginData' ([bool]$onDisk)) { continue }
+        if (-not (Test-SyncMirrorAllowed $T 'mirror.pluginData' ([bool]$onDisk))) { continue }
         $bakFile = Join-Path $pdPruneRoot $rel
         [void](Remove-SyncTrackedWithBackup $rf.FullName (Join-Path $pdPruneRoot (Split-Path -Parent $rel)) ('plugin-data deleted from repo, backup: ' + $bakFile))
         $changed.Add('plugin-data\' + $slot.id + '\' + $rel + '（删除）') | Out-Null
@@ -1739,7 +1743,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra') -or $ExtraCfg.extra.enabled -eq 
           if ($exAllowed.ContainsKey($rel)) { continue }
           # 源文件还在、只是被规则挡掉 → 仓库副本保留（默认 mirror.respectRules）
           $onDisk = Test-Path -LiteralPath (Join-Path $srcPath $rel)
-          if (Test-SyncMirrorAllowed $T 'mirror.extra' ([bool]$onDisk)) { continue }
+          if (-not (Test-SyncMirrorAllowed $T 'mirror.extra' ([bool]$onDisk))) { continue }
           $bakFile = Join-Path $exPruneRoot $rel
           [void](Remove-SyncTrackedWithBackup $rf.FullName (Join-Path $exPruneRoot (Split-Path -Parent $rel)) ('extra deleted from repo, backup: ' + $bakFile))
           $changed.Add('extra\' + $p.id + '\' + $rel + '（删除）') | Out-Null

@@ -1438,6 +1438,10 @@ async function inspect(config, opts = {}) {
     // 静态大目录分包候选（只读扫描，面板提示卡用）。bundle.enabled=false 时返回空数组。
     // 0.4.49：①透出 bundleProbeEnabled 供前端控制探测按钮；②过滤掉用户已在高级开关里
     // 决定过（includeSlots/excludeSlots 命中）的槽——已决定的槽不再出现在"已分包候选"里。
+    // 0.4.89 审查修复：透出 bundle.enabled 实际值，供面板徽标条件渲染（默认关闭）。
+    bundleEnabled: (() => {
+      try { return readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))['bundle.enabled'] === true } catch { return false }
+    })(),
     bundleProbeEnabled: (() => {
       try { return readToggleValues(dshHome, flattenToggleSchema(readToggleSchema() || { categories: [] }))['bundle.probeEnabled'] !== false } catch { return true }
     })(),

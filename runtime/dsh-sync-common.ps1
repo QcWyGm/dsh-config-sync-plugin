@@ -99,6 +99,9 @@ function Add-SyncNotice {
   if (-not $Path) { return }
   if (-not $script:SyncNoticeHome) { return }
   $T = Get-SyncToggles $script:SyncNoticeHome
+  # 高级开关 notices.emitSkipped（默认开）：关闭时 skipped 类通知不落库。
+  # 只拦 skipped，其它 Kind 一律照常记录；判定最前置，关闭时连磁盘合并都省掉。
+  if ($Kind -eq 'skipped' -and -not (Test-SyncToggle $T 'notices.emitSkipped')) { return }
   $merge = Test-SyncToggle $T 'notices.crossProcessMerge'
   # 先吃进磁盘上别的进程已经写好的条目（capture 与 sync 是两个进程）
   # 0.4.27 只在第一次加载，之后每次 Save 全量覆盖 → push 与 pull 并发时互相抹清单。
@@ -1269,6 +1272,8 @@ $SyncToggleDefaults = [ordered]@{
   'sessions.applyCanonicalOnly'   = $false
   'sessions.autoRepairDuplicates' = $false
   'notices.emitSkipped'           = $true
+  # 0.4.89：schema sync=true，补进默认值表才能让 Export/Import 的 $SyncToggleDefaults 门槛放行
+  'notices.backgroundStatusCache' = $false
   'notices.summaryIncludeLanding' = $true
   'notices.maxPerGroup'           = 5
   'notices.crossProcessMerge'     = $true
@@ -1278,6 +1283,15 @@ $SyncToggleDefaults = [ordered]@{
   'safety.localPendingFullScan'   = $true
   # 0.4.62：推送被远端拒收（配额/文件超限/pre-receive）后才清 history 重试；默认开，正常推送不受影响
   'safety.cleanupGitHistoryOnPushFailure' = $true
+  # 0.4.87 重启场景开关（schema 均 sync=true）：不在默认值表里的话，
+  # Export 的 $T.Contains / Import 的 $merged.Contains 都会把它们挡掉，清单补了也不跨机。
+  'restart.master'                = $true
+  'restart.autoPull'              = $true
+  'restart.autoPush'              = $false
+  'restart.manualPull'            = $true
+  'restart.manualPush'            = $true
+  'restart.emptyPull'             = $true
+  'restart.restore'               = $true
   'selftest.endToEnd'             = $true
   'selftest.isolatedHome'         = $true
   'selftest.repoAutoDetect'       = $true
@@ -1443,12 +1457,14 @@ $SyncToggleSyncIds = @(
   'mirror.mnemonRuntime', 'mirror.mnemonDocuments', 'mirror.mnemonSkills', 'mirror.mnemonMarket',
   'mnemon.validateJson', 'mnemon.crossMachineEvolution',
   'sessions.autoHideCapture', 'sessions.smArchiveAlign',
-  'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup',
+  'restore.verifyAfterWrite', 'restore.settingsSelfBackup', 'restore.pruneBackup', 'restore.verifyMaxFiles',
   'landing.contentVerify', 'landing.countCompare', 'landing.contentVerifyWorkspace', 'landing.contentVerifyMaxFiles',
   'sessions.duplicateDetect', 'sessions.captureDedup', 'sessions.applyCanonicalOnly', 'sessions.autoRepairDuplicates',
-  'notices.emitSkipped', 'notices.summaryIncludeLanding', 'notices.maxPerGroup',
+  'notices.emitSkipped', 'notices.summaryIncludeLanding', 'notices.maxPerGroup', 'notices.backgroundStatusCache',
   'bundle.enabled', 'bundle.includeSlots', 'bundle.excludeSlots', 'bundle.autoRelease', 'bundle.minFiles', 'bundle.targetMB', 'bundle.hardMB', 'bundle.autoDetect'
-  'safety.conflictBackupHash', 'safety.fingerprintFull'
+  'safety.conflictBackupHash', 'safety.fingerprintFull', 'safety.cleanupGitHistoryOnPushFailure',
+  # 0.4.87 重启场景开关：总开关 + 6 个场景开关（schema 均 sync=true）
+  'restart.master', 'restart.autoPull', 'restart.autoPush', 'restart.manualPull', 'restart.manualPush', 'restart.emptyPull', 'restart.restore'
 )
 
 # ---- mnemon 子目录 → 开关映射（capture / apply 共用，0.4.29）----

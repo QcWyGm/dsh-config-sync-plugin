@@ -2934,6 +2934,8 @@ window.__ModuleLoader__.load({
       const [decidedOpen, setDecidedOpen] = react.useState(false)
 
       const probeEnabled = props.data && props.data.bundleProbeEnabled !== false
+      // 0.4.89 审查修复：徽标跟随 bundle.enabled 实际值，默认 false 显示「未启用」。
+      const bundleEnabled = props.data && props.data.bundleEnabled === true
       const refresh = () => { if (typeof props.onTogglesChanged === 'function') props.onTogglesChanged() }
 
       const runProbe = async () => {
@@ -2977,7 +2979,7 @@ window.__ModuleLoader__.load({
         // 卡片头
         h('div', { style: S.cardHead },
           h('div', { style: S.cardTitle }, M('静态大目录分包', 'Static big-dir bundles')),
-          h('span', { style: { ...S.chip, background: 'var(--dsw-alias-state-success-tertiary)' } }, M('已启用', 'Enabled')),
+          h('span', { style: { ...S.chip, background: bundleEnabled ? 'var(--dsw-alias-state-success-tertiary)' : 'var(--dsw-alias-bg-base)' } }, bundleEnabled ? M('已启用', 'Enabled') : M('未启用', 'Disabled')),
           probeEnabled
             ? h('button', {
                 key: 'probe', type: 'button', style: { ...S.btn, marginLeft: 'auto' }, disabled: Boolean(busy),
