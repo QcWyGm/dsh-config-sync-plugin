@@ -1836,6 +1836,9 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
     $pdDone = 0
     foreach ($slot in @($pdManifest.slots)) {
       if (-not $slot.id -or -not $slot.src) { continue }
+      # 0.4.91：历史脏 manifest 里可能还留着 sessions.bak-* 备份槽。还原端也挡一道，
+      # 否则只改 capture 不改 apply，旧仓库拉取时仍会把备份铺回本机（双保险）。
+      if ([string]$slot.id -like '*.bak-*' -or [string]$slot.id -like '*.bak') { Warn ('跳过（备份槽，不还原）：' + $slot.id); continue }
       if (-not (Test-SyncItemEnabled $Scope 'plugin-data' $slot.id)) { Warn ('跳过（已排除）：插件数据 ' + $slot.id); continue }
       $expanded = Expand-TokenText ([string]$slot.src) $pdRoots
       $miss = @(Get-MissingTokens $expanded)

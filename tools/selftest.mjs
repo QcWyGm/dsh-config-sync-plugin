@@ -765,6 +765,12 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && indexSrc.includes("'im', 'node_modules', 'cache'")
     && indexSrc.includes("'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups'"),
     'common/index')
+  // 0.4.91：备份槽（sessions.bak-* / attachments.bak-*）不得入仓——槽名这一层 exclude 覆盖不到，
+  // 必须在 Get-PluginDataSlots 枚举时挡掉；apply 还原端同步挡一道防历史脏 manifest 铺回。
+  check('插件数据槽排除备份目录（sessions.bak-* 不入仓，apply 亦不还原）',
+    commonSrc.includes("if ($name -like '*.bak-*' -or $name -like '*.bak') { continue }")
+    && /\.bak\(\-\|\$\)\/i\.test\(name\)/.test(indexSrc)
+    && applySrc.includes("[string]$slot.id -like '*.bak-*'"), 'common/index/apply')
   check('抓取写 manifest（路径占位符化，方便另一台展开）',
     captureSrc.includes("Join-Path $pdDst 'manifest.json'") && /src\s*=\s*\(ConvertTo-TokenText \$slot\.src \$pdRoots\)/.test(captureSrc), 'capture.ps1')
   check('写回先展开占位符、再逐文件合并并留底',
@@ -1737,6 +1743,14 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       && syn.includes('$repoBytes -gt $repoCapBytes')
       && syn.includes('仓库总量超限（{0:N1} MB > bundle.repoCapMB=')
       && syn.includes('已阻断推送'), 'sync.ps1')
+    // 0.4.91 根治：总量闸门超限先试清史（原实现直接 Die，清史开关在 push 失败分支永远走不到）。
+    check('AUDIT 总量闸门超限前置清史重试（两处 Invoke-GitHistoryCleanup、两处开关判据）',
+      (syn.match(/Invoke-GitHistoryCleanup \$/g) || []).length >= 2
+      && (syn.match(/\(Test-SyncToggle \$T 'safety\.cleanupGitHistoryOnPushFailure'\) -or \(Test-SyncToggle \$T 'bundle\.releaseHistory'\)/g) || []).length >= 2
+      && syn.includes('$gateCleanupWanted') && syn.includes('已自动清史并推送'), 'sync.ps1')
+    check('AUDIT 闸门 Die 文案不再引导开启 releaseHistory（改为真实可执行的处理）',
+      !/仓库总量超限[\s\S]{0,220}开启 bundle\.releaseHistory/.test(syn)
+      && syn.includes('让推送前自动清史'), 'sync.ps1')
     check('AUDIT limits.defaultWorkspaceFiles 落地侧门控（登记条目保留、只跳内容）',
       app.includes("Test-SyncToggle $T 'limits.defaultWorkspaceFiles'")
       && app.includes('limits.defaultWorkspaceFiles=false）：{0}（登记条目仍合并）'), 'apply.ps1')

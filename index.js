@@ -1156,7 +1156,9 @@ function probeBundleCandidates(config) {
   try { extraCfg = readExtraConfig(dshHome) } catch { }
   if (extraCfg.pluginData && Array.isArray(extraCfg.pluginData.skipDirs)) skipDirs = extraCfg.pluginData.skipDirs.map(String)
   for (const name of listSubDirs(dshHome)) {
-    if (skipDirs.some((s) => s === name) || name.startsWith('.')) continue
+    // 0.4.91：备份槽（sessions.bak-* / attachments.bak-*）不列入同步候选，与 dsh-sync-common
+    // 的 Get-PluginDataSlots 保持一致——面板体积估算不应把不会入仓的备份目录算进去。
+    if (skipDirs.some((s) => s === name) || name.startsWith('.') || /\.bak(-|$)/i.test(name)) continue
     sources.push({ partition: 'plugin-data', slot: name, key: 'plugin-data:' + name, src: join(dshHome, name) })
   }
   // 3) extra：config-sync-extra.json 里登记的目录型路径（用 id 作槽名）

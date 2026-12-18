@@ -1027,6 +1027,12 @@ function Get-PluginDataSlots([string]$DshHome, $cfg) {
     $name = $d.Name
     if (-not $name) { continue }
     if ($skip -contains $name) { continue }
+    # 0.4.91：备份槽（sessions.bak-* / attachments.bak-* / *.bak）不进仓库。
+    # 这些是 sessionsreset / forcecloud 留下的历史快照副本，体积巨大且随每次重置翻倍，
+    # 是仓库膨胀主因。槽名这一层不参与 Get-PluginDataFiles 的 rel 匹配（baseDir=槽根），
+    # exclude 里的 *.bak-* 挡不住"槽名本身带 .bak-"，必须在枚举槽时挡掉。
+    # 正常的 sessions / attachments 槽不带 .bak-，不受影响。
+    if ($name -like '*.bak-*' -or $name -like '*.bak') { continue }
     if ($name.StartsWith('.')) { continue }
     [void]$out.Add([pscustomobject]@{ id = $name; label = $name; src = $d.FullName })
   }

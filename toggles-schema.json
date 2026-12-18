@@ -523,11 +523,11 @@
           "sync": false,
           "labelZh": "推送失败时自动清理 Git 历史",
           "labelEn": "Auto-clean Git history on push failure",
-          "descZh": "打开后在推送失败（配额/文件超限）时自动清史并 force push 重试，需另一机重克隆。",
-          "descEn": "On: on a push failure (quota or oversized file), automatically clean git history and retry with force push; the other machine must re-clone.",
+          "descZh": "打开后在推送失败（配额/文件超限）或仓库总量超闸门时自动清史并 force push 重试，需另一机重克隆。",
+          "descEn": "On: on a push failure (quota or oversized file) or when the repo exceeds the size cap, automatically clean git history and retry with force push; the other machine must re-clone.",
           "riskZh": "会改写历史并 force push，另一机须删库重克隆，否则下次推送冲突。",
           "riskEn": "Rewrites history and force-pushes; the other machine must delete and re-clone or the next push conflicts.",
-          "wired": "runtime/sync.ps1 push 失败分支 Invoke-GitHistoryCleanup"
+          "wired": "runtime/sync.ps1 push 失败分支 + 总量闸门前置 Invoke-GitHistoryCleanup"
         },
         {
           "id": "bundle.repoCapMB",
@@ -538,8 +538,8 @@
           "sync": false,
           "labelZh": "仓库总量闸门(MB)",
           "labelEn": "Repo size cap (MB)",
-          "descZh": "限制仓库体积上限，超限阻断推送。",
-          "descEn": "Cap the repository size; pushes are blocked when the cap is exceeded.",
+          "descZh": "限制仓库体积上限，超限阻断推送；打开清史开关时可先自动清史重试再判。",
+          "descEn": "Cap the repository size; pushes are blocked when the cap is exceeded, unless a cleanup toggle is on and a history-cleanup retry succeeds first.",
           "riskZh": "设超过 1GB 会被 Gitee 直接拒收。",
           "riskEn": "Above 1GB Gitee rejects the push outright.",
           "wired": "runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1"

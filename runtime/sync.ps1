@@ -1020,8 +1020,22 @@ if ($Action -eq 'push') {
       } catch { }
     }
     if ($repoBytes -gt $repoCapBytes) {
+      # 0.4.91 根治：总量闸门原本在这里直接 Die（发生在 commit/push 之前），而清史重试只在
+      # push 失败分支(1196)接线——开关打开也永远走不到，仓库再胖也清不了史。
+      # 这里在阻断前先按同样的开关条件做一次清史重试：清史函数自带 force push，成功即收尾；
+      # 开关没开或清史失败才落回下面的 Die。$branch 要到 1094 才赋值，这里现取当前分支名。
+      $gateBranch = (Get-GitText 'rev-parse --abbrev-ref HEAD').Text
+      if (-not $gateBranch -or $gateBranch -eq 'HEAD') { $gateBranch = 'main' }
+      $gateCleanupWanted = (Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure') -or (Test-SyncToggle $T 'bundle.releaseHistory')
+      if ($gateCleanupWanted -and (Invoke-GitHistoryCleanup $gateBranch)) {
+        Ok ("仓库总量超限，已自动清史并推送：{0}" -f (& $git -C $RepoRoot log -1 --oneline))
+        Write-SyncState 'push'
+        Say "另一台机器执行：pwsh -File sync.ps1 pull"
+        return
+      }
       Die (("仓库总量超限（{0:N1} MB > bundle.repoCapMB={1:N0} MB），已阻断推送。" +
-            "`n      处理：清理仓库目录里的旧分包/大文件，或开启 bundle.releaseHistory 释放 git 历史配额。") -f ($repoBytes / 1MB), $repoCapMB)
+            "`n      处理：删除备份目录/旧分包后重跑，或打开 safety.cleanupGitHistoryOnPushFailure、" +
+            "bundle.releaseHistory 让推送前自动清史；仍超限可把 bundle.repoCapMB 调到实际体积以下（不超过 1024）。") -f ($repoBytes / 1MB), $repoCapMB)
     }
   }
   if ($pending.Count -gt 0) {

@@ -441,6 +441,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.91 Backups no longer enter the repo + root-fix for the oversize cleanup gate + clearer rejected-push hint
+
+1. **Backup data is no longer synced into the repository**: temporary backup directories such as `sessions.bak`, `attachments.bak`, and `*.bak-*` are excluded at the capture source, so they are never packed into the Gitee repo; the backup-slot list in the repo is updated accordingly. The repo size will no longer keep growing with every backup.
+2. **Root-fix for the "oversize repo" cleanup toggle never being reached**: previously the `bundle.repoCapMB` gate aborted before commit/push, while history-cleanup-on-push-failure was only wired into the push-failure branch - meaning the gate aborted first and cleanup was never reached, so the toggle did nothing and an oversized repo could never be cleaned. Now when the gate detects an oversize it first auto-cleans history and force-pushes per the toggle, finishing on success and only falling back to the abort message on failure.
+3. **Accurate guidance on rejected pushes**: when a force-push after cleanup is still rejected, it now explicitly says the remote may still hold old objects occupying quota (Gitee pre-receive deadlock) and that a web-side "Repository GC" or "Clear repository" plus re-push is needed, instead of a vague failure line.
+4. **Verified**: 365 selftest assertions all green (including backup exclusion, gate-side pre-cleanup, cleanup-toggle wiring), clientcheck, node --check x4, and all 8 ps1 BOM + ParseFile syntaxErrs=0.
+
+
 ### 0.4.90 Fix a batch of advanced toggles that looked enabled but were never wired
 
 1. **Problem**: A read-only audit of the advanced toggles found 18 cases where a toggle can be flipped in the panel and is declared effective in the schema, yet the worker scripts either never read it or read something different from the description. Typical symptoms: mirror-delete switches had reversed polarity (the default-off ones were treated as "allow delete"); comparison-performance switches were not wired into the comparator; `skipped` notices could not be turned off; 10 `sync=true` toggles were missing from the cross-machine sync list (8 of them also had no default-table entry, so export/import dropped them and changes never crossed machines); three bundle switches (autoDetect / releaseHistory / repoCapMB) had no real execution hook; two limits switches only gated collection, not landing; numeric switches had no min/max so any value could be entered; the bundle badge was hard-coded as "Enabled".
