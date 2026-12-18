@@ -1918,9 +1918,6 @@ window.__ModuleLoader__.load({
       const toDraft = (d) => ({
         pdEnabled: d.config.pluginData.enabled !== false,
         exEnabled: d.config.extra.enabled !== false,
-        maxMB: Math.round((d.config.pluginData.maxFileBytes || d.hardMaxBytes) / (1024 * 1024)),
-        excludeText: (d.config.pluginData.exclude || []).join('\n'),
-        skipDirs: [...(d.config.pluginData.skipDirs || [])],
         paths: (d.config.extra.paths || []).map((p) => ({ ...p })),
       })
 
@@ -1940,14 +1937,10 @@ window.__ModuleLoader__.load({
         if (!data || !draft) return
         setBusy(true); setErr(''); setMsg('')
         try {
-          const maxMB = Math.min(Math.max(1, Number(draft.maxMB) || 100), Math.round(data.hardMaxBytes / (1024 * 1024)))
           const r = await callExtraConfig({
             config: {
               pluginData: {
                 enabled: draft.pdEnabled,
-                maxFileBytes: maxMB * 1024 * 1024,
-                exclude: draft.excludeText.split(/\r?\n/).map((x) => x.trim()).filter(Boolean),
-                skipDirs: draft.skipDirs,
               },
               extra: {
                 enabled: draft.exEnabled,
@@ -1971,11 +1964,6 @@ window.__ModuleLoader__.load({
         setErr(''); setMsg('')
       }
 
-      const resetExclude = () => {
-        if (!data || !editing) return
-        setDraft({ ...draft, excludeText: (data.defaults.exclude || []).join('\n') })
-        setMsg(M('已填回默认排除名单（还要点保存才生效）', 'Default exclusions restored in the form (click Save to apply)'))
-      }
       const addPath = () => {
         const p = newPath.trim()
         if (!p || !draft || !editing) return
@@ -2000,7 +1988,6 @@ window.__ModuleLoader__.load({
           h('div', { style: S.hint }, err ? M(`读取失败：${err}`, `Read failed: ${err}`) : M('正在读取规则…', 'Loading rules…')))
       }
 
-      const hardMB = Math.round(data.hardMaxBytes / (1024 * 1024))
       return h('div', { className: 'cs-card', style: S.card },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' } },
           h('div', { style: S.cardTitle }, M('插件数据与额外路径', 'Plugin data & extra paths')),
@@ -2035,32 +2022,11 @@ window.__ModuleLoader__.load({
             h('span', null, M('额外路径（下面自己加的路径）', 'Extra paths (added below)'))),
         ),
 
-        // 单文件上限
-        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', marginTop: '6px' } },
-          h('span', { style: { fontSize: '12px' } }, M('单文件上限', 'Max file size')),
-          h('input', {
-            type: 'number', min: 1, max: hardMB, disabled: !editing, value: draft.maxMB,
-            onChange: (e) => setDraft({ ...draft, maxMB: e.target.value }),
-            style: { width: '90px', padding: '3px 6px', fontSize: '12px' },
-          }),
-          h('span', { style: { fontSize: '12px' } }, 'MB'),
-          h('span', { style: S.footnote }, M(`超过就跳过；上限 ${hardMB}MB（GitHub 单文件硬限，调大也按它算）`, `Bigger files are skipped; capped at ${hardMB}MB (GitHub single-file limit)`)),
-        ),
-
-        // 排除名单
-        h('div', { style: { display: 'flex', gap: '8px', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap' } },
-          h('div', { style: { fontSize: '12px' } }, M('排除名单（通配，一行一条）', 'Exclusions (wildcards, one per line)')),
-          h('button', { type: 'button', style: S.btn, disabled: !editing || busy, onClick: resetExclude }, M('恢复默认', 'Restore defaults')),
-        ),
-        h('textarea', {
-          value: draft.excludeText, spellCheck: false, readOnly: !editing,
-          onChange: (e) => setDraft({ ...draft, excludeText: e.target.value }),
-          style: {
-            width: '100%', boxSizing: 'border-box', minHeight: '96px', fontFamily: 'var(--cs-font-mono)',
-            fontSize: '12px', lineHeight: '16px',
-            background: editing ? undefined : 'var(--dsw-alias-bg-secondary, #f7f7f8)',
-          },
-        }),
+        // 0.4.94：单文件上限与排除名单已收编进「高级开关 → 排除名单」（exclude.*），
+        // 这里只保留整组开关与额外路径，避免两处编辑同一份规则。
+        h('div', { style: { ...S.footnote, marginTop: '6px' } },
+          M('单文件上限与插件数据排除名单已移到右上角「高级开关 → 排除名单」，随配置同步。',
+            'Max file size and plugin-data exclusions moved to "Advanced switches → Exclusions" (top-right), synced across machines.')),
 
         // 额外路径
         h('div', { style: { fontSize: '12px', marginTop: '8px' } }, M('额外路径（绝对路径，目录或单个文件）', 'Extra paths (absolute, folder or single file)')),

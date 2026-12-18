@@ -3910,6 +3910,35 @@ const ROBO_EXCLUDE_DIRS = [
 
 function extraConfigPath(dshHome) { return join(dshHome, EXTRA_CONFIG_NAME) }
 
+/**
+ * 0.4.94：排除名单高级开关（exclude.*）的生效值。schema 缺失（老包/坏包）时退回内置默认，
+ * 保证插件仍能工作。返回值与 EXTRA_DEFAULT_* 口径一致，供 readExtraConfig 等使用。
+ */
+function readExcludeToggleValues(dshHome) {
+  const out = {
+    conversationsFiles: true,
+    repoPaths: [],
+    patterns: [...EXTRA_DEFAULT_EXCLUDE],
+    skipDirs: [...EXTRA_DEFAULT_SKIP_DIRS],
+    maxFileBytes: EXTRA_HARD_MAX_BYTES,
+  }
+  try {
+    const schema = readToggleSchema()
+    if (!schema) return out
+    const flat = flattenToggleSchema(schema)
+    const v = readToggleValues(dshHome, flat)
+    if (flat.defs.has('exclude.conversationsFiles')) out.conversationsFiles = v['exclude.conversationsFiles'] === true
+    if (flat.defs.has('exclude.repoPaths') && Array.isArray(v['exclude.repoPaths'])) out.repoPaths = v['exclude.repoPaths'].slice()
+    if (flat.defs.has('exclude.pluginDataPatterns') && Array.isArray(v['exclude.pluginDataPatterns'])) out.patterns = v['exclude.pluginDataPatterns'].slice()
+    if (flat.defs.has('exclude.pluginDataSkipDirs') && Array.isArray(v['exclude.pluginDataSkipDirs'])) out.skipDirs = v['exclude.pluginDataSkipDirs'].slice()
+    if (flat.defs.has('exclude.pluginDataMaxFileBytes')) {
+      const n = Math.floor(Number(v['exclude.pluginDataMaxFileBytes']))
+      if (Number.isFinite(n) && n > 0) out.maxFileBytes = Math.min(n, EXTRA_HARD_MAX_BYTES)
+    }
+  } catch { }
+  return out
+}
+
 function readExtraConfig(dshHome) {
   const cfg = {
     version: 1,
@@ -3921,6 +3950,12 @@ function readExtraConfig(dshHome) {
     },
     extra: { enabled: true, paths: [] },
   }
+  // 0.4.94：排除名单与单文件上限以「高级开关 → 排除名单」（exclude.*）为唯一权威源；
+  // config-sync-extra.json 里的同名旧字段不再生效（只保留 pluginData.enabled 与 extra.*）。
+  const exT = readExcludeToggleValues(dshHome)
+  cfg.pluginData.maxFileBytes = exT.maxFileBytes
+  cfg.pluginData.exclude = [...exT.patterns]
+  cfg.pluginData.skipDirs = [...exT.skipDirs]
   const p = extraConfigPath(dshHome)
   if (!isFile(p)) return cfg
   try {
@@ -3928,11 +3963,6 @@ function readExtraConfig(dshHome) {
     const pd = j?.pluginData
     if (pd) {
       if (pd.enabled === false) cfg.pluginData.enabled = false
-      const n = Number(pd.maxFileBytes)
-      if (Number.isFinite(n) && n > 0) cfg.pluginData.maxFileBytes = Math.min(Math.floor(n), EXTRA_HARD_MAX_BYTES)
-      // 排除名单整份替换：用户在面板里删掉一条就真的不再排除
-      if (Array.isArray(pd.exclude)) cfg.pluginData.exclude = pd.exclude.filter((x) => typeof x === 'string' && x)
-      if (Array.isArray(pd.skipDirs)) cfg.pluginData.skipDirs = pd.skipDirs.filter((x) => typeof x === 'string' && x)
     }
     const ex = j?.extra
     if (ex) {
@@ -3953,9 +3983,6 @@ function saveExtraConfig(dshHome, cfg) {
     version: 1,
     pluginData: {
       enabled: cfg.pluginData.enabled !== false,
-      maxFileBytes: Math.min(Math.max(1, Math.floor(Number(cfg.pluginData.maxFileBytes) || EXTRA_HARD_MAX_BYTES)), EXTRA_HARD_MAX_BYTES),
-      exclude: (cfg.pluginData.exclude || []).filter((x) => typeof x === 'string' && x),
-      skipDirs: (cfg.pluginData.skipDirs || []).filter((x) => typeof x === 'string' && x),
     },
     extra: {
       enabled: cfg.extra.enabled !== false,
@@ -4529,10 +4556,7 @@ async function handleExtraConfig(req, res, config) {
     const cur = readExtraConfig(dshHome)
     if (src.pluginData && typeof src.pluginData === 'object') {
       if (typeof src.pluginData.enabled === 'boolean') cur.pluginData.enabled = src.pluginData.enabled
-      const n = Number(src.pluginData.maxFileBytes)
-      if (Number.isFinite(n) && n > 0) cur.pluginData.maxFileBytes = Math.min(Math.floor(n), EXTRA_HARD_MAX_BYTES)
-      if (Array.isArray(src.pluginData.exclude)) cur.pluginData.exclude = src.pluginData.exclude.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())
-      if (Array.isArray(src.pluginData.skipDirs)) cur.pluginData.skipDirs = src.pluginData.skipDirs.filter((x) => typeof x === 'string' && x.trim()).map((x) => x.trim())
+      // 0.4.94：maxFileBytes/exclude/skipDirs 已收编到高级开关 exclude.*，这里不再接收写入
     }
     if (src.extra && typeof src.extra === 'object') {
       if (typeof src.extra.enabled === 'boolean') cur.extra.enabled = src.extra.enabled

@@ -676,13 +676,10 @@ function Set-BundleSlotActive([string]$RepoRoot, [string]$Slot, [string]$Rollbac
   return $deleted
 }
 
-# 0.4.81：把本次生成的 bundle 包自动写进仓库 .gitignore 白名单。
-# 历史 bug：仓库 .gitignore 用 `workspace/bundles/*.tgz` 忽略所有包，靠手工逐组加
-# `!workspace/bundles/bundle-<slot>-*.tgz` 放行。0.4.80 新增 conversations:main 组时
-# 漏加白名单 → 7 个包从未被 git add/push → 目标机 pull 后 7/7 校验失败、回退逐文件副本。
-# 0.4.84：bundle 分包默认关闭（bundle.enabled 需显式打开）后，包不再入库，
-# 白名单机制整体退役——本函数保留签名改为 no-op，防止旧调用点报命令不存在。
-# 仓库 .gitignore 现在整目录忽略 workspace/bundles/（只放行 bundle-manifest.json）。
+# 0.4.94：bundle 包恢复入库（方案1）。仓库 .gitignore 固定规则改为
+#   workspace/bundles/* + !workspace/bundles/bundle-manifest.json + !workspace/bundles/bundle-*.tgz
+# 通配放行所有 bundle 包，不再需要逐包写白名单；本函数保留签名改为 no-op，
+# 防止旧调用点报命令不存在。仓库根目录下 runtime 里的本文件由 sync.ps1 骨架同步刷新。
 function Ensure-BundlePackageTracked([string]$RepoRoot, $PackageNames) {
   return 0
 }

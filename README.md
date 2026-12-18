@@ -439,6 +439,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.94 排除名单收编为高级开关 + bundle 包恢复入库
+
+1. **排除规则统一入口**：原先散落在数据仓库 `.gitignore` 和 `config-sync-extra.json` 里的排除规则，收编成面板「高级开关 → 排除名单」分类下的 5 个开关（随配置同步）：`exclude.conversationsFiles`（会话逐文件副本排除）、`exclude.repoPaths`（仓库额外排除路径）、`exclude.pluginDataPatterns`（插件数据排除通配）、`exclude.pluginDataSkipDirs`（插件数据一级目录跳过）、`exclude.pluginDataMaxFileBytes`（插件数据单文件上限）。
+2. **仓库级与跨机**：`exclude.repoPaths` 与 `exclude.conversationsFiles` 在每次推送前写入本机 `.git/info/exclude` 自动段（不随仓库同步，避免两台机器改 `.gitignore` 冲突）；插件数据相关开关由采集端直接读取，作为唯一权威源，旧的 `config-sync-extra.json` 只保留 `pluginData.enabled` 与 `extra.*`。
+3. **bundle 包恢复入库**：数据仓库 `.gitignore` 改用 `!workspace/bundles/bundle-*.tgz` 放行 bundle 包（保留 `bundle-manifest.json`），让会话数据走 bundle 一条路进仓库。
+4. **面板**：「插件数据与额外路径」卡移除单文件上限与排除名单编辑，提示到「高级开关 → 排除名单」修改。
+5. **验证**：selftest 全绿（含新增 8 条 EXCLUDE 断言）、clientcheck、node --check 四项、所有 ps1 BOM/ParseFile OK。
+
 ### 0.4.93 修复 git 命令失败看不到真实原因
 
 1. **问题**：面板执行强制推送、先拉再推等 git 操作失败时，只显示「非零退出」这样一句，看不到真实原因。根源在 `runGit` 只收集了 git 的 stdout、把 stderr 丢了——而 git 的报错（Gitee 配额超限、认证失败、merge 冲突、非快进等）几乎全部写在 stderr，stdout 往往是空的。

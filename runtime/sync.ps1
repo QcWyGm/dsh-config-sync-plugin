@@ -215,6 +215,8 @@ function Invoke-GitHistoryCleanup([string]$BranchName) {
   try {
     $c1 = Invoke-GitCapture ('checkout --orphan ' + $tmpBranch)
     if ($c1.Code -ne 0) { Warn ('建立 orphan 分支失败：' + $c1.Text.Trim()); return $false }
+    # 0.4.94：清史重试同样在 add 前按「排除名单」开关重写 .git/info/exclude
+    Write-SyncGitExclude $DshHome $RepoRoot
     $c2 = Invoke-GitCapture 'add -A'
     if ($c2.Code -ne 0) { Warn ('暂存快照失败：' + $c2.Text.Trim()); return $false }
     $c3 = Invoke-GitCapture 'commit -m "chore: reset history to current snapshot"'
@@ -1013,6 +1015,8 @@ if ($Action -eq 'push') {
     Warn ('远端凭据探测失败：' + [string]$authProbe.Reason)
     Die ("已停止（未提交、未推送）。本机连不上云端仓库：" + (Get-RemoteAuthHint (Get-GitText 'remote get-url origin').Text) + "。配好凭据后重跑即可，本机改动都还在。")
   }
+  # 0.4.94：git add 之前按「高级开关 → 排除名单」把本机 .git/info/exclude 自动段重写一遍
+  Write-SyncGitExclude $DshHome $RepoRoot
   # 0.4.19：与 push 同款 cmd 转发。本脚本 ErrorActionPreference=Stop，git add 偶尔往 stderr 写
   # advice/告警时会被包成 NativeCommandError 直接中断——且发生在 add 之后 commit 之前，索引留半截。
   & "$env:ComSpec" /c ('"' + $git + '" -C "' + $RepoRoot + '" add -A 2>&1') | Out-Null

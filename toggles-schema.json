@@ -1199,6 +1199,108 @@
           "wired": "tools/selftest.mjs detectRepo()"
         }
       ]
+    },
+    {
+      "id": "exclude",
+      "titleZh": "排除名单",
+      "titleEn": "Exclusions",
+      "descZh": "决定哪些路径/文件不进同步仓库。原 .gitignore 与「插件数据/额外路径」的排除规则统一收编到这里，可在面板里改。",
+      "descEn": "Which paths/files stay out of the sync repo. The old .gitignore rules and the plugin-data/extra exclusions are consolidated here and editable in the panel.",
+      "toggles": [
+        {
+          "id": "exclude.conversationsFiles",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "排除会话逐文件副本",
+          "labelEn": "Exclude per-file conversation copies",
+          "descZh": "开启时 conversations/ 逐文件副本不进仓库，会话数据走 bundle 包同步（省配额）；关闭时逐文件副本与 bundle 包都进仓库（双写兜底）。",
+          "descEn": "On keeps per-file conversation copies out of the repo, syncing them via bundles to save quota. Off keeps both the per-file copies and the bundles (double-write fallback).",
+          "riskZh": "关闭后仓库会出现会话数据双份，Gitee 1GB 配额压力翻倍。",
+          "riskEn": "Off doubles the conversation data in the repo, doubling quota pressure under the Gitee 1GB cap.",
+          "wired": "capture.ps1 Write-SyncGitExclude / .git/info/exclude"
+        },
+        {
+          "id": "exclude.repoPaths",
+          "type": "list",
+          "default": [
+            "conversations/_session-log-guard-backup/",
+            "plugin-data/sessions.bak-forcecloud-*/",
+            "plugin-data/attachments.bak-forcecloud-*/",
+            "workspace/SquadLink/reversing/scripts/pe-analyst/out/",
+            "local-plugins/",
+            "plugin-data/our-free-model/rollback/",
+            "plugin-data/mcp/_boot/",
+            "plugin-data/cdp-profile/",
+            "plugin-data/doubao-browser-profile/",
+            "workspace/SquadLink/reversing/",
+            "workspace/dsh-config-sync/_release-*/",
+            "workspace/dsh-config-sync/_dev-*/"
+          ],
+          "sync": true,
+          "labelZh": "仓库额外排除路径",
+          "labelEn": "Extra repo exclusion paths",
+          "descZh": "填写相对仓库根目录的路径（一行一个，支持 gitignore 通配）。这些路径在抓取前写进 .git/info/exclude，git 不再跟踪。",
+          "descEn": "Repo-root-relative paths, one per line, gitignore wildcards supported. Written to .git/info/exclude before capture so git stops tracking them.",
+          "riskZh": "填错会漏同步或误排除；路径是整份替换，删掉一条就不再排除。",
+          "riskEn": "A wrong entry can silently miss or over-exclude; the list is replaced wholesale, so removing an entry stops excluding it.",
+          "wired": "capture.ps1 Write-SyncGitExclude / .git/info/exclude"
+        },
+        {
+          "id": "exclude.pluginDataPatterns",
+          "type": "list",
+          "default": [
+            "*.db", "*.db-*", "*.db3", "*.sqlite", "*.sqlite3", "*.sqlite-*", "*.db-shm", "*.db-wal",
+            "*.node", "*.exe", "*.dll", "*.asar", "*.pak", "*.bin", "*.iso", "*.img",
+            "*.zip", "*.7z", "*.rar", "*.tar", "*.gz", "*.tgz", "*.mp4", "*.mkv", "*.avi",
+            "*.log", "*.log.*", "*.tmp", "*.bak", "*.bak-*", "*.old", "*.orig", "*.swp",
+            "api-key", "*.pem", "*.key", "*.p12", "*.pfx", "*.crt",
+            "*cache*", "*token*", "*secret*", "*credential*", "*password*", "*vault*",
+            "snapshots", "rewind-snapshots", "*-snapshots", "checkpoints", "versions", "backups",
+            "node_modules", ".git", ".cache", "__pycache__", ".venv"
+          ],
+          "sync": true,
+          "labelZh": "插件数据文件排除通配",
+          "labelEn": "Plugin-data file exclusion patterns",
+          "descZh": "插件数据采集时，文件名或任一路径段命中这些通配就排除（原 config-sync-extra.json 的 exclude）。",
+          "descEn": "During plugin-data capture, a file is excluded when its name or any path segment matches these wildcards (formerly config-sync-extra.json's exclude).",
+          "riskZh": "整份替换语义：面板里删掉一条就不再排除，可能把密钥/缓存收进仓库。",
+          "riskEn": "Wholesale-replace semantics: deleting an entry stops excluding it and can pull secrets or caches into the repo.",
+          "wired": "dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip"
+        },
+        {
+          "id": "exclude.pluginDataSkipDirs",
+          "type": "list",
+          "default": [
+            "profiles", "skills", ".agent-presets", "storages", "sessions", "attachments", "logs", "backups",
+            "update-staging", "electron", "dsh-runtimes", "dsh-market", ".dsh-plugin-market", "dsh-session-manager",
+            "im", "node_modules", "cache"
+          ],
+          "sync": true,
+          "labelZh": "插件数据一级目录跳过",
+          "labelEn": "Plugin-data top-level skip dirs",
+          "descZh": "插件数据自动枚举 <DshHome> 一级目录时，跳过这些目录（原 config-sync-extra.json 的 skipDirs）。",
+          "descEn": "These top-level <DshHome> directories are skipped during plugin-data enumeration (formerly config-sync-extra.json's skipDirs).",
+          "riskZh": "删掉系统目录会把它收进插件数据，产生重复/超大副本。",
+          "riskEn": "Removing a system dir pulls it into plugin-data, producing duplicate or oversized copies.",
+          "wired": "dsh-sync-common.ps1 Get-SyncExtraConfig / Get-PluginDataSlots"
+        },
+        {
+          "id": "exclude.pluginDataMaxFileBytes",
+          "type": "number",
+          "default": 104857600,
+          "min": 1048576,
+          "max": 104857600,
+          "sync": true,
+          "labelZh": "插件数据单文件上限(字节)",
+          "labelEn": "Plugin-data max file bytes",
+          "descZh": "超过该大小的插件数据文件不进仓库。硬顶 100MB（Gitee/GitHub 单文件上限）。",
+          "descEn": "Plugin-data files larger than this stay out of the repo. Hard cap 100MB (Gitee/GitHub single-file limit).",
+          "riskZh": "调低会把大配置文件也排除；超过硬顶的值会被钳到 100MB。",
+          "riskEn": "Lowering it excludes large config files; values above the cap are clamped to 100MB.",
+          "wired": "dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip"
+        }
+      ]
     }
   ]
 }

@@ -441,6 +441,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.94 Exclusion rules consolidated into advanced toggles + bundle packages back in the repo
+
+1. **Single home for exclusions**: the rules previously scattered across the data repo's `.gitignore` and `config-sync-extra.json` are now 5 synced advanced toggles under "Advanced switches → Exclusions": `exclude.conversationsFiles` (exclude per-file conversation copies), `exclude.repoPaths` (extra repo exclusion paths), `exclude.pluginDataPatterns` (plugin-data exclusion patterns), `exclude.pluginDataSkipDirs` (plugin-data top-level skip dirs), and `exclude.pluginDataMaxFileBytes` (plugin-data max file size).
+2. **Repo-level and cross-machine**: `exclude.repoPaths` and `exclude.conversationsFiles` are written to a local `.git/info/exclude` auto-section before each push (not synced, so two machines never fight over `.gitignore`); the plugin-data toggles are read directly by capture as the single source of truth, and the old `config-sync-extra.json` keeps only `pluginData.enabled` and `extra.*`.
+3. **Bundle packages back in the repo**: the data repo `.gitignore` now allows `!workspace/bundles/bundle-*.tgz` (keeping `bundle-manifest.json`), so conversation data travels into the repo via bundles only.
+4. **Panel**: the Plugin data & extra paths card drops the max-file-size and exclusion-list editor and points to "Advanced switches → Exclusions".
+5. **Verified**: selftest green (including 8 new EXCLUDE assertions), clientcheck, node --check x4, all ps1 BOM/ParseFile OK.
+
 ### 0.4.93 Fix invisible git failure causes
 
 1. **Problem**: When the panel ran force-push, pull-then-push or other git operations and they failed, it only showed a bare "non-zero exit" with no real cause. The root cause was `runGit` capturing only git's stdout and dropping stderr - while git errors (Gitee quota exceeded, auth failures, merge conflicts, non-fast-forward, etc.) are almost all written to stderr, and stdout is usually empty.

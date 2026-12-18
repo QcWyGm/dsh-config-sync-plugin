@@ -811,11 +811,13 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && captureSrc.includes("Test-SyncGroupEnabled $Scope 'plugin-data'")
     && applySrc.includes("Test-SyncGroupEnabled $Scope 'plugin-data'")
     && indexSrc.includes("id: 'plugin-data'") && indexSrc.includes("id: 'extra'"), 'all')
-  check('规则文件：config-sync-extra.json + 排除名单整份替换（空数组也要能生效）',
+  check('0.4.94 排除名单以高级开关为权威源（旧 config-sync-extra.json 只留 enabled/extra）',
     commonSrc.includes('config-sync-extra.json')
-    && commonSrc.includes("if ($j.pluginData.PSObject.Properties['exclude']) { $pd.exclude = @("), 'dsh-sync-common.ps1')
+    && commonSrc.includes("Get-SyncToggleList $T 'exclude.pluginDataPatterns'")
+    && commonSrc.includes("Get-SyncToggleList $T 'exclude.pluginDataSkipDirs'")
+    && !commonSrc.includes("if ($j.pluginData.PSObject.Properties['exclude']) { $pd.exclude = @("), 'dsh-sync-common.ps1')
   check('单文件上限卡在 GitHub 硬限 100MB（配置调大也压回来）',
-    commonSrc.includes('$SyncExtraHardMaxBytes = 104857600') && commonSrc.includes('[Math]::Min([int64]$v, [int64]$SyncExtraHardMaxBytes)'), 'dsh-sync-common.ps1')
+    commonSrc.includes('$SyncExtraHardMaxBytes = 104857600') && commonSrc.includes('[Math]::Min($v, [int64]$SyncExtraHardMaxBytes)'), 'dsh-sync-common.ps1')
   check('插件数据按 dav 目录枚举，系统/已覆盖目录进默认 skipDirs',
     commonSrc.includes('function Get-PluginDataSlots') && commonSrc.includes("'profiles', 'skills', '.agent-presets', 'storages'"), 'dsh-sync-common.ps1')
   // 0.4.61（issue #5）：cache 是插件槽名，槽根那层不参与 rel 匹配，只能靠 skipDirs 挡；
@@ -850,8 +852,8 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     commonSrc.includes("$isProjectSkill = ($parts.Count -ge 3") && commonSrc.includes("$parts[1] -eq 'skills'")
     && commonSrc.includes('if ($isProjectSkill -and ($seg -eq \'.dsh\' -or $seg -eq \'skills\')) { continue }'), 'dsh-sync-common.ps1 项目技能例外')
   check('「插件数据与额外路径」卡先只读，点「修改」才能改、点「保存」才落盘',
-    clientSrc.includes('readOnly: !editing')
-    && clientSrc.includes('disabled: !editing')
+    clientSrc.includes('disabled: !editing')
+    && clientSrc.includes("M('只读：点右上「修改」才能改规则、加路径'")
     && /const \[editing, setEditing\] = react\.useState\(false\)[\s\S]{0,1200}setEditing\(false\)/.test(clientSrc)
     && clientSrc.includes('M(\'取消\', \'Cancel\')'), 'client.js')
   const rmIdx = clientSrc.indexOf('() => removePath')
@@ -1846,6 +1848,44 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       && idxA.includes("['bundle.enabled'] === true } catch { return false }")
       && cliA.includes('const bundleEnabled = props.data && props.data.bundleEnabled === true')
       && cliA.includes("bundleEnabled ? M('已启用', 'Enabled') : M('未启用', 'Disabled')"), 'index/client')
+  }
+
+  // --- EXCLUDE-0.4.94：排除名单收编到高级开关 exclude.*（.gitignore/config-sync-extra 规则统一） ---
+  {
+    const rootE = hereSelf2()
+    const rdE = (rel) => readFileSync(join(rootE, '..', rel), 'utf8')
+    const comE = rdE('runtime/dsh-sync-common.ps1')
+    const synE = rdE('runtime/sync.ps1')
+    const bunE = rdE('runtime/dsh-bundle.ps1')
+    const idxE = rdE('index.js')
+    const cliE = rdE('client.js')
+    const schE = JSON.parse(rdE('toggles-schema.json'))
+    const catE = (schE.categories || []).find((c) => c.id === 'exclude')
+    const flatE = {}
+    for (const cat of (schE.categories || [])) for (const t of (cat.toggles || [])) flatE[t.id] = t
+    const exclIds = ['exclude.conversationsFiles', 'exclude.repoPaths', 'exclude.pluginDataPatterns', 'exclude.pluginDataSkipDirs', 'exclude.pluginDataMaxFileBytes']
+    check('EXCLUDE schema 新增 exclude 分类 5 开关且 sync=true',
+      Boolean(catE) && exclIds.every((id) => flatE[id] && flatE[id].sync === true), 'toggles-schema.json')
+    const defsE = (comE.match(/\$SyncToggleDefaults = \[ordered\]@\{[\s\S]*?\r?\n\}/) || [''])[0]
+    const idsE = (comE.match(/\$SyncToggleSyncIds = @\([\s\S]*?\r?\n\)/) || [''])[0]
+    check('EXCLUDE 5 开关进默认值表 + 同步清单 + 范围表',
+      exclIds.every((id) => defsE.includes(`'${id}'`) && idsE.includes(`'${id}'`))
+      && /'exclude\.pluginDataMaxFileBytes'\s*=\s*@\(/.test(comE), 'dsh-sync-common.ps1')
+    check('EXCLUDE Write-SyncGitExclude 生成自动段并支持会话开关',
+      comE.includes('function Write-SyncGitExclude') && comE.includes('# >>> dsh-config-sync exclude (auto) >>>')
+      && comE.includes("Test-SyncToggle $T 'exclude.conversationsFiles'") && comE.includes("Get-SyncToggleList $T 'exclude.repoPaths'"), 'dsh-sync-common.ps1')
+    check('EXCLUDE Get-SyncExtraConfig 用开关值（patterns/skipDirs/maxFileBytes）',
+      comE.includes("Get-SyncToggleList $T 'exclude.pluginDataPatterns'")
+      && comE.includes("Get-SyncToggleList $T 'exclude.pluginDataSkipDirs'")
+      && comE.includes("Get-SyncToggleNum $T 'exclude.pluginDataMaxFileBytes'"), 'dsh-sync-common.ps1')
+    check('EXCLUDE sync.ps1 在 git add 前调用 Write-SyncGitExclude（push + 清史两处）',
+      (synE.match(/Write-SyncGitExclude \$DshHome \$RepoRoot/g) || []).length >= 2, 'sync.ps1')
+    check('EXCLUDE bundle 包恢复入库放行（bundle 注释/通配放行 bundle-*.tgz）',
+      bunE.includes('bundle-*.tgz'), 'dsh-bundle.ps1')
+    check('EXCLUDE index.js 读开关值并作为 readExtraConfig 权威源',
+      idxE.includes('function readExcludeToggleValues') && idxE.includes('const exT = readExcludeToggleValues(dshHome)'), 'index.js')
+    check('EXCLUDE client ExtraCard 不再编辑 maxMB/exclude（提示指向高级开关）',
+      !cliE.includes('excludeText') && cliE.includes('高级开关 → 排除名单'), 'client.js')
   }
 
   // --- B5：node --check 四项 + clientcheck ---

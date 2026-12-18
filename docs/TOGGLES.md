@@ -276,13 +276,13 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `bundle.releaseHistory` — 推送失败时自动清理 Git 历史
 
-- **作用**：打开后在推送失败（配额/文件超限）时自动清史并 force push 重试，需另一机重克隆。
+- **作用**：打开后在推送失败（配额/文件超限）或仓库总量超闸门时自动清史并 force push 重试，需另一机重克隆。
 - **⚠ 风险（反着设会怎样）**：会改写历史并 force push，另一机须删库重克隆，否则下次推送冲突。
-- **生效位置**：`runtime/sync.ps1 push 失败分支 Invoke-GitHistoryCleanup`
+- **生效位置**：`runtime/sync.ps1 push 失败分支 + 总量闸门前置 Invoke-GitHistoryCleanup`
 
 ### `bundle.repoCapMB` — 仓库总量闸门(MB)
 
-- **作用**：限制仓库体积上限，超限阻断推送。
+- **作用**：限制仓库体积上限，超限阻断推送；打开清史开关时可先自动清史重试再判。
 - **⚠ 风险（反着设会怎样）**：设超过 1GB 会被 Gitee 直接拒收。
 - **生效位置**：`runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1`
 
@@ -653,6 +653,49 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 - **作用**：不传参时自动找 dsh-config 仓库，找不到再报错。
 - **⚠ 风险（反着设会怎样）**：关掉后回到默认值 D:\dsh-config；本机仓库在 G:\dsh-config，默认值不存在会让「执行体副本一致性」整段退化成 SKIP —— 那是唯一真正比对内容的一段。
 - **生效位置**：`tools/selftest.mjs detectRepo()`
+
+## exclude · 排除名单
+
+哪些路径/文件不进同步仓库。0.4.94 起原先散落在 `.gitignore` 与 `config-sync-extra.json` 里的排除规则统一收编成这里的高级开关：仓库额外排除路径会在每次推送前写进本机 `.git/info/exclude`（不随仓库同步，避免两机改 .gitignore 冲突），插件数据排除通配与一级目录跳过直接影响抓取；`exclude.conversationsFiles` 关闭会让会话逐文件副本与 bundle 包双写，Gitee 1GB 配额压力翻倍。bundle 包本身已恢复入库（`.gitignore` 用 `!workspace/bundles/bundle-*.tgz` 放行）。
+
+
+| 开关 | 类型 | 默认 | 范围 | 是否随同步 |
+|---|---|---|---|---|
+| `exclude.conversationsFiles` | bool | 开 | — | **随同步** |
+| `exclude.repoPaths` | list | 12 项 | — | **随同步** |
+| `exclude.pluginDataPatterns` | list | 56 项 | — | **随同步** |
+| `exclude.pluginDataSkipDirs` | list | 17 项 | — | **随同步** |
+| `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **随同步** |
+
+### `exclude.conversationsFiles` — 排除会话逐文件副本
+
+- **作用**：开启时 conversations/ 逐文件副本不进仓库，会话数据走 bundle 包同步（省配额）；关闭时逐文件副本与 bundle 包都进仓库（双写兜底）。
+- **⚠ 风险（反着设会怎样）**：关闭后仓库会出现会话数据双份，Gitee 1GB 配额压力翻倍。
+- **生效位置**：`capture.ps1 Write-SyncGitExclude / .git/info/exclude`
+
+### `exclude.repoPaths` — 仓库额外排除路径
+
+- **作用**：填写相对仓库根目录的路径（一行一个，支持 gitignore 通配）。这些路径在抓取前写进 .git/info/exclude，git 不再跟踪。
+- **⚠ 风险（反着设会怎样）**：填错会漏同步或误排除；路径是整份替换，删掉一条就不再排除。
+- **生效位置**：`capture.ps1 Write-SyncGitExclude / .git/info/exclude`
+
+### `exclude.pluginDataPatterns` — 插件数据文件排除通配
+
+- **作用**：插件数据采集时，文件名或任一路径段命中这些通配就排除（原 config-sync-extra.json 的 exclude）。
+- **⚠ 风险（反着设会怎样）**：整份替换语义：面板里删掉一条就不再排除，可能把密钥/缓存收进仓库。
+- **生效位置**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip`
+
+### `exclude.pluginDataSkipDirs` — 插件数据一级目录跳过
+
+- **作用**：插件数据自动枚举 <DshHome> 一级目录时，跳过这些目录（原 config-sync-extra.json 的 skipDirs）。
+- **⚠ 风险（反着设会怎样）**：删掉系统目录会把它收进插件数据，产生重复/超大副本。
+- **生效位置**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Get-PluginDataSlots`
+
+### `exclude.pluginDataMaxFileBytes` — 插件数据单文件上限(字节)
+
+- **作用**：超过该大小的插件数据文件不进仓库。硬顶 100MB（Gitee/GitHub 单文件上限）。
+- **⚠ 风险（反着设会怎样）**：调低会把大配置文件也排除；超过硬顶的值会被钳到 100MB。
+- **生效位置**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip`
 
 ## 配方：「两台机器必须完全一致，不允许丢内容」
 

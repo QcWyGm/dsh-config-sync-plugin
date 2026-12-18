@@ -276,13 +276,13 @@ Pack large, rarely-changing small-file trees (dependencies, libraries) into cont
 
 ### `bundle.releaseHistory` — Auto-clean Git history on push failure
 
-- **What it does**：On: on a push failure (quota or oversized file), automatically clean git history and retry with force push; the other machine must re-clone.
+- **What it does**：On: on a push failure (quota or oversized file) or when the repo exceeds the size cap, automatically clean git history and retry with force push; the other machine must re-clone.
 - **⚠ Risk (what happens if you set it the other way)**：Rewrites history and force-pushes; the other machine must delete and re-clone or the next push conflicts.
-- **Wired in**：`runtime/sync.ps1 push 失败分支 Invoke-GitHistoryCleanup`
+- **Wired in**：`runtime/sync.ps1 push 失败分支 + 总量闸门前置 Invoke-GitHistoryCleanup`
 
 ### `bundle.repoCapMB` — Repo size cap (MB)
 
-- **What it does**：Cap the repository size; pushes are blocked when the cap is exceeded.
+- **What it does**：Cap the repository size; pushes are blocked when the cap is exceeded, unless a cleanup toggle is on and a history-cleanup retry succeeds first.
 - **⚠ Risk (what happens if you set it the other way)**：Above 1GB Gitee rejects the push outright.
 - **Wired in**：`runtime/dsh-bundle.ps1 Get-BundleRepoBytes / runtime/sync.ps1`
 
@@ -653,6 +653,49 @@ What `tools/selftest.mjs` actually verifies. Across 1936 lines and 404 assertion
 - **What it does**：Find the dsh-config repo automatically when no argument is given.
 - **⚠ Risk (what happens if you set it the other way)**：Off restores the default D:\dsh-config; here the repo is G:\dsh-config, so the only content-level assertion degrades to SKIP.
 - **Wired in**：`tools/selftest.mjs detectRepo()`
+
+## exclude · Exclusions
+
+Which paths/files stay out of the sync repo. Since 0.4.94 the exclusions once scattered across `.gitignore` and `config-sync-extra.json` are consolidated into these advanced switches: extra repo paths are written to the local `.git/info/exclude` before each push (not synced, so two machines never fight over .gitignore), while plugin-data patterns and top-level skip dirs affect capture directly; turning off `exclude.conversationsFiles` double-writes per-file conversation copies plus bundles and doubles Gitee 1 GB quota pressure. Bundle packages are tracked in the repo again (`.gitignore` allows `!workspace/bundles/bundle-*.tgz`).
+
+
+| Toggle | Type | Default | Range | Travels |
+|---|---|---|---|---|
+| `exclude.conversationsFiles` | bool | on | — | **synced** |
+| `exclude.repoPaths` | list | 12 entries | — | **synced** |
+| `exclude.pluginDataPatterns` | list | 56 entries | — | **synced** |
+| `exclude.pluginDataSkipDirs` | list | 17 entries | — | **synced** |
+| `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **synced** |
+
+### `exclude.conversationsFiles` — Exclude per-file conversation copies
+
+- **What it does**：On keeps per-file conversation copies out of the repo, syncing them via bundles to save quota. Off keeps both the per-file copies and the bundles (double-write fallback).
+- **⚠ Risk (what happens if you set it the other way)**：Off doubles the conversation data in the repo, doubling quota pressure under the Gitee 1GB cap.
+- **Wired in**：`capture.ps1 Write-SyncGitExclude / .git/info/exclude`
+
+### `exclude.repoPaths` — Extra repo exclusion paths
+
+- **What it does**：Repo-root-relative paths, one per line, gitignore wildcards supported. Written to .git/info/exclude before capture so git stops tracking them.
+- **⚠ Risk (what happens if you set it the other way)**：A wrong entry can silently miss or over-exclude; the list is replaced wholesale, so removing an entry stops excluding it.
+- **Wired in**：`capture.ps1 Write-SyncGitExclude / .git/info/exclude`
+
+### `exclude.pluginDataPatterns` — Plugin-data file exclusion patterns
+
+- **What it does**：During plugin-data capture, a file is excluded when its name or any path segment matches these wildcards (formerly config-sync-extra.json's exclude).
+- **⚠ Risk (what happens if you set it the other way)**：Wholesale-replace semantics: deleting an entry stops excluding it and can pull secrets or caches into the repo.
+- **Wired in**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip`
+
+### `exclude.pluginDataSkipDirs` — Plugin-data top-level skip dirs
+
+- **What it does**：These top-level <DshHome> directories are skipped during plugin-data enumeration (formerly config-sync-extra.json's skipDirs).
+- **⚠ Risk (what happens if you set it the other way)**：Removing a system dir pulls it into plugin-data, producing duplicate or oversized copies.
+- **Wired in**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Get-PluginDataSlots`
+
+### `exclude.pluginDataMaxFileBytes` — Plugin-data max file bytes
+
+- **What it does**：Plugin-data files larger than this stay out of the repo. Hard cap 100MB (Gitee/GitHub single-file limit).
+- **⚠ Risk (what happens if you set it the other way)**：Lowering it excludes large config files; values above the cap are clamped to 100MB.
+- **Wired in**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip`
 
 ## Recipe: "both machines must be identical, nothing may be lost"
 

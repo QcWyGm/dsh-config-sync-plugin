@@ -951,6 +951,15 @@ function Get-SyncExtraConfig([string]$DshHome) {
     exclude     = @($SyncExtraDefaultExclude)
     skipDirs    = @($SyncExtraDefaultSkipDirs)
   }
+  # 0.4.94：排除名单与单文件上限收编为高级开关（exclude.*，随配置同步）。
+  # 开关是唯一权威源；旧的 config-sync-extra.json 只保留 pluginData.enabled 与 extra.*。
+  if ($DshHome) {
+    $T = Get-SyncToggles $DshHome
+    $v = [int64](Get-SyncToggleNum $T 'exclude.pluginDataMaxFileBytes')
+    if ($v -gt 0) { $pd.maxFileBytes = [Math]::Min($v, [int64]$SyncExtraHardMaxBytes) }
+    $pd.exclude  = @(Get-SyncToggleList $T 'exclude.pluginDataPatterns')
+    $pd.skipDirs = @(Get-SyncToggleList $T 'exclude.pluginDataSkipDirs')
+  }
   $ex = [pscustomobject]@{ enabled = $true; paths = @() }
   $f = $null
   if ($DshHome) { $f = Get-SyncExtraPath $DshHome }
@@ -959,14 +968,6 @@ function Get-SyncExtraConfig([string]$DshHome) {
       $j = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
       if ($j.pluginData) {
         if ($null -ne $j.pluginData.PSObject.Properties['enabled']) { $pd.enabled = ($j.pluginData.enabled -ne $false) }
-        if ($null -ne $j.pluginData.PSObject.Properties['maxFileBytes']) {
-          $v = 0
-          if ([int64]::TryParse([string]$j.pluginData.maxFileBytes, [ref]$v) -and $v -gt 0) { $pd.maxFileBytes = [Math]::Min([int64]$v, [int64]$SyncExtraHardMaxBytes) }
-        }
-        # 排除名单是"整份替换"，不是追加：用户在面板里删掉一条就真的不再排除。
-        # 注意空数组也要能生效（@() 在 PowerShell 里转布尔是 $false，所以按"属性存在"判断）
-        if ($j.pluginData.PSObject.Properties['exclude']) { $pd.exclude = @($j.pluginData.exclude | Where-Object { $_ }) }
-        if ($j.pluginData.PSObject.Properties['skipDirs']) { $pd.skipDirs = @($j.pluginData.skipDirs | Where-Object { $_ }) }
       }
       if ($j.extra) {
         if ($null -ne $j.extra.PSObject.Properties['enabled']) { $ex.enabled = ($j.extra.enabled -ne $false) }
@@ -1000,6 +1001,56 @@ function Save-SyncExtraConfig([string]$DshHome, $cfg) {
   $f = Get-SyncExtraPath $DshHome
   [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
   return $f
+}
+
+# 把「排除名单」开关落成 .git/info/exclude 的本机自动段（.gitignore 仍保留仓库级固定规则）。
+# 在 git add -A 之前调用；同一段整段替换，段外内容原样保留。
+# .git/info/exclude 只在当前克隆生效，所以它不随仓库同步（避免每台机器改 .gitignore 冲突），
+# 每台机器在 push 前由本函数按自己的开关重新生成。
+function Write-SyncGitExclude([string]$DshHome, [string]$RepoRoot) {
+  if (-not $DshHome -or -not $RepoRoot) { return }
+  $gitDir = Join-Path $RepoRoot '.git'
+  if (-not (Test-Path -LiteralPath $gitDir -PathType Container)) { return }
+  $infoDir = Join-Path $gitDir 'info'
+  if (-not (Test-Path -LiteralPath $infoDir -PathType Container)) {
+    New-Item -ItemType Directory -Path $infoDir -Force | Out-Null
+  }
+  $f = Join-Path $infoDir 'exclude'
+  $T = Get-SyncToggles $DshHome
+  $paths = New-Object System.Collections.ArrayList
+  if (Test-SyncToggle $T 'exclude.conversationsFiles') { [void]$paths.Add('conversations/') }
+  foreach ($p in @(Get-SyncToggleList $T 'exclude.repoPaths')) {
+    $s = ([string]$p).Trim()
+    if ($s) { [void]$paths.Add($s) }
+  }
+  $start = '# >>> dsh-config-sync exclude (auto) >>>'
+  $end   = '# <<< dsh-config-sync exclude <<<'
+  $old = ''
+  if (Test-Path -LiteralPath $f) {
+    try { $old = [IO.File]::ReadAllText($f) } catch { $old = '' }
+  }
+  $nl = if ($old -match "`r`n") { "`r`n" } else { "`n" }
+  $lines = @($start, '# 由 dsh-config-sync 每次推送前根据「高级开关 → 排除名单」重写；手改这里的段会被下次覆盖。')
+  foreach ($p in $paths) { $lines += $p }
+  $lines += $end
+  $block = ($lines -join $nl)
+  $sIdx = $old.IndexOf($start, [StringComparison]::Ordinal)
+  $eIdx = if ($sIdx -ge 0) { $old.IndexOf($end, $sIdx, [StringComparison]::Ordinal) } else { -1 }
+  if ($sIdx -ge 0 -and $eIdx -gt $sIdx) {
+    $before = $old.Substring(0, $sIdx)
+    $afterIdx = $eIdx + $end.Length
+    while ($afterIdx -lt $old.Length -and ($old[$afterIdx] -eq "`r" -or $old[$afterIdx] -eq "`n")) { $afterIdx++ }
+    $after = if ($afterIdx -lt $old.Length) { $old.Substring($afterIdx) } else { '' }
+    if ($before.Length -gt 0 -and -not $before.EndsWith("`n")) { $before += $nl }
+    $out = $before + $block + $nl
+    if ($after.Length -gt 0) { $out += $after }
+  } else {
+    $out = $old
+    if ($out.Length -gt 0 -and -not $out.EndsWith("`n")) { $out += $nl }
+    if ($out.Length -gt 0) { $out += $nl }
+    $out += $block + $nl
+  }
+  [IO.File]::WriteAllText($f, $out, (New-Object Text.UTF8Encoding($false)))
 }
 
 # 排除判定：文件名或任一路径段命中通配就排除；超过单文件上限也排除（返回原因，空串表示通过）
@@ -1301,6 +1352,25 @@ $SyncToggleDefaults = [ordered]@{
   'selftest.endToEnd'             = $true
   'selftest.isolatedHome'         = $true
   'selftest.repoAutoDetect'       = $true
+  # 0.4.94：排除名单收编为高级开关（sync=true），默认值即原内置规则。
+  'exclude.conversationsFiles'     = $true
+  'exclude.repoPaths'              = @(
+    'conversations/_session-log-guard-backup/',
+    'plugin-data/sessions.bak-forcecloud-*/',
+    'plugin-data/attachments.bak-forcecloud-*/',
+    'workspace/SquadLink/reversing/scripts/pe-analyst/out/',
+    'local-plugins/',
+    'plugin-data/our-free-model/rollback/',
+    'plugin-data/mcp/_boot/',
+    'plugin-data/cdp-profile/',
+    'plugin-data/doubao-browser-profile/',
+    'workspace/SquadLink/reversing/',
+    'workspace/dsh-config-sync/_release-*/',
+    'workspace/dsh-config-sync/_dev-*/'
+  )
+  'exclude.pluginDataPatterns'     = @($SyncExtraDefaultExclude)
+  'exclude.pluginDataSkipDirs'     = @($SyncExtraDefaultSkipDirs)
+  'exclude.pluginDataMaxFileBytes' = 104857600
 }
 
 # 数字型开关的上下限（与 toggles-schema.json 的 min/max 一致）
@@ -1314,6 +1384,7 @@ $SyncToggleRanges = @{
   'bundle.repoCapMB'          = @(100, 1024)
   'restore.verifyMaxFiles'    = @(0, 200000)
   'landing.contentVerifyMaxFiles' = @(0, 200000)
+  'exclude.pluginDataMaxFileBytes' = @(1048576, 104857600)
 }
 
 $script:SyncToggleCache = $null
@@ -1470,7 +1541,9 @@ $SyncToggleSyncIds = @(
   'bundle.enabled', 'bundle.includeSlots', 'bundle.excludeSlots', 'bundle.autoRelease', 'bundle.minFiles', 'bundle.targetMB', 'bundle.hardMB', 'bundle.autoDetect'
   'safety.conflictBackupHash', 'safety.fingerprintFull', 'safety.cleanupGitHistoryOnPushFailure',
   # 0.4.87 重启场景开关：总开关 + 6 个场景开关（schema 均 sync=true）
-  'restart.master', 'restart.autoPull', 'restart.autoPush', 'restart.manualPull', 'restart.manualPush', 'restart.emptyPull', 'restart.restore'
+  'restart.master', 'restart.autoPull', 'restart.autoPush', 'restart.manualPull', 'restart.manualPush', 'restart.emptyPull', 'restart.restore',
+  # 0.4.94 排除名单开关（schema 均 sync=true）
+  'exclude.conversationsFiles', 'exclude.repoPaths', 'exclude.pluginDataPatterns', 'exclude.pluginDataSkipDirs', 'exclude.pluginDataMaxFileBytes'
 )
 
 # ---- mnemon 子目录 → 开关映射（capture / apply 共用，0.4.29）----
