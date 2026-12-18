@@ -1865,6 +1865,7 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
     const bunE = rdE('runtime/dsh-bundle.ps1')
     const idxE = rdE('index.js')
     const cliE = rdE('client.js')
+    const capE = rdE('runtime/capture.ps1')
     const schE = JSON.parse(rdE('toggles-schema.json'))
     const catE = (schE.categories || []).find((c) => c.id === 'exclude')
     const flatE = {}
@@ -1900,6 +1901,10 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       idxE.includes('function readExcludeToggleValues') && idxE.includes('const exT = readExcludeToggleValues(dshHome)'), 'index.js')
     check('EXCLUDE client ExtraCard 不再编辑 maxMB/exclude（提示指向高级开关）',
       !cliE.includes('excludeText') && cliE.includes('高级开关 → 排除名单'), 'client.js')
+    check('CAPTURE 单文件读取异常跳过（不中断同步）',
+      (capE.match(/catch \{\s*\r?\n\s*Warn \('跳过无法读取或写入的文件：'/g) || []).length >= 2
+      && capE.includes("Add-SyncNotice -Kind 'skipped' -Path $label")
+      && capE.includes('文件被占用或无法读取，已跳过（下次同步再试）'), 'capture.ps1')
   }
 
   // --- B5：node --check 四项 + clientcheck ---

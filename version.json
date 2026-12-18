@@ -1,13 +1,10 @@
 {
-  "version": "0.4.96",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.96/dsh-config-sync-plugin-0.4.96.tgz",
+  "version": "0.4.97",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.97/dsh-config-sync-plugin-0.4.97.tgz",
   "releasedAt": "2026-12-18",
-  "notes": "0.4.96 调整插件数据一级目录跳过默认值：exclude.pluginDataSkipDirs 默认只保留备份目录 backups，不再默认跳过 profiles、skills、sessions、attachments、logs、cache 等目录；需要跳过这些目录可在「高级开关 → 排除名单」自行添加。sessions.bak-* 等备份槽仍固定跳过。",
-  "notesEn": "0.4.96 narrows the plugin-data top-level skip default: exclude.pluginDataSkipDirs now defaults to the backups directory only, no longer skipping profiles, skills, sessions, attachments, logs, cache, etc. by default; add them under Advanced switches -> Exclusions if needed. Backup slots like sessions.bak-* remain always skipped.",
+  "notes": "0.4.97 修复采集阶段单个被占用文件拖垮整次同步：CopyTrackedTokens 对插件数据/额外路径文件读取或写入异常做单文件捕获，跳过该文件并记录 skipped 通知，继续采集其余文件。",
+  "notesEn": "0.4.97 fixes a single locked file aborting the whole capture: CopyTrackedTokens now catches per-file read/write errors for plugin-data/extra paths, skips the file with a skipped notice, and continues capturing the rest.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 705692,
-  "sha256": "f94daeec76bbc178c5fc4ed7732ee1c8b4fbd7376d23cfbedb0f67d884427c13",
-  "npmSha256": "6bdd3bbc40937b9d48d50034913582c8706a2e631bc7fedf9d9cabd2548fc206",
-  "npmBytes": 713164,
-  "npmShasum": "b8fb3d7b0865d7b4f869714748e124333a8fa52e"
+  "tgzBytes": 706390,
+  "sha256": "8f0b47cd8d7fd84d6f0fe098cae0e705e44520619aec310d8d4ed0f7dea23df9"
 }

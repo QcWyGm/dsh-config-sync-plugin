@@ -1392,25 +1392,30 @@ if (Test-Path -LiteralPath $mnemonSrc) {
 # CopyTrackedTokens 原定义在下方 6.5 段，PowerShell 函数必须先定义再调用；这里提前定义一次
 # （下方同名定义幂等，重复定义不会出错），避免「CommandNotFoundException」打断整个 capture。
 function CopyTrackedTokens($src, $dst, $label, $roots) {
-  $ext = [IO.Path]::GetExtension($src).ToLower()
-  $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
-  if (-not $bin) {
-    $probe = [IO.File]::ReadAllBytes($src)
-    if ($probe.Length -gt 0 -and $probe -contains 0) { $bin = $true }
+  try {
+    $ext = [IO.Path]::GetExtension($src).ToLower()
+    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
+    if (-not $bin) {
+      $probe = [IO.File]::ReadAllBytes($src)
+      if ($probe.Length -gt 0 -and $probe -contains 0) { $bin = $true }
+    }
+    if ($bin) { CopyTracked $src $dst $label; return }
+    $bytes = [IO.File]::ReadAllBytes($src)
+    $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+    $text = $text -replace "`r`n", "`n"
+    $text = ConvertTo-TokenText $text $roots
+    if (Test-Path -LiteralPath $dst) {
+      if ((Get-RepoText $dst) -ceq $text) { Say ("  =  " + $label + "（无变化）"); return }
+    }
+    [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
+    $changed.Add($label) | Out-Null
+    Ok ("更新 " + $label)
+  } catch {
+    Warn ('跳过无法读取或写入的文件：' + $label + '（' + $_.Exception.Message + '），下次同步再试')
+    Add-SyncNotice -Kind 'skipped' -Path $label -Reason ('文件被占用或无法读取，已跳过（下次同步再试）：' + $_.Exception.Message)
   }
-  if ($bin) { CopyTracked $src $dst $label; return }
-  $bytes = [IO.File]::ReadAllBytes($src)
-  $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
-  if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-  $text = $text -replace "`r`n", "`n"
-  $text = ConvertTo-TokenText $text $roots
-  if (Test-Path -LiteralPath $dst) {
-    if ((Get-RepoText $dst) -ceq $text) { Say ("  =  " + $label + "（无变化）"); return }
-  }
-  [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
-  $changed.Add($label) | Out-Null
-  Ok ("更新 " + $label)
 }
 $pluginDataDirs = @(Resolve-PluginDataDirs $PluginReg $AppRoot $DshHome $WorkspaceHome)
 $cordisPatch = Join-Path $ProfileDir 'cordis.patch.yml'
@@ -1531,25 +1536,30 @@ if ($PackLocalPlugins) {
 #     已经被「插件设置与工作流」「记忆数据」覆盖的文件不重复收，避免仓库里出现两份。
 function CopyTrackedTokens($src, $dst, $label, $roots) {
   # 文本：占位符化（{{APP_ROOT}} / {{DSH_HOME}} / {{WORKSPACE_HOME}}）+ LF；二进制：字节保真
-  $ext = [IO.Path]::GetExtension($src).ToLower()
-  $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
-  if (-not $bin) {
-    $probe = [IO.File]::ReadAllBytes($src)
-    if ($probe.Length -gt 0 -and $probe -contains 0) { $bin = $true }
-  }
-  if ($bin) { CopyTracked $src $dst $label; return }
-  $bytes = [IO.File]::ReadAllBytes($src)
-  $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
-  if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-  $text = $text -replace "`r`n", "`n"
-  $text = ConvertTo-TokenText $text $roots
-  if (Test-Path -LiteralPath $dst) {
-    if ((Get-RepoText $dst) -ceq $text) { Say ("  =  " + $label + "（无变化）"); return }
-  }
-  [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
+  try {
+    $ext = [IO.Path]::GetExtension($src).ToLower()
+    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
+    if (-not $bin) {
+      $probe = [IO.File]::ReadAllBytes($src)
+      if ($probe.Length -gt 0 -and $probe -contains 0) { $bin = $true }
+    }
+    if ($bin) { CopyTracked $src $dst $label; return }
+    $bytes = [IO.File]::ReadAllBytes($src)
+    $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+    $text = $text -replace "`r`n", "`n"
+    $text = ConvertTo-TokenText $text $roots
+    if (Test-Path -LiteralPath $dst) {
+      if ((Get-RepoText $dst) -ceq $text) { Say ("  =  " + $label + "（无变化）"); return }
+    }
+    [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
     $changed.Add($label) | Out-Null
-  Ok ("更新 " + $label)
+    Ok ("更新 " + $label)
+  } catch {
+    Warn ('跳过无法读取或写入的文件：' + $label + '（' + $_.Exception.Message + '），下次同步再试')
+    Add-SyncNotice -Kind 'skipped' -Path $label -Reason ('文件被占用或无法读取，已跳过（下次同步再试）：' + $_.Exception.Message)
+  }
 }
 
 $ExtraCfg = Get-SyncExtraConfig $DshHome

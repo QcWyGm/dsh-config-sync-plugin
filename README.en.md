@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.90** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.97** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.97 Fix a single locked file aborting the whole capture
+
+1. `capture.ps1`'s `CopyTrackedTokens` now wraps per-file reads/writes for plugin-data and extra paths in `try/catch`: locked or unreadable files are skipped with a `skipped` notice, and capture continues instead of aborting the whole sync.
+2. Browser-profile files such as `CrashpadMetrics-active.pma` held by a running process no longer fail `capture.ps1` globally.
+3. `tools/selftest.mjs` adds an assertion for the per-file exception skip path while keeping the existing EXCLUDE assertions.
 
 ### 0.4.96 Plugin-data top-level skip default narrowed to backups
 

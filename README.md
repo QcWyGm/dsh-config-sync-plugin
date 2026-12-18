@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.90** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.97** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -438,6 +438,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.97 修复单个被占用文件拖垮整次采集
+
+1. `capture.ps1` 的 `CopyTrackedTokens` 对插件数据/额外路径的文本与二进制文件读取、写入增加单文件 `try/catch`：文件被占用或无法读取时跳过该文件、记录 `skipped` 通知，继续采集其余文件，不再中断整次同步。
+2. 插件数据目录中的 `CrashpadMetrics-active.pma` 等被浏览器进程占用的文件，不再导致 `capture.ps1` 整体失败。
+3. `tools/selftest.mjs` 增加单文件读取异常跳过断言，并保留原有 EXCLUDE 断言。
 
 ### 0.4.96 插件数据一级目录跳过默认值收窄为备份目录
 
