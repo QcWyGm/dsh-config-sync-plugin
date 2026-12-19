@@ -439,6 +439,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
+### 0.4.99 修复插件启用失败（打包去重误删依赖文件）
+
+1. **问题**：0.4.88~0.4.98 装好后插件显示"启用失败"——安装本身成功，但运行时没起来。根因是打包脚本的去重逻辑把 `runtime/tools/session-log-lib.mjs` 当成 `tools/` 下的重复文件删掉了，而留在包里的 `session-cache-guard.mjs` 用相对路径 `./session-log-lib.mjs` 引用它，导致 `index.js` 一加载就报 `Cannot find module`、面板后端起不来。退出脚本同步不受影响，所以一直没被发现；旧版自检只做文本断言、从不真正加载模块，41 项全过也拦不住。
+2. **修复**：打包去重名单去掉 `session-log-lib.mjs`，`runtime/tools/` 下保留该文件（与 `tools/` 下副本内容一致，包仅增大约 11KB）。
+3. **防回归**：打包脚本在解包校验阶段新增"真实 `import` 一次 `index.js`"冒烟断言——任何模块缺失/解析失败即让打包失败、不产出 tgz，杜绝同类问题再次流出发版。
+4. **本机即时恢复**：已装 0.4.88~0.4.98 的用户可先把 `tools\session-log-lib.mjs` 复制到 `runtime\tools\` 同名路径并重启 DSH，无需等新版本；升级 0.4.99 后自动修复。
+5. **验证**：node --check 四项、selftest、clientcheck 全绿，所有 ps1 BOM/ParseFile OK；解包后真实 import 冒烟断言通过。
+
 ### 0.4.98 会话副本损坏/超限自动处理（不再需要手工清理）
 
 1. **问题**：会话的原始字节副本（`plugin-data/sessions`）可能与 `conversations/` 专用链路双写、被写坏或膨胀成超大文件，导致仓库配额超限、推送失败、会话不可读；此前需要手工删损坏副本、重新采集、清史强推才能恢复。

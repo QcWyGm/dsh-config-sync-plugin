@@ -441,6 +441,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## Update notes
 
+### 0.4.99 Fix plugin activation failure (packaging dedupe removed a dependency)
+
+1. **Problem**: 0.4.88~0.4.98 showed "activation failed" after install — installation succeeded but the runtime never started. The packaging dedupe logic deleted `runtime/tools/session-log-lib.mjs` as a duplicate of the one under `tools/`, while the bundled `session-cache-guard.mjs` imports it by relative path `./session-log-lib.mjs`, so `index.js` threw `Cannot find module` on load and the panel backend never came up. Exit-script sync was unaffected, so it stayed hidden; the old checks only did text assertions and never actually loaded a module, so all 41 checks passed and it still shipped.
+2. **Fix**: drop `session-log-lib.mjs` from the dedupe list and keep it under `runtime/tools/` (identical to the `tools/` copy; package grows by only ~11KB).
+3. **Regression guard**: the packaging script now adds a "real `import` of `index.js`" smoke assertion during unpack verification — any missing module / resolution failure aborts packaging and produces no tgz, so this class of bug cannot ship again.
+4. **Immediate local recovery**: users on 0.4.88~0.4.98 can copy `tools\session-log-lib.mjs` to the same name under `runtime\tools\` and restart DSH without waiting for a new release; upgrading to 0.4.99 fixes it automatically.
+5. **Verification**: node --check x4, selftest, clientcheck all green; every ps1 passes BOM/ParseFile; post-unpack real-import smoke assertion passes.
+
 ### 0.4.98 Corrupt/oversized session copies handled automatically (no manual cleanup)
 
 1. **Problem**: raw session byte copies under `plugin-data/sessions` could be double-written with the dedicated `conversations/` scope, get corrupted, or inflate into oversized files — causing repo quota overruns, failed pushes, and unreadable sessions. Recovering used to require manually deleting corrupt copies, re-capturing, and force-pushing after history cleanup.

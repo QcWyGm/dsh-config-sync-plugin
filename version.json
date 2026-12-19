@@ -1,13 +1,10 @@
 {
-  "version": "0.4.98",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.98/dsh-config-sync-plugin-0.4.98.tgz",
+  "version": "0.4.99",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.99/dsh-config-sync-plugin-0.4.99.tgz",
   "releasedAt": "2026-12-19",
-  "notes": "0.4.98 让会话副本损坏/超限自动处理，不再需要手工清理：会话统一走 conversations 专用链路（归一化+去重+seq 护栏+跨机映射），plugin-data 一级跳过默认收窄为 backups+sessions，避免重复/损坏/超大原始字节副本进仓库；排除规则收编成高级开关可面板增删；fix-session-cwd 改用 FHD 保留位校验首帧头，修掉损坏副本导致的误判。",
-  "notesEn": "0.4.98 handles corrupt/oversized session copies automatically, no manual cleanup needed: sessions go through the dedicated conversations pipeline (normalize + dedupe + seq guard + cross-machine mapping), plugin-data top-level skip defaults narrow to backups+sessions to keep duplicate/corrupt/oversized raw copies out of the repo; exclusions become editable advanced switches; fix-session-cwd validates the first frame via FHD reserved bits to avoid misjudging corrupt copies.",
+  "notes": "0.4.99 修复插件启用失败：0.4.88~0.4.98 的打包去重逻辑误删 runtime/tools/session-log-lib.mjs，而 session-cache-guard.mjs 用相对路径引用它，导致 index.js 加载时报模块缺失、插件启用失败。本次保留该文件，并新增解包后真实 import index.js 的冒烟断言，任何模块解析失败即中止打包。",
+  "notesEn": "0.4.99 fixes plugin activation failure: the packaging dedupe logic in 0.4.88~0.4.98 wrongly removed runtime/tools/session-log-lib.mjs, which session-cache-guard.mjs imports by relative path, so index.js failed to load and the plugin could not activate. The file is now kept, and a post-unpack real import smoke assertion aborts packaging on any module resolution failure.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 711060,
-  "sha256": "cdcfaccaab4b8380018708c07e0aa89515475bf6046e4232a972015547306ab4",
-  "npmSha256": "4061ceb6ff14a136a9fb86ae9436dbe424f038ca70832e523bf62cc8834f8525",
-  "npmBytes": 718556,
-  "npmShasum": "502f5cd19d0025e97db5bc7f544a546c6fd423dc"
+  "tgzBytes": 715962,
+  "sha256": "b6ec9a93414c175c45be6ae5f320b633d7c0294aaf7c4b120568b65b445b7435"
 }
