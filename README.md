@@ -2,7 +2,7 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.97** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.98** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
 ![panel](docs/panel-1.png)
 
@@ -256,7 +256,7 @@ pwsh -File runtime\sync.ps1 pull `
 
 新装的第三方插件，配置和数据多半写在 `<DshHome>\<插件名>\`。
 
-- **插件数据（`plugin-data/`）**：自动枚举 `<DshHome>` 的一级目录，一个目录一个槽，收成 `plugin-data\<槽名>\...` + `plugin-data\manifest.json`（`slots[{id,src,files,bytes}]`）。默认跳过 `profiles`、`skills`、`storages`、`sessions`、`backups`、`update-staging`、`electron`、`dsh-runtimes`、`dsh-market`、`node_modules`、`cache` 和隐藏目录等（要么已有专门组，要么是缓存/运行时）。每个槽最多扫 8 层、4000 个文件。
+- **插件数据（`plugin-data/`）**：自动枚举 `<DshHome>` 的一级目录，一个目录一个槽，收成 `plugin-data\<槽名>\...` + `plugin-data\manifest.json`（`slots[{id,src,files,bytes}]`）。默认跳过 `backups`、`sessions` 两项：`sessions` 由 `conversations/` 专用会话链路同步，这里不保留 plugin-data 原始字节副本；其它一级目录默认纳入枚举，可在「高级开关 → 排除名单 → 插件数据一级目录跳过」增删。每个槽最多扫 8 层、4000 个文件。
 - **额外路径（`extra/`）**：面板里自己加的绝对路径，目录或单个文件都行，落成 `extra\<id>\...` + `extra\manifest.json`。
 - 文本做占位符归一（顺带 CRLF→LF），二进制字节保真；写回逐文件合并，被覆盖的旧文件先备份到 `backups\config-<时间戳>\...`。
 
@@ -438,6 +438,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.98 会话副本损坏/超限自动处理（不再需要手工清理）
+
+1. **问题**：会话的原始字节副本（`plugin-data/sessions`）可能与 `conversations/` 专用链路双写、被写坏或膨胀成超大文件，导致仓库配额超限、推送失败、会话不可读；此前需要手工删损坏副本、重新采集、清史强推才能恢复。
+2. **自动处理**：会话统一走 `conversations/` 专用链路（归一化 + 去重 + seq 护栏 + 跨机映射）；`exclude.pluginDataSkipDirs` 默认只留 `backups`、`sessions`，跳过 plugin-data 下的原始字节副本，避免重复/损坏/超大副本进仓库；`sessions.bak-*`、`attachments.bak-*`、`*.bak` 备份槽仍固定跳过。需要时可在「高级开关 → 排除名单 → 插件数据一级目录跳过」自行增删。
+3. **排除规则统一入口**：仓库级与插件数据的排除规则收编成「高级开关 → 排除名单」5 个开关（随配置同步），推送前写入本机 `.git/info/exclude` 自动段，不再手改 `.gitignore`；旧的 `config-sync-extra.json` 只保留 `pluginData.enabled` 与 `extra.*`。
+4. **会话头修复**：`fix-session-cwd.mjs` 改用 FHD 保留位校验首帧头、按首帧边界合理性判断，删除「重写后变小」守卫，损坏副本不再被误判成正常会话。
+5. **排障可见**：`index.js` 的 `runGit` 合并 stdout/stderr，强制推送、先拉再推等失败时面板直接显示远端真实报错（配额、认证、冲突），一眼定位。
+6. **验证**：node --check 四项、selftest（含 EXCLUDE/CAPTURE/会话头 FHD 断言）、clientcheck 全绿，所有 ps1 BOM/ParseFile OK。
 
 ### 0.4.97 修复单个被占用文件拖垮整次采集
 

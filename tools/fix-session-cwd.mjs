@@ -6,11 +6,13 @@
 // DSH 校验两者不一致 → 判定 corrupt session log → sessionController 起不来 →
 // 工作区/会话列表全空、界面报 "web boot: 1 entry did not activate"。
 //
-// ⚠ 关键：这些 .zstd 是**追加写入的多帧文件**（一个事件一帧，几百上千帧），
-// 而 Node 的 zstdDecompressSync / createZstdDecompress 都**只解第一帧**。
-// 若按"解压全文 → 改 header → 整文件重新压缩"来做，第二帧起的内容会被全部丢掉
-// （文件从 900 KB 缩成 200 字节，会话只剩一个空壳）。所以这里只重写第一帧：
-// 用二分找出第一帧的结束偏移，替换该帧，后面的字节原样保留。
+// ⚠ 关键：这些 .zstd 是**追加写入的多帧文件**（一个事件一帧，几百上千帧）。
+// Node 的 zstdDecompressSync 会把**所有帧解压并拼接**返回，并非只解第一帧。
+// 若按"解压全文 → 改 header → 整文件重新压缩"来做，会把整段正文重压进首帧、
+// 再拼上原字节，导致文件几乎翻倍（实测 64MB→128MB）；反过来若误以为只解首帧
+// 而整文件重压，又会丢掉第二帧起的正文。所以这里只重写第一帧：
+// 先扫描第二个帧头（见 decodeFirstFrame / firstFrameEnd）切出首帧字节，
+// 只解压/替换这一帧，后面的字节原样保留。
 //
 // 用法：node fix-session-cwd.mjs <spec.json> [结果输出文件]
 //   spec.json = { "home": "<DSH home>", "dirs": { "<编码目录名>": "<本机工作区路径>" } }
@@ -49,9 +51,21 @@ const sessionsRoot = path.join(home, 'sessions');
 
 const result = { fixed: 0, alreadyOk: 0, missing: 0, failed: [] };
 
-/** 第一帧解出来的文本（多帧文件也只返回第一帧）。 */
+/**
+ * 只解压第一个 zstd 帧的文本。
+ *
+ * zstdDecompressSync 对多帧文件会解压全部帧并拼接返回，并非只返回首帧。
+ * 旧实现把整个 buf 传进去，等于把整段正文当成「首帧」解出，cwd 替换后重压成
+ * 一个巨大单帧，再加上原样保留的 rest，导致文件几乎翻倍（实测 64MB→128MB）。
+ * 这里先扫描第二个帧头切出首帧字节再解压，保证 newFrame + rest 拼接不丢不胀。
+ * isFrameMagic 定义在下方，但本函数只在第 120 行起的循环里被调用，届时已初始化。
+ */
 function decodeFirstFrame(buf) {
-  return zlib.zstdDecompressSync(buf);
+  let end = buf.length;
+  for (let i = 4; i + 3 < buf.length; i++) {
+    if (isFrameMagic(buf, i)) { end = i; break; }
+  }
+  return zlib.zstdDecompressSync(buf.subarray(0, end));
 }
 
 /** 首帧是否带 zstd content checksum（帧头描述符 FHD 的 bit2）。 */

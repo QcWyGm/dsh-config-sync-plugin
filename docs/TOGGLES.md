@@ -664,7 +664,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 | `exclude.conversationsFiles` | bool | 开 | — | **随同步** |
 | `exclude.repoPaths` | list | 3 项 | — | **随同步** |
 | `exclude.pluginDataPatterns` | list | 56 项 | — | **随同步** |
-| `exclude.pluginDataSkipDirs` | list | 1 项 | — | **随同步** |
+| `exclude.pluginDataSkipDirs` | list | 2 项（backups、sessions） | — | **随同步** |
 | `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **随同步** |
 
 ### `exclude.conversationsFiles` — 排除会话逐文件副本
@@ -687,8 +687,8 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `exclude.pluginDataSkipDirs` — 插件数据一级目录跳过
 
-- **作用**：插件数据自动枚举 <DshHome> 一级目录时，跳过这些目录（原 config-sync-extra.json 的 skipDirs）。
-- **⚠ 风险（反着设会怎样）**：删掉系统目录会把它收进插件数据，产生重复/超大副本。
+- **作用**：插件数据自动枚举 <DshHome> 一级目录时，跳过这些目录（原 config-sync-extra.json 的 skipDirs）。sessions 由 conversations 专用链路同步（归一化+去重+seq 护栏+跨机映射），此处跳过其原始字节副本，避免重复/损坏副本进仓库；仍可在面板增删。
+- **⚠ 风险（反着设会怎样）**：删掉系统目录会把它收进插件数据，产生重复/超大副本；尤其不要删 sessions，否则原始字节副本会与 conversations 包双写并可能损坏。
 - **生效位置**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Get-PluginDataSlots`
 
 ### `exclude.pluginDataMaxFileBytes` — 插件数据单文件上限(字节)

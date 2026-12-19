@@ -875,11 +875,13 @@ $SyncScopeGroups = @('profile', 'prompt', 'skills', 'presets', 'storages-record'
 $SyncExtraHardMaxBytes = 104857600
 
 $SyncExtraDefaultSkipDirs = @(
-  'backups'
+  'backups',
+  'sessions'
 )
 
-# 0.4.95：一级跳过默认只保留备份目录 backups；其它系统目录需跳过时，
-# 可在「高级开关 → 排除名单 → 插件数据一级目录跳过」自行添加。
+# 0.4.95：一级跳过默认只保留备份目录 backups；0.4.97 起追加 sessions——
+# sessions 由 conversations 专用链路同步（归一化+去重+seq 护栏+跨机映射），跳过原始字节副本，
+# 避免重复/损坏副本进仓库；仍可在「高级开关 → 排除名单 → 插件数据一级目录跳过」面板增删。
 # 历史快照类子目录（snapshots / rewind-snapshots / checkpoints / versions / backups）仍由 exclude 规则排除；
 # sessions.bak-* / attachments.bak-* 一类备份槽由 Get-PluginDataSlots 的固定规则跳过。
 $SyncExtraDefaultExclude = @(

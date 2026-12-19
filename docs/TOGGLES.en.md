@@ -664,7 +664,7 @@ Which paths/files stay out of the sync repo. Since 0.4.94 the exclusions once sc
 | `exclude.conversationsFiles` | bool | on | — | **synced** |
 | `exclude.repoPaths` | list | 3 entries | — | **synced** |
 | `exclude.pluginDataPatterns` | list | 56 entries | — | **synced** |
-| `exclude.pluginDataSkipDirs` | list | 1 entries | — | **synced** |
+| `exclude.pluginDataSkipDirs` | list | 2 entries (backups, sessions) | — | **synced** |
 | `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **synced** |
 
 ### `exclude.conversationsFiles` — Exclude per-file conversation copies
@@ -687,8 +687,8 @@ Which paths/files stay out of the sync repo. Since 0.4.94 the exclusions once sc
 
 ### `exclude.pluginDataSkipDirs` — Plugin-data top-level skip dirs
 
-- **What it does**：These top-level <DshHome> directories are skipped during plugin-data enumeration (formerly config-sync-extra.json's skipDirs).
-- **⚠ Risk (what happens if you set it the other way)**：Removing a system dir pulls it into plugin-data, producing duplicate or oversized copies.
+- **What it does**：These top-level <DshHome> directories are skipped during plugin-data enumeration (formerly config-sync-extra.json's skipDirs). sessions is synced by the dedicated conversations pipeline (normalization + dedupe + seq guard + cross-machine mapping); its raw byte copies are skipped here to keep duplicate/corrupt copies out of the repo. Still editable in the panel.
+- **⚠ Risk (what happens if you set it the other way)**：Removing a system dir pulls it into plugin-data, producing duplicate or oversized copies; in particular keep sessions, or raw byte copies will double-write with the conversations bundle and may corrupt.
 - **Wired in**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Get-PluginDataSlots`
 
 ### `exclude.pluginDataMaxFileBytes` — Plugin-data max file bytes

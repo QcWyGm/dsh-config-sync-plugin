@@ -3878,6 +3878,7 @@ const EXTRA_CONFIG_NAME = 'config-sync-extra.json'
 const EXTRA_HARD_MAX_BYTES = 104857600
 const EXTRA_DEFAULT_SKIP_DIRS = [
   'backups',
+  'sessions',
 ]
 const EXTRA_DEFAULT_EXCLUDE = [
   '*.db', '*.db-*', '*.db3', '*.sqlite', '*.sqlite3', '*.sqlite-*', '*.db-shm', '*.db-wal',

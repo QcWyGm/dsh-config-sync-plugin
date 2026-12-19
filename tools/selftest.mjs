@@ -820,14 +820,14 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     commonSrc.includes('$SyncExtraHardMaxBytes = 104857600') && commonSrc.includes('[Math]::Min($v, [int64]$SyncExtraHardMaxBytes)'), 'dsh-sync-common.ps1')
   check('插件数据按 dav 目录枚举',
     commonSrc.includes('function Get-PluginDataSlots'), 'dsh-sync-common.ps1')
-  check('插件数据一级跳过默认只保留备份目录 backups，schema/PS/index 一致',
-    /\$SyncExtraDefaultSkipDirs\s*=\s*@\(\s*'backups'\s*\)/.test(commonSrc)
-    && /const EXTRA_DEFAULT_SKIP_DIRS = \[\s*'backups',?\s*\]/.test(indexSrc)
+  check('插件数据一级跳过默认含 backups+sessions，schema/PS/index 一致',
+    /\$SyncExtraDefaultSkipDirs\s*=\s*@\(\s*'backups',\s*'sessions'\s*\)/.test(commonSrc)
+    && /const EXTRA_DEFAULT_SKIP_DIRS = \[\s*'backups',\s*'sessions',?\s*\]/.test(indexSrc)
     && (() => {
       const s = JSON.parse(readFileSync(join(pluginRoot, 'toggles-schema.json'), 'utf8'))
       const c = (s.categories || []).find((x) => x.id === 'exclude')
       const t = c && (c.toggles || []).find((x) => x.id === 'exclude.pluginDataSkipDirs')
-      return JSON.stringify(t && t.default) === JSON.stringify(['backups'])
+      return JSON.stringify(t && t.default) === JSON.stringify(['backups', 'sessions'])
     })(),
     'common/index/schema')
   check('插件数据默认排除名单保留历史快照目录（exclude）',

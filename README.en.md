@@ -2,7 +2,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.97** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.98** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 ![panel](docs/panel-1.png)
 
@@ -256,7 +256,7 @@ Selections live in `~\.dsh\config-sync-scope.json` (private, not synced; only no
 
 Third-party plugins usually write their config and data under `<DshHome>\<plugin>\`.
 
-- **Plugin data (`plugin-data/`)**: auto-enumerates first-level dirs under `<DshHome>`, one slot each, stored as `plugin-data\<slot>\...` plus `plugin-data\manifest.json` (`slots[{id,src,files,bytes}]`). It skips `profiles`, `skills`, `storages`, `sessions`, `backups`, `update-staging`, `electron`, `dsh-runtimes`, `dsh-market`, `node_modules`, `cache`, hidden dirs, etc. (either covered by their own scope, or cache/runtime). Each slot scans at most 8 levels / 4,000 files.
+- **Plugin data (`plugin-data/`)**: auto-enumerates first-level dirs under `<DshHome>`, one slot each, stored as `plugin-data\<slot>\...` plus `plugin-data\manifest.json` (`slots[{id,src,files,bytes}]`). It skips `backups` and `sessions` by default: `sessions` syncs through the dedicated `conversations/` scope, so no raw byte-copy is kept under plugin-data. Other first-level dirs are enumerated by default; adjust them under Advanced switches -> Exclusions -> Plugin-data top-level skip dirs. Each slot scans at most 8 levels / 4,000 files.
 - **Extra paths (`extra/`)**: absolute paths you add in the panel, dir or single file, stored as `extra\<id>\...` plus `extra\manifest.json`.
 - Text is placeholder-normalized (CRLF → LF too); binaries stay byte-exact; writeback merges per file, backing up overwritten files to `backups\config-<timestamp>\...` first.
 
@@ -440,6 +440,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## Update notes
+
+### 0.4.98 Corrupt/oversized session copies handled automatically (no manual cleanup)
+
+1. **Problem**: raw session byte copies under `plugin-data/sessions` could be double-written with the dedicated `conversations/` scope, get corrupted, or inflate into oversized files — causing repo quota overruns, failed pushes, and unreadable sessions. Recovering used to require manually deleting corrupt copies, re-capturing, and force-pushing after history cleanup.
+2. **Automatic handling**: sessions go through the dedicated `conversations/` pipeline (normalize + dedupe + seq guard + cross-machine mapping); `exclude.pluginDataSkipDirs` now defaults to `backups` and `sessions` only, skipping raw byte copies under plugin-data so duplicate/corrupt/oversized copies never enter the repo; backup slots such as `sessions.bak-*`, `attachments.bak-*`, `*.bak` remain always skipped. Edit the list yourself under Advanced switches -> Exclusions -> Plugin-data top-level skip dirs if needed.
+3. **Single source for exclusions**: repo-level and plugin-data exclusion rules are consolidated into 5 advanced switches under Advanced switches -> Exclusions (synced across machines), written to a local `.git/info/exclude` auto-block before each push — no more manual `.gitignore` edits; the old `config-sync-extra.json` keeps only `pluginData.enabled` and `extra.*`.
+4. **Session header fix**: `fix-session-cwd.mjs` now validates the first frame via FHD reserved bits and checks first-frame boundary sanity, dropping the "rewrite shrank the file" guard so a corrupt copy is no longer misjudged as a healthy session.
+5. **Visible diagnostics**: `index.js`'s `runGit` merges stdout/stderr, so force-push / pull-then-push failures show the real remote error (quota, auth, conflict) in the panel.
+6. **Verification**: node --check x4, selftest (incl. EXCLUDE/CAPTURE/session-header FHD assertions), clientcheck all green; every ps1 passes BOM/ParseFile checks.
 
 ### 0.4.97 Fix a single locked file aborting the whole capture
 
