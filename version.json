@@ -6,5 +6,8 @@
   "notesEn": "0.4.99 fixes plugin activation failure: the packaging dedupe logic in 0.4.88~0.4.98 wrongly removed runtime/tools/session-log-lib.mjs, which session-cache-guard.mjs imports by relative path, so index.js failed to load and the plugin could not activate. The file is now kept, and a post-unpack real import smoke assertion aborts packaging on any module resolution failure.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 715962,
-  "sha256": "b6ec9a93414c175c45be6ae5f320b633d7c0294aaf7c4b120568b65b445b7435"
+  "sha256": "b6ec9a93414c175c45be6ae5f320b633d7c0294aaf7c4b120568b65b445b7435",
+  "npmSha256": "a05d80318656b95fc5e51d6ee9ea6daf94e006b1ea4a60ca14d1b35cd19c9a2b",
+  "npmBytes": 719890,
+  "npmShasum": "daf879c33b6c7147f8fee81a5bc24f099f8f905c"
 }
