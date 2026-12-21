@@ -744,6 +744,45 @@ window.__ModuleLoader__.load({
       return body
     }
 
+    /** 0.4.100：查当前生效远端 / 序号 / 配额状态（GET）。 */
+    async function callRemoteStatus() {
+      const res = await fetch('/config-sync/remote-status', {
+        cache: 'no-store', credentials: 'same-origin', headers: langHeaders(),
+      })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
+    /** 0.4.100：配额满后手动/自动建新仓并切 origin（POST {reason}）。 */
+    async function callCreateRepo(reason) {
+      const res = await fetch('/config-sync/create-repo', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin',
+        headers: jsonHeaders(), body: JSON.stringify({ reason: reason || '' }),
+      })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
+    /** 0.4.101：清理旧仓（dryRun=true 只预览不发 DELETE）。 */
+    async function callCleanupRepos(dryRun) {
+      const res = await fetch('/config-sync/cleanup-repos', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin',
+        headers: jsonHeaders(), body: JSON.stringify({ dryRun: dryRun === true }),
+      })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      // 部分删除失败时服务端仍回 200 + errors 数组，交给调用方决定怎么展示。
+      if (!res.ok || !body || typeof body !== 'object') throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
     /**
      * 插件数据 / 额外路径规则：GET 取 <DshHome>\config-sync-extra.json（排除名单、单文件上限、自选路径），
      * POST 覆盖保存。单文件上限服务端封顶 100MB（GitHub 拒收更大文件）。
@@ -1162,6 +1201,18 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = react.useState(false)
       const [err, setErr] = react.useState('')
       const [msg, setMsg] = react.useState('')
+      // 0.4.100：配额满自动建仓续推
+      const [autoCreate, setAutoCreate] = react.useState(remote.autoCreateRepoOnQuota === true)
+      const [tokenInput, setTokenInput] = react.useState('')
+      const [prefix, setPrefix] = react.useState(remote.repoNamePrefix || 'config')
+      const [apiBase, setApiBase] = react.useState(remote.giteeApiBase || '')
+      const [creating, setCreating] = react.useState(false)
+      const [created, setCreated] = react.useState(null)
+      // 0.4.101：建仓后自动清理旧仓
+      const [autoCleanup, setAutoCleanup] = react.useState(remote.autoCleanupOldRepos === true)
+      const [keepCount, setKeepCount] = react.useState(String(remote.keepRepoCount || 2))
+      const [cleaning, setCleaning] = react.useState(false)
+      const [cleanupResult, setCleanupResult] = react.useState(null)
       const isEditing = editing || missing
       const sourceLabel = (s) => s === 'settings' ? M('本机设置', 'Machine settings')
         : (s === 'git' ? M('git 配置', 'git config')
@@ -1170,6 +1221,13 @@ window.__ModuleLoader__.load({
       const startEdit = () => {
         setUrl(remote.url || '')
         setKey(remote.sshKey || '')
+        setAutoCreate(remote.autoCreateRepoOnQuota === true)
+        setPrefix(remote.repoNamePrefix || 'config')
+        setApiBase(remote.giteeApiBase || '')
+        setTokenInput('')
+        setAutoCleanup(remote.autoCleanupOldRepos === true)
+        setKeepCount(String(remote.keepRepoCount || 2))
+        setCleanupResult(null)
         setErr('')
         setMsg('')
         setEditing(true)
@@ -1178,7 +1236,15 @@ window.__ModuleLoader__.load({
       const save = async () => {
         setBusy(true); setErr(''); setMsg('')
         try {
-          const r = await callSettings({ remoteUrl: url, sshKey: key })
+          const patch = {
+            remoteUrl: url, sshKey: key, autoCreateRepoOnQuota: autoCreate,
+            repoNamePrefix: prefix, giteeApiBase: apiBase,
+            autoCleanupOldRepos: autoCleanup,
+            keepRepoCount: Math.max(1, Math.floor(Number(keepCount) || 2)),
+          }
+          if (tokenInput) patch.giteeCreateToken = tokenInput
+          const r = await callSettings(patch)
+          if (tokenInput) setTokenInput('')
           setMsg(M(
             `已保存${r.gitRemoteSet ? '，并已更新本机 git origin' : ''}`,
             `Saved${r.gitRemoteSet ? ' and updated the local git origin' : ''}`,
@@ -1188,6 +1254,38 @@ window.__ModuleLoader__.load({
         } catch (e) {
           setErr(String((e && e.message) || e))
         } finally { setBusy(false) }
+      }
+
+      const doCreate = async () => {
+        setCreating(true); setErr(''); setMsg('')
+        try {
+          const r = await callCreateRepo('manual')
+          setCreated(r)
+          setMsg(M(`已建仓 ${r.name}（序号 ${r.sequence}），origin 已切到 ${r.activeRemoteUrl}`, `Created ${r.name} (sequence ${r.sequence}); origin switched to ${r.activeRemoteUrl}`))
+          if (typeof props.onSaved === 'function') props.onSaved()
+        } catch (e) {
+          setErr(String((e && e.message) || e))
+        } finally { setCreating(false) }
+      }
+
+      const doCleanup = async (dryRun) => {
+        setCleaning(true); setErr(''); setMsg('')
+        try {
+          const r = await callCleanupRepos(dryRun)
+          setCleanupResult(r)
+          const names = r.removedNames || []
+          const tail = names.length ? `（${names.join(', ')}）` : ''
+          if (Array.isArray(r.errors) && r.errors.length) {
+            setErr(`${dryRun ? M('预览失败', 'Preview failed') : M('清理部分失败', 'Cleanup partially failed')}：${r.errors.join('；')}`)
+          } else {
+            setMsg(dryRun
+              ? M(`预览完成：保留 ${r.keptNames.length} 个，待删 ${names.length} 个${tail}`, `Preview ready: keep ${r.keptNames.length}, remove ${names.length}${tail}`)
+              : M(`清理完成：保留 ${r.keptNames.length} 个，已删 ${names.length} 个${tail}`, `Cleanup done: kept ${r.keptNames.length}, removed ${names.length}${tail}`))
+          }
+          if (!dryRun && typeof props.onSaved === 'function') props.onSaved()
+        } catch (e) {
+          setErr(String((e && e.message) || e))
+        } finally { setCleaning(false) }
       }
 
       const field = (label, value, onChange, placeholder) => h('div', { style: S.kvRow },
@@ -1223,6 +1321,72 @@ window.__ModuleLoader__.load({
         }),
         h(Kv, { k: M('地址来源', 'URL source'), v: sourceLabel(remote.urlSource) }),
         h(Kv, { k: M('设置文件', 'Settings file'), v: remote.settingsPath || M('（未知）', '(unknown)') }),
+        // 0.4.100：当前生效远端（指针文件为权威）/ 序号 / 配额状态
+        h(Kv, {
+          k: M('当前生效远端', 'Active remote'),
+          v: (created && created.activeRemoteUrl) || (remote.pointer && remote.pointer.activeRemoteUrl) || remote.url || M('（未配置）', '(not set)'),
+        }),
+        h(Kv, {
+          k: M('仓库序号', 'Repo sequence'),
+          v: String((created && created.sequence) || (remote.pointer && remote.pointer.sequence) || 0),
+        }),
+        remote.quotaFull
+          ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(
+            '云端仓库已达配额上限：下一次推送会被拒绝。开启下方「配额满自动建仓」可自动续推。',
+            'The cloud repo hit its quota: the next push will be rejected. Enable "Auto-create repo on quota" below to keep pushing.',
+          ))
+          : null,
+        // 开关 + 建仓令牌 / 命名前缀 / API 地址：编辑态才可改
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '7px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: isEditing ? 'pointer' : 'default' } },
+            h('input', { type: 'checkbox', checked: autoCreate, disabled: !isEditing, onChange: (e) => setAutoCreate(e.target.checked) }),
+            h('span', null, M('配额满自动建仓续推', 'Auto-create repo on quota')),
+          ),
+          h('span', { style: { ...S.footnote, marginLeft: 'auto' } }, autoCreate ? M('已开启', 'On') : M('已关闭', 'Off')),
+        ),
+        // 0.4.101：建仓后自动清理旧仓（活跃仓永不删）
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
+          h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: isEditing ? 'pointer' : 'default' } },
+            h('input', { type: 'checkbox', checked: autoCleanup, disabled: !isEditing, onChange: (e) => setAutoCleanup(e.target.checked) }),
+            h('span', null, M('建仓后自动清理旧仓', 'Auto-clean old repos after creating')),
+          ),
+          h('span', { style: { ...S.footnote, marginLeft: 'auto' } }, autoCleanup ? M('已开启', 'On') : M('已关闭', 'Off')),
+        ),
+        h('div', { style: S.kvRow },
+          h('div', { style: S.kvKey }, M('保留最近 N 个仓', 'Keep latest N repos')),
+          isEditing
+            ? h('input', {
+              type: 'number', min: 1, step: 1, style: S.input, value: keepCount,
+              onChange: (e) => setKeepCount(e.target.value),
+            })
+            : h('div', { style: S.kvVal }, String(keepCount)),
+        ),
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0' } },
+          h('button', {
+            type: 'button', style: S.btn, disabled: cleaning, onClick: () => doCleanup(true),
+          }, cleaning ? M('预览中…', 'Previewing…') : M('预览清理', 'Preview cleanup')),
+          h('button', {
+            type: 'button', style: S.btn, disabled: cleaning, onClick: () => doCleanup(false),
+          }, cleaning ? M('清理中…', 'Cleaning…') : M('立即清理', 'Cleanup now')),
+          h('span', { style: S.footnote }, M(
+            '只删匹配前缀的旧仓；活跃仓和最近 N 个仓永不删除。',
+            'Only old repos matching the prefix are deleted; the active repo and latest N repos are never removed.',
+          )),
+        ),
+        isEditing ? field(M('建仓令牌', 'Create token'), tokenInput, setTokenInput, remote.giteeCreateTokenSet ? M('已设置，留空不改', 'Set — leave blank to keep') : M('Gitee access_token（带 projects 权限）', 'Gitee access_token with projects scope')) : null,
+        isEditing ? field(M('仓库名前缀', 'Repo name prefix'), prefix, setPrefix, 'config') : null,
+        isEditing ? field(M('Gitee API 地址', 'Gitee API base'), apiBase, setApiBase, M('留空用官方 https://gitee.com/api/v5', 'Blank = https://gitee.com/api/v5')) : null,
+        autoCreate
+          ? h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0' } },
+            h('button', {
+              type: 'button', style: S.btn, disabled: creating || busy, onClick: doCreate,
+            }, creating ? M('建仓中…', 'Creating…') : M('立即新建仓库', 'Create repo now')),
+            h('span', { style: S.footnote }, M(
+              '新仓命名 <前缀>-N，N 取已有仓库最大序号 +1；建好后写 config-sync-pointer.json 并切本机 origin。',
+              'New repo is <prefix>-N with N = max existing +1; writes config-sync-pointer.json and switches local origin.',
+            )),
+          )
+          : null,
         missing && !remote.sshKeyExists
           ? h('div', { style: S.footnote }, M(
             '私钥可留空：认证交给 .ssh\\config 或 Git 默认选择；填了才写进脚本的 GIT_SSH_COMMAND。',

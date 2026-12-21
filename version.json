@@ -1,13 +1,10 @@
 {
-  "version": "0.4.99",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.99/dsh-config-sync-plugin-0.4.99.tgz",
-  "releasedAt": "2026-12-19",
-  "notes": "0.4.99 修复插件启用失败：0.4.88~0.4.98 的打包去重逻辑误删 runtime/tools/session-log-lib.mjs，而 session-cache-guard.mjs 用相对路径引用它，导致 index.js 加载时报模块缺失、插件启用失败。本次保留该文件，并新增解包后真实 import index.js 的冒烟断言，任何模块解析失败即中止打包。",
-  "notesEn": "0.4.99 fixes plugin activation failure: the packaging dedupe logic in 0.4.88~0.4.98 wrongly removed runtime/tools/session-log-lib.mjs, which session-cache-guard.mjs imports by relative path, so index.js failed to load and the plugin could not activate. The file is now kept, and a post-unpack real import smoke assertion aborts packaging on any module resolution failure.",
+  "version": "0.4.102",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.102/dsh-config-sync-plugin-0.4.102.tgz",
+  "releasedAt": "2026-12-21",
+  "notes": "0.4.100/0.4.101/0.4.102 三合一：配额满自动建新仓续推（默认关，autoCreateRepoOnQuota）；建仓后自动清理最老仓、保留最近 N 个且活跃仓永不删（autoCleanupOldRepos/keepRepoCount）。0.4.102 把建仓/清仓从「请求宿主 HTTP 路由」改为执行体侧直连 Gitee REST——post-exit 阶段宿主已退出、端口还会漂移，旧链路请求方与被请求方永不同时存在；新链路彻底不依赖宿主进程与 9074 端口。含 429 退避、https/ssh 跟随老仓、settings.remoteUrl 回写、指针文件与 quota marker 处理，并补离线 mock 实测与 selftest 断言。",
+  "notesEn": "0.4.100/0.4.101/0.4.102 combined: auto-create a fresh cloud repo and continue pushing when quota is full (off by default, autoCreateRepoOnQuota); after creation, auto-clean the oldest repos while keeping the latest N and never deleting the active one (autoCleanupOldRepos/keepRepoCount). 0.4.102 moves repo creation/cleanup from \"calling the host HTTP route\" to the exit-script side talking directly to Gitee REST — during post-exit the host is already gone and its port drifts, so the old requester and responder never coexist; the new path has zero dependency on the host process or port 9074. Includes 429 backoff, https/ssh scheme following the old repo, settings.remoteUrl write-back, pointer file and quota marker handling, plus offline mock tests and selftest assertions.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 715962,
-  "sha256": "b6ec9a93414c175c45be6ae5f320b633d7c0294aaf7c4b120568b65b445b7435",
-  "npmSha256": "a05d80318656b95fc5e51d6ee9ea6daf94e006b1ea4a60ca14d1b35cd19c9a2b",
-  "npmBytes": 719890,
-  "npmShasum": "daf879c33b6c7147f8fee81a5bc24f099f8f905c"
+  "tgzBytes": 735288,
+  "sha256": "887adaf0f860d1f72dfbb5f1bf1ad8e6d41cb9d2121061bf8301ea38364561bf"
 }

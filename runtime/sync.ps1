@@ -243,6 +243,36 @@ function Invoke-GitHistoryCleanup([string]$BranchName) {
   }
 }
 
+# 0.4.100：配额满自动建新仓后，把当前 HEAD 树打成单根快照推到新仓。
+# 新仓是空的（host 侧 autoInit:false 建仓、且已把 origin 切到新 URL），但旧历史里的大对象会
+# 跟着普通 push 一起过去、再次撑爆配额；orphan 只带当前文件树，避免二次超限。
+# host 侧已把 config-sync-pointer.json 写进仓库根，add -A 会把它一并纳入，另一台机器 pull 后读到即对齐。
+function Invoke-PushHeadToNewRepo([string]$BranchName) {
+  $b = $BranchName
+  if (-not $b -or $b -eq 'HEAD') { $b = 'main' }
+  $tmpBranch = 'dsh-newrepo-' + (Get-Date -Format 'yyyyMMddHHmmss')
+  try {
+    $c1 = Invoke-GitCapture ('checkout --orphan ' + $tmpBranch)
+    if ($c1.Code -ne 0) { Warn ('建 orphan 分支失败：' + $c1.Text.Trim()); return $false }
+    Write-SyncGitExclude $DshHome $RepoRoot
+    $c2 = Invoke-GitCapture 'add -A'
+    if ($c2.Code -ne 0) { Warn ('暂存快照失败：' + $c2.Text.Trim()); return $false }
+    $c3 = Invoke-GitCapture 'commit -m "chore: snapshot to new repo after quota exceeded"'
+    if ($c3.Code -ne 0) { Warn ('提交快照失败：' + $c3.Text.Trim()); return $false }
+    $c4 = Invoke-GitCapture ('branch -M ' + $b)
+    if ($c4.Code -ne 0) { Warn ('重置分支名失败：' + $c4.Text.Trim()); return $false }
+    $null = Invoke-GitCapture 'reflog expire --expire=now --all'
+    $null = Invoke-GitCapture 'gc --aggressive --prune=now'
+    $c5 = Invoke-GitCapture ('push --force origin ' + $b)
+    if ($c5.Code -ne 0) { Warn ('推送快照到新仓失败：' + $c5.Text.Trim()); return $false }
+  } catch {
+    Warn ('快照续推出错：' + $_.Exception.Message + '。本地可能已切到 orphan 分支，请用 git 检查后重试。')
+    return $false
+  }
+  Ok ("快照已推送到新仓（新根提交 {0}）" -f (Get-GitText 'rev-parse --short HEAD').Text)
+  return $true
+}
+
 # 记下「上次与本仓库同步成功」的时刻，只写本机、不入库。
 # 面板的「本机待推送」靠它当分水岭：会话/工作区资料写了新东西、但还没 capture 进仓库时，
 # git status 是干净的，只看 git 会显示"一致"，把"本机有新内容没推"这件事藏起来。
@@ -658,8 +688,10 @@ function Test-DshRunning {
   clone 会拒绝非空目录；这些 .cmd 不在版本库里，checkout 不会动它们。
 #>
 # 云端地址：插件设置里那份（面板保存的就是它）。读不到返回空串，由调用方决定怎么报。
+# 0.4.100：读取路径统一走 Get-ConfigSyncSettingsPath（CONFIG_SYNC_SETTINGS_PATH 可覆盖，
+# 供 smoke-e2e 用私有 settings，绝不污染真实配置），回退 <DshHome>\dsh-config-sync.json。
 function Get-SettingsRemoteUrl {
-  $settingsFile = Join-Path $DshHome 'dsh-config-sync.json'
+  $settingsFile = Get-ConfigSyncSettingsPath $DshHome
   if (-not (Test-Path -LiteralPath $settingsFile)) { return '' }
   try {
     $obj = Get-Content -LiteralPath $settingsFile -Raw -Encoding utf8 | ConvertFrom-Json
@@ -1054,10 +1086,48 @@ if ($Action -eq 'push') {
     if ($repoBytes -gt $repoCapBytes) {
       # 0.4.91 根治：总量闸门原本在这里直接 Die（发生在 commit/push 之前），而清史重试只在
       # push 失败分支(1196)接线——开关打开也永远走不到，仓库再胖也清不了史。
-      # 这里在阻断前先按同样的开关条件做一次清史重试：清史函数自带 force push，成功即收尾；
-      # 开关没开或清史失败才落回下面的 Die。$branch 要到 1094 才赋值，这里现取当前分支名。
+      # 这里在阻断前先按 autoCreateRepoOnQuota 自动建新仓续推；失败或未开再按开关条件清史重试：
+      # 清史函数自带 force push，成功即收尾；开关没开或清史失败才落回下面的 Die。$branch 到 1172 才赋值，这里现取当前分支名。
       $gateBranch = (Get-GitText 'rev-parse --abbrev-ref HEAD').Text
       if (-not $gateBranch -or $gateBranch -eq 'HEAD') { $gateBranch = 'main' }
+      # 0.4.101：总量闸门命中时优先自动建新仓续推（用户规格：仓库满先建仓，建仓失败才清史）。
+      # 复用 push 失败分支的建仓逻辑；$branch 此处尚未赋值（1172 才有），统一用 $gateBranch。
+      # 成功即 return；建仓/推送失败不 Die，落回下面清史兜底。
+      $gateSettings = Get-SyncSettingsObject $DshHome
+      $gateAutoCreate = $false
+      if ($null -ne $gateSettings -and $null -ne $gateSettings.PSObject.Properties['autoCreateRepoOnQuota']) {
+        $gateAutoCreate = [bool]$gateSettings.autoCreateRepoOnQuota
+      }
+      if ($gateAutoCreate) {
+        # 0.4.102：不再请求宿主 HTTP 路由 —— post-exit 阶段宿主早已退出，端口也会漂移。
+        # 执行体直连 Gitee REST 自己建仓（dsh-sync-common.ps1 的 Invoke-GiteeCreateRepo）。
+        Say "仓库总量超限且已开启 autoCreateRepoOnQuota：正在直连 Gitee 自动新建云端仓库..."
+        $gateOrigin = (Get-GitText 'remote get-url origin').Text
+        if (-not $gateOrigin) { $gateOrigin = '' }
+        $gateCr = Invoke-GiteeCreateRepo -DshHome $DshHome -Reason 'quota' -RepoRoot $RepoRoot -CurrentOrigin $gateOrigin.Trim()
+        if ($gateCr.Ok -and $gateCr.Data -and $gateCr.Data.activeRemoteUrl) {
+          $gateNewUrl = [string]$gateCr.Data.activeRemoteUrl
+          $gateSeq = 0
+          if ($null -ne $gateCr.Data.PSObject.Properties['sequence']) { $gateSeq = [int]$gateCr.Data.sequence }
+          Ok ("新仓已就绪：{0}（序号 {1}）" -f $gateNewUrl, $gateSeq)
+          $null = Invoke-GitCapture ('remote set-url origin "' + $gateNewUrl + '"')
+          $gatePtr = Read-SyncPointer $RepoRoot
+          if (-not $gatePtr -or -not $gatePtr.ActiveRemoteUrl) {
+            Write-SyncPointer $RepoRoot $gateNewUrl $gateSeq | Out-Null
+          }
+          Clear-SyncQuotaMarker $DshHome
+          if (Invoke-PushHeadToNewRepo $gateBranch) {
+            Ok ("仓库总量超限，已自动建新仓并推送快照：{0}" -f (& $git -C $RepoRoot log -1 --oneline))
+            Write-SyncState 'push'
+            Say "另一台机器执行：pwsh -File sync.ps1 pull（会读仓库根 config-sync-pointer.json 自动切到新仓）"
+            return
+          }
+          Warn '自动建仓已成功，但把快照推到新仓失败；下面退回清史兜底。'
+        } else {
+          Warn ("自动建仓失败：" + $gateCr.Error)
+          Warn '下面退回清史兜底。'
+        }
+      }
       $gateCleanupWanted = (Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure') -or (Test-SyncToggle $T 'bundle.releaseHistory')
       if ($gateCleanupWanted -and (Invoke-GitHistoryCleanup $gateBranch)) {
         Ok ("仓库总量超限，已自动清史并推送：{0}" -f (& $git -C $RepoRoot log -1 --oneline))
@@ -1226,12 +1296,59 @@ if ($Action -eq 'push') {
     foreach ($o in $remoteOversized) {
       Add-SyncNotice -Kind 'too-large' -Path $o.Rel -Bytes ([long]($o.Mb * 1MB)) -Reason ('远端拒收：{0} MB 超过单文件上限' -f $o.Mb)
     }
-    $quotaHit = [bool]($pushOut -match 'exceeds .*quota|repository size|total repository size|仓库容量|容量上限')
+    # 0.4.100：补 'Repo size' 字面（smoke hook 输出 "Repo size: 1273.820MB, exceeds quota 1024MB"），
+    # 统一 (?i) 大小写不敏感，避免仿真实测/hook 文案大小写差异导致配额命中不到。
+    $quotaHit = [bool]($pushOut -match '(?i)exceeds .*quota|repo size|repository size|total repository size|仓库容量|容量上限')
     $networkHit = [bool]($pushOut -match 'Could not read from remote|Permission denied|publickey|Host key verification|Could not resolve host|timed out|Connection refused|Operation timed out')
     $rejectedHit = [bool]($pushOut -match '\[remote rejected\]|pre-receive hook declined')
     # 0.4.19：普通推送被拒（远端领先/分支保护）单独分类——双机竞态下最常见的失败，
     # 旧版落进兜底「既不是文件超限也不是已知网络特征」，排查体验差。
     $nonFastForwardHit = [bool]($pushOut -match 'non-fast-forward|fetch first|\[rejected\]')
+
+    # 0.4.100：配额命中就写 quota marker（面板 remote-status 据此显示配额已满），
+    # 开关 autoCreateRepoOnQuota=true 时进一步自动建新仓续推。marker 由 host 建仓成功后清。
+    if ($quotaHit) { Write-SyncQuotaMarker $DshHome 'git push quota exceeded' }
+
+    # 配额超限自动建新仓续推。开关来自同源 settings.autoCreateRepoOnQuota（默认 false）。
+    # host 侧 createGiteeRepo 负责建仓+写指针+切 origin+写 settings+清 marker；
+    # 执行体侧这里调 API → 兜底确认 origin/指针 → 用孤儿快照把 HEAD 树推到新仓（不带旧历史，
+    # 避免二次超限）→ 正常收尾。成功即 return；失败不 Die，继续走下面的清史/详细报告兜底。
+    $settingsNow = Get-SyncSettingsObject $DshHome
+    $autoCreateOnQuota = $false
+    if ($null -ne $settingsNow -and $null -ne $settingsNow.PSObject.Properties['autoCreateRepoOnQuota']) {
+      $autoCreateOnQuota = [bool]$settingsNow.autoCreateRepoOnQuota
+    }
+    if ($quotaHit -and (-not $networkHit) -and (-not $nonFastForwardHit) -and $autoCreateOnQuota) {
+      # 0.4.102：同上，直连 Gitee REST 建仓，不依赖宿主进程是否还活着。
+      Say "配额超限且已开启 autoCreateRepoOnQuota：正在直连 Gitee 自动新建云端仓库..."
+      $crOrigin = (Get-GitText 'remote get-url origin').Text
+      if (-not $crOrigin) { $crOrigin = '' }
+      $cr = Invoke-GiteeCreateRepo -DshHome $DshHome -Reason 'quota' -RepoRoot $RepoRoot -CurrentOrigin $crOrigin.Trim()
+      if ($cr.Ok -and $cr.Data -and $cr.Data.activeRemoteUrl) {
+        $newUrl = [string]$cr.Data.activeRemoteUrl
+        $seqNew = 0
+        if ($null -ne $cr.Data.PSObject.Properties['sequence']) { $seqNew = [int]$cr.Data.sequence }
+        Ok ("新仓已就绪：{0}（序号 {1}）" -f $newUrl, $seqNew)
+        # host 侧已切 origin/写 settings/写指针；这里兜底再确保一次，覆盖 host 与执行体
+        # repo 路径不一致（独立进程/smoke mock）的场景。
+        $null = Invoke-GitCapture ('remote set-url origin "' + $newUrl + '"')
+        $ptrHere = Read-SyncPointer $RepoRoot
+        if (-not $ptrHere -or -not $ptrHere.ActiveRemoteUrl) {
+          Write-SyncPointer $RepoRoot $newUrl $seqNew | Out-Null
+        }
+        Clear-SyncQuotaMarker $DshHome
+        if (Invoke-PushHeadToNewRepo $branch) {
+          Ok "已推送：$(& $git -C $RepoRoot log -1 --oneline)"
+          Write-SyncState 'push'
+          Say "另一台机器执行：pwsh -File sync.ps1 pull（会读仓库根 config-sync-pointer.json 自动切到新仓）"
+          return
+        }
+        Warn '自动建仓已成功，但把 HEAD 推到新仓失败；下面按原始配额原因继续报告。'
+      } else {
+        Warn ("自动建仓失败：" + $cr.Error)
+        Warn '下面按原始配额超限原因继续报告。'
+      }
+    }
 
     # 0.4.62：推送失败后再清史（保速）。仅当失败原因是「远端拒收」类（配额超限 / 文件超限 /
     # pre-receive 拒绝）时，才重建 orphan 单根快照并 force push 重试。网络失败、远端领先
@@ -1318,6 +1435,19 @@ if ((Test-DshRunning) -and (-not $forceOverride)) {
 }
 Say ""
 Say "== 拉取 =="
+
+# 0.4.100：拉之前读仓库根的 config-sync-pointer.json（随仓库同步过来）。若 A 机配额满自动
+# 建了新仓，指针里的 activeRemoteUrl 就是新仓地址，这里把本机 origin 对齐过去，后面的两处
+# fetch 和 merge --ff-only origin/<branch> 都走新仓；指针与当前 origin 一致时什么都不做。
+$syncPointer = Read-SyncPointer $RepoRoot
+if ($syncPointer -and $syncPointer.ActiveRemoteUrl) {
+  $originNow = (Get-GitText 'remote get-url origin').Text
+  if ($originNow.Trim() -ne $syncPointer.ActiveRemoteUrl.Trim()) {
+    Say ("  仓库指针指向新仓 {0}（序号 {1}），本机 origin 当前 {2}，先对齐再拉取" -f $syncPointer.ActiveRemoteUrl, $syncPointer.Sequence, $originNow)
+    $su = Invoke-GitCapture ('remote set-url origin "' + $syncPointer.ActiveRemoteUrl + '"')
+    if ($su.Code -ne 0) { Warn ('  按指针对齐 origin 失败：' + $su.Text.Trim()) }
+  }
+}
 
 # ---- 冲突协调：先把上一轮用户的选择落地，再决定这次能不能直接快进 ----
 $branchNow = (Get-GitText 'rev-parse --abbrev-ref HEAD').Text

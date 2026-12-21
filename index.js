@@ -62,6 +62,18 @@ const ROUTE_REPAIR_DEPS = '/config-sync/repair-deps'
 // 0.4.56：会话 ID 跨 project segment 重复检测/备份隔离（GET 只读 dry-run；POST {fix:true} 备份隔离非权威副本）
 const ROUTE_SESSION_HEALTH = '/config-sync/session-health'
 const SETTINGS_NAME = 'dsh-config-sync.json'
+// 0.4.100：配额满自动建新仓续推。Gitee REST base 可覆盖，便于离线实测：
+//   环境变量 GITEE_API_BASE 优先 → settings.giteeApiBase 兜底 → 官方 v5 默认。
+//   建仓 / 列仓库 / 删仓三类请求统一走 giteeApiBaseOf() 得到的 base。
+const GITEE_API_BASE_DEFAULT = 'https://gitee.com/api/v5'
+const POINTER_NAME = 'config-sync-pointer.json'
+const QUOTA_MARKER_NAME = 'config-sync-quota.json'
+// git push stderr 里 Gitee 配额拒绝的特征（大小写不敏感）
+const QUOTA_RE = /(repo(sitory)?\s*size|exceeds?\s+(the\s+)?quota|quota\s+(exceeded|limit)|仓库容量|容量上限|total repository size)/i
+const ROUTE_CREATE_REPO = '/config-sync/create-repo'
+const ROUTE_REMOTE_STATUS = '/config-sync/remote-status'
+// 0.4.101：建仓后自动清理最老仓（预览 / 真删共用一条路由）
+const ROUTE_CLEANUP_REPOS = '/config-sync/cleanup-repos'
 /** 本插件自己的安装目录（插件根，含 runtime\ 与 index.js）—— 插件备份还原时的目标。 */
 const PLUGIN_ROOT = fileURLToPath(new URL('.', import.meta.url)).replace(/[\\/]+$/, '')
 
@@ -295,6 +307,16 @@ function readSettings(dshHome) {
     defaultWorkspace: typeof raw.defaultWorkspace === 'string' ? raw.defaultWorkspace : '',
     // 0.3.76：会话投影缓存守卫，默认开。关掉后既不定时扫描，也不理会客户端的 agent-busy 上报。
     cacheGuard: raw.cacheGuard !== false,
+    // 0.4.100：配额满自动建新仓续推（默认关）。token 只存本机、不进同步仓库；
+    // 新仓命名 <repoNamePrefix>-N，N 从已有仓库的最大序号递增。
+    autoCreateRepoOnQuota: raw.autoCreateRepoOnQuota === true,
+    giteeCreateToken: typeof raw.giteeCreateToken === 'string' ? raw.giteeCreateToken : '',
+    repoNamePrefix: typeof raw.repoNamePrefix === 'string' && raw.repoNamePrefix.trim() ? raw.repoNamePrefix.trim() : 'config',
+    // Gitee REST base 覆盖（离线实测可填 http://127.0.0.1:PORT/api/v5）；环境变量 GITEE_API_BASE 优先级更高。
+    giteeApiBase: typeof raw.giteeApiBase === 'string' ? raw.giteeApiBase : '',
+    // 0.4.101：建仓成功后自动清理旧仓（默认关）；保留最近 N 个，非法/缺省 clamp 到 >=1（默认 2）。
+    autoCleanupOldRepos: raw.autoCleanupOldRepos === true,
+    keepRepoCount: Number.isFinite(Number(raw.keepRepoCount)) ? Math.max(1, Math.floor(Number(raw.keepRepoCount))) : 2,
   }
 }
 
@@ -317,6 +339,12 @@ function writeSettings(dshHome, s) {
     backupRoot: s.backupRoot || '',
     defaultWorkspace: s.defaultWorkspace || '',
     cacheGuard: s.cacheGuard !== false,
+    autoCreateRepoOnQuota: s.autoCreateRepoOnQuota === true,
+    giteeCreateToken: s.giteeCreateToken || '',
+    repoNamePrefix: s.repoNamePrefix || 'config',
+    giteeApiBase: s.giteeApiBase || '',
+    autoCleanupOldRepos: s.autoCleanupOldRepos === true,
+    keepRepoCount: Number.isFinite(Number(s.keepRepoCount)) ? Math.max(1, Math.floor(Number(s.keepRepoCount))) : 2,
   }, null, 2) + '\n'
   writeFileSync(settingsPath(dshHome), payload, 'utf8')
 }
@@ -1478,6 +1506,13 @@ async function inspect(config, opts = {}) {
       backupRoot: backupRootOf(dshHome, settings),
       backupRootCustom: Boolean(settings.backupRoot),
       settingsPath: settingsPath(dshHome),
+      // 0.4.100：配额满自动建仓续推。指针文件是当前生效远端的权威来源。
+      autoCreateRepoOnQuota: settings.autoCreateRepoOnQuota === true,
+      giteeCreateTokenSet: Boolean(settings.giteeCreateToken),
+      repoNamePrefix: settings.repoNamePrefix || 'config',
+      giteeApiBase: giteeApiBaseOf(settings),
+      pointer: readPointer(repo),
+      quotaFull: Boolean(readQuotaMarker(dshHome)),
     },
     paths: { appRoot, dshHome, profileDir },
     // 「本机路径」区平时不在页面上出现（0.3.37）。面板靠这三个计数决定标题行按钮是不是该变橙色，
@@ -2615,6 +2650,406 @@ async function aheadCount(repo) {
 /** 远端地址只接受三种写法，别的一律拒（避免把乱七八糟的东西塞进 git remote）。 */
 const REMOTE_RE = /^(git@[\w.\-]+:[^\s]+|ssh:\/\/[^\s]+|https:\/\/[^\s]+)$/i
 
+/* ---------- 0.4.100：配额满自动建新仓续推（host 侧） ----------
+ * 分工：host 侧负责建仓、写指针、切本机 origin；执行体（runtime/*.ps1）在 push 命中
+ * 配额拒绝时调 POST /config-sync/create-repo，下一轮 push 读指针文件推到新地址。
+ * 跨机发现新地址靠仓库内 config-sync-pointer.json（随 capture/apply 同步）。
+ */
+
+/** Gitee REST base：环境变量 GITEE_API_BASE 优先 → settings 兜底 → 官方 v5。三类请求共用。 */
+function giteeApiBaseOf(settings) {
+  const env = String(process.env.GITEE_API_BASE || '').trim().replace(/\/+$/, '')
+  if (env) return env
+  const cfg = String((settings && settings.giteeApiBase) || '').trim().replace(/\/+$/, '')
+  if (cfg) return cfg
+  return GITEE_API_BASE_DEFAULT
+}
+
+/** git push stderr 是否命中配额拒绝。 */
+export function isQuotaError(text) {
+  return QUOTA_RE.test(String(text || ''))
+}
+
+/** 指针文件放仓库根，随仓库内容被 capture/apply 同步。 */
+function pointerPathOf(repo) {
+  return repo ? join(repo, POINTER_NAME) : ''
+}
+
+export function readPointer(repo) {
+  const p = pointerPathOf(repo)
+  const j = p && isFile(p) ? readJson(p) : null
+  if (!j || typeof j !== 'object') return null
+  return {
+    activeRemoteUrl: typeof j.activeRemoteUrl === 'string' ? j.activeRemoteUrl : '',
+    sequence: Number.isFinite(Number(j.sequence)) ? Number(j.sequence) : 1,
+    updatedAt: typeof j.updatedAt === 'string' ? j.updatedAt : '',
+  }
+}
+
+/** 写指针。sequence 未显式给出时按当前指针自动 +1（首次为 1），updatedAt 始终写 ISO。 */
+export function writePointer(repo, info) {
+  const p = pointerPathOf(repo)
+  if (!p) return ''
+  const input = info && typeof info === 'object' ? info : { activeRemoteUrl: String(info || '') }
+  const prev = readPointer(repo)
+  const sequence = Number.isFinite(Number(input.sequence))
+    ? Number(input.sequence)
+    : (prev ? prev.sequence + 1 : 1)
+  const activeRemoteUrl = String(input.activeRemoteUrl || '')
+  const payload = JSON.stringify({ activeRemoteUrl, sequence, updatedAt: new Date().toISOString() }, null, 2) + '\n'
+  writeFileSync(p, payload, 'utf8')
+  return p
+}
+
+/** 按已有仓库名取 <prefix>-N 的最大 N 递增，得到下一个仓库名；无匹配时从 <prefix>-2 起。 */
+export function nextRepoName(existingNames, prefix) {
+  const p = String(prefix || 'config')
+  const esc = p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp('^' + esc + '-(\\d+)$', 'i')
+  let maxN = 1
+  for (const it of (Array.isArray(existingNames) ? existingNames : [])) {
+    const name = String((it && typeof it === 'object' && (it.name || it.path)) || it || '')
+    const m = re.exec(name)
+    if (m) maxN = Math.max(maxN, Number(m[1]))
+  }
+  return `${p}-${maxN + 1}`
+}
+
+/**
+ * 纯函数：调用 Gitee REST 建仓。fetchImpl 可注入（默认全局 fetch），便于脱离宿主做 smoke 测试。
+ * 返回 { name, full_name, url, ssh_url, html_url, json }。
+ */
+export async function createRepo(options) {
+  const opts = options || {}
+  const fetchImpl = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : fetch
+  const base = String(opts.apiBase || '').trim().replace(/\/+$/, '') || GITEE_API_BASE_DEFAULT
+  const name = String(opts.name || '')
+  if (!name) throw new Error('createRepo: name is required')
+  const url = new URL(base + '/user/repos')
+  if (opts.token) url.searchParams.set('access_token', String(opts.token))
+  const body = {
+    name,
+    private: opts.private === false ? 'false' : 'true',
+    auto_init: opts.autoInit === true ? 'true' : 'false',
+  }
+  const res = await fetchImpl(url.toString(), {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'User-Agent': PACKAGE_ID, 'Content-Type': 'application/x-www-form-urlencoded; charset=utf-8' },
+    body: new URLSearchParams(body).toString(),
+  })
+  const raw = await res.text()
+  let json = null
+  try { json = raw ? JSON.parse(raw) : null } catch { json = null }
+  if (!res.ok) {
+    const msg = String((json && (json.message || json.error)) || raw || '').slice(0, 200)
+    throw new Error(`Gitee repo creation failed (${res.status}): ${msg}`)
+  }
+  return {
+    name: String((json && json.name) || name),
+    full_name: String((json && json.full_name) || ''),
+    url: String((json && (json.html_url || json.ssh_url || json.clone_url)) || ''),
+    ssh_url: String((json && json.ssh_url) || ''),
+    html_url: String((json && json.html_url) || ''),
+    json,
+  }
+}
+
+/** 配额标记文件放本机 dshHome（不入仓库）：执行体 push 命中配额写它，建仓成功后清它。 */
+function quotaMarkerPathOf(dshHome) {
+  return join(dshHome, QUOTA_MARKER_NAME)
+}
+
+function readQuotaMarker(dshHome) {
+  const p = quotaMarkerPathOf(dshHome)
+  const j = isFile(p) ? readJson(p) : null
+  return j && typeof j === 'object' ? j : null
+}
+
+function writeQuotaMarker(dshHome, info) {
+  const p = quotaMarkerPathOf(dshHome)
+  const payload = JSON.stringify({ quotaHit: true, at: new Date().toISOString(), ...(info || {}) }, null, 2) + '\n'
+  writeFileSync(p, payload, 'utf8')
+  return p
+}
+
+function clearQuotaMarker(dshHome) {
+  try { unlinkSync(quotaMarkerPathOf(dshHome)) } catch { }
+}
+
+/** 统一的 Gitee REST 请求：access_token 走 query（Gitee 原生鉴权，DELETE 也能用）。 */
+async function giteeApi(method, pathname, token, body, settings, fetchImpl) {
+  const base = giteeApiBaseOf(settings)
+  const url = new URL(pathname.startsWith('http') ? pathname : base + pathname)
+  if (token) url.searchParams.set('access_token', token)
+  const init = { method, headers: { Accept: 'application/json', 'User-Agent': PACKAGE_ID } }
+  if (body !== undefined) {
+    init.headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=utf-8'
+    init.body = new URLSearchParams(body).toString()
+  }
+  const doFetch = typeof fetchImpl === 'function' ? fetchImpl : fetch
+  const res = await doFetch(url.toString(), init)
+  const raw = await res.text()
+  let json = null
+  try { json = raw ? JSON.parse(raw) : null } catch { json = null }
+  return { ok: res.ok, status: res.status, json, text: raw }
+}
+
+/** Gitee 有速率限制：429 指数退避重试。 */
+async function giteeApiWithRetry(method, pathname, token, body, settings, fetchImpl) {
+  const maxAttempts = 4
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const r = await giteeApi(method, pathname, token, body, settings, fetchImpl)
+    if (r.status !== 429) return r
+    if (attempt === maxAttempts - 1) return r
+    await new Promise((resolve) => setTimeout(resolve, 800 * (2 ** attempt)))
+  }
+  return { ok: false, status: 429, json: null, text: 'rate limited' }
+}
+
+/* ---------- 0.4.101：建仓后自动清理最老仓（保留最近 N 个，活跃仓永不删） ---------- */
+
+/** 仓库名序号：<prefix> → 0，<prefix>-N → N；不匹配返回 null。 */
+function repoSequenceOf(repo, prefix) {
+  const name = String((repo && repo.name) || '')
+  if (!name) return null
+  const esc = String(prefix || 'config').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = new RegExp('^' + esc + '(?:-(\\d+))?$', 'i').exec(name)
+  if (!m) return null
+  return m[1] === undefined ? 0 : Number(m[1])
+}
+
+/** activeRemoteUrl 是否指向这个仓：/{name}.git、:{name}.git 或以 /{name} 结尾。 */
+function isActiveRepo(repo, activeRemoteUrl) {
+  const name = String((repo && repo.name) || '')
+  const url = String(activeRemoteUrl || '')
+  if (!name || !url) return false
+  return url.includes('/' + name + '.git')
+    || url.includes(':' + name + '.git')
+    || url.endsWith('/' + name)
+}
+
+/** keepRepoCount：非法/缺省 → 2，其余 clamp 到 >=1 的整数。 */
+function keepCountOf(settings) {
+  const n = Number(settings && settings.keepRepoCount)
+  if (!Number.isFinite(n)) return 2
+  return Math.max(1, Math.floor(n))
+}
+
+/**
+ * 纯函数：算出保留 / 待删 / 受保护的仓。数组元素是原 repo 对象引用。
+ * 排序：序号升序（无序号在前），序号相同按 created_at 升序。
+ * keep = 序号最大的 N 个；remove = 其余排除 protected；protected = 活跃仓。
+ */
+export function planCleanup(repos, settings, activeRemoteUrl) {
+  const prefix = String((settings && settings.repoNamePrefix) || 'config')
+  const keepCount = keepCountOf(settings)
+  const matched = []
+  for (const repo of (Array.isArray(repos) ? repos : [])) {
+    const seq = repoSequenceOf(repo, prefix)
+    if (seq === null) continue
+    matched.push({ repo, seq })
+  }
+  matched.sort((a, b) => {
+    if (a.seq !== b.seq) return a.seq - b.seq
+    const ca = String((a.repo && a.repo.created_at) || '')
+    const cb = String((b.repo && b.repo.created_at) || '')
+    return ca < cb ? -1 : (ca > cb ? 1 : 0)
+  })
+  const protectedRepos = matched.filter((x) => isActiveRepo(x.repo, activeRemoteUrl)).map((x) => x.repo)
+  const protectedSet = new Set(protectedRepos)
+  const cut = Math.max(0, matched.length - keepCount)
+  const keep = matched.slice(cut).map((x) => x.repo)
+  const remove = matched.slice(0, cut).map((x) => x.repo).filter((r) => !protectedSet.has(r))
+  return { keep, remove, protected: protectedRepos }
+}
+
+/**
+ * 真删旧仓：列仓 → planCleanup → DELETE（429 走 giteeApiWithRetry 退避）。
+ * fetchImpl 可注入，dryRun 只返回计划不发 DELETE。
+ */
+export async function cleanupOldRepos(options) {
+  const opts = options || {}
+  const dshHome = opts.dshHome
+  const config = opts.config
+  const fetchImpl = typeof opts.fetchImpl === 'function' ? opts.fetchImpl : fetch
+  const dryRun = opts.dryRun === true
+  const settings = readSettings(dshHome)
+  const token = settings.giteeCreateToken
+  if (!token) throw new Error(t('没有配置 Gitee 建仓令牌（giteeCreateToken）', 'No Gitee create token configured (giteeCreateToken)'))
+  const list = await giteeApiWithRetry('GET', '/user/repos?per_page=100&page=1', token, undefined, settings, fetchImpl)
+  if (!list.ok) throw new Error(t(
+    `列 Gitee 仓库失败（${list.status}）：${String((list.json && list.json.message) || list.text || '').slice(0, 200)}`,
+    `Failed to list Gitee repos (${list.status}): ${String((list.json && list.json.message) || list.text || '').slice(0, 200)}`,
+  ))
+  const repos = Array.isArray(list.json) ? list.json : []
+  const repo = resolveRepo(config?.repoPath, dshHome).repo || settings.repoPath || ''
+  const pointer = readPointer(repo)
+  const activeRemoteUrl = (pointer && pointer.activeRemoteUrl) || settings.remoteUrl || ''
+  const plan = planCleanup(repos, settings, activeRemoteUrl)
+  const nameOf = (r) => String((r && r.name) || '')
+  const result = {
+    ok: true,
+    kept: plan.keep,
+    removed: [],
+    errors: [],
+    keptNames: plan.keep.map(nameOf),
+    removedNames: [],
+    activeRemoteUrl,
+    keepRepoCount: keepCountOf(settings),
+    dryRun,
+  }
+  if (dryRun) {
+    result.removed = plan.remove
+    result.removedNames = plan.remove.map(nameOf)
+    return result
+  }
+  for (const repoObj of plan.remove) {
+    const name = nameOf(repoObj)
+    const full = String((repoObj && repoObj.full_name) || '')
+    const owner = full.includes('/') ? full.split('/')[0] : ''
+    if (!owner) {
+      result.errors.push(t(`仓库 ${name} 缺 full_name，无法删除`, `Repo ${name} has no full_name; skipped`))
+      continue
+    }
+    const r = await giteeApiWithRetry(
+      'DELETE', `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`,
+      token, undefined, settings, fetchImpl,
+    )
+    if (r.ok) {
+      result.removed.push(repoObj)
+      result.removedNames.push(name)
+    } else {
+      result.errors.push(t(
+        `删除仓库 ${name} 失败（${r.status}）：${String((r.json && r.json.message) || r.text || '').slice(0, 200)}`,
+        `Failed to delete repo ${name} (${r.status}): ${String((r.json && r.json.message) || r.text || '').slice(0, 200)}`,
+      ))
+    }
+  }
+  result.ok = result.errors.length === 0
+  return result
+}
+
+/** 建仓：列已有仓库取 <prefix>-N 最大序号 → POST 建仓 → 写指针 → 切本机 origin。 */
+async function createGiteeRepo(dshHome, config, reason) {
+  const settings = readSettings(dshHome)
+  const token = settings.giteeCreateToken
+  if (!token) throw new Error(t('没有配置 Gitee 建仓令牌（giteeCreateToken）', 'No Gitee create token configured (giteeCreateToken)'))
+  const prefix = settings.repoNamePrefix || 'config'
+  const list = await giteeApiWithRetry('GET', '/user/repos?per_page=100&page=1', token, undefined, settings)
+  if (!list.ok) throw new Error(t(
+    `列 Gitee 仓库失败（${list.status}）：${String((list.json && list.json.message) || list.text || '').slice(0, 200)}`,
+    `Failed to list Gitee repos (${list.status}): ${String((list.json && list.json.message) || list.text || '').slice(0, 200)}`,
+  ))
+  const name = nextRepoName(Array.isArray(list.json) ? list.json : [], prefix)
+  let created
+  try {
+    created = await createRepo({ apiBase: giteeApiBaseOf(settings), token, name, private: true, autoInit: false })
+  } catch (error) {
+    throw new Error(t(
+      `Gitee 建仓失败：${String((error && error.message) || error).slice(0, 200)}`,
+      `Gitee repo creation failed: ${String((error && error.message) || error).slice(0, 200)}`,
+    ))
+  }
+  const activeRemoteUrl = created.ssh_url || created.html_url || created.url || ''
+  const repo = resolveRepo(config?.repoPath, dshHome).repo || settings.repoPath || ''
+  const pointerPath = writePointer(repo, { activeRemoteUrl, sequence: Number(name.slice(name.lastIndexOf('-') + 1)) || 2 })
+  let gitSet = false
+  if (repo && isDir(join(repo, '.git')) && activeRemoteUrl) {
+    const cur = await git(repo, ['remote', 'get-url', 'origin'])
+    const args = cur === null
+      ? ['-C', repo, 'remote', 'add', 'origin', activeRemoteUrl]
+      : ['-C', repo, 'remote', 'set-url', 'origin', activeRemoteUrl]
+    const result = await new Promise((resolve) => {
+      execFile(resolveGitExe(), args, { windowsHide: true, timeout: 20000 }, (err, _out, stderr) => resolve({ err, stderr }))
+    })
+    if (!result.err) {
+      gitSet = true
+      writeSettings(dshHome, { ...settings, remoteUrl: activeRemoteUrl })
+    }
+  }
+  clearQuotaMarker(dshHome)
+  // 0.4.101：建仓并切 origin 成功后按需清理旧仓。清理失败不能让建仓整体失败。
+  let cleanup = null
+  if (settings.autoCleanupOldRepos === true) {
+    try {
+      cleanup = await cleanupOldRepos({ dshHome, config, dryRun: false })
+    } catch (error) {
+      cleanup = {
+        ok: false,
+        kept: [], removed: [], errors: [String((error && error.message) || error)],
+        keptNames: [], removedNames: [],
+      }
+    }
+  }
+  return {
+    name,
+    sequence: Number(name.slice(name.lastIndexOf('-') + 1)) || 2,
+    activeRemoteUrl,
+    pointerPath,
+    gitRemoteSet: gitSet,
+    reason: String(reason || ''),
+    at: new Date().toISOString(),
+    cleanup,
+  }
+}
+
+async function handleCreateRepo(req, res, config) {
+  if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  try {
+    const raw = await readBody(req)
+    const body = raw.trim() ? JSON.parse(raw) : {}
+    const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+    const result = await createGiteeRepo(dshHome, config, body.reason)
+    invalidateStatusCache()
+    sendJson(res, 200, { ok: true, ...result })
+  } catch (error) {
+    sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
+/** 0.4.101：清理旧仓。POST {dryRun?:boolean}；预览或真删。 */
+async function handleCleanupRepos(req, res, config) {
+  if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  try {
+    const raw = await readBody(req)
+    const body = raw.trim() ? JSON.parse(raw) : {}
+    const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+    const result = await cleanupOldRepos({ dshHome, config, dryRun: body.dryRun === true })
+    invalidateStatusCache()
+    sendJson(res, 200, result)
+  } catch (error) {
+    sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
+/** 当前生效远端 / 序号 / 是否配额满：来自指针文件 + 本机配额标记 + git origin。 */
+async function handleRemoteStatus(req, res, config) {
+  if (req.method !== 'GET') { sendJson(res, 405, { ok: false, error: 'GET only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+  const settings = readSettings(dshHome)
+  const repo = resolveRepo(config?.repoPath, dshHome).repo || ''
+  const pointer = readPointer(repo) || { activeRemoteUrl: '', sequence: 0, updatedAt: '' }
+  const marker = readQuotaMarker(dshHome)
+  const gitUrl = repo ? await git(repo, ['remote', 'get-url', 'origin']) : null
+  sendJson(res, 200, {
+    ok: true,
+    activeRemoteUrl: pointer.activeRemoteUrl || gitUrl || settings.remoteUrl || '',
+    sequence: pointer.sequence,
+    pointerUpdatedAt: pointer.updatedAt,
+    pointerPath: pointerPathOf(repo),
+    quotaFull: Boolean(marker && marker.quotaHit),
+    quotaAt: marker ? marker.at : '',
+    autoCreateRepoOnQuota: settings.autoCreateRepoOnQuota === true,
+    repoNamePrefix: settings.repoNamePrefix || 'config',
+    giteeApiBase: giteeApiBaseOf(settings),
+    autoCleanupOldRepos: settings.autoCleanupOldRepos === true,
+    keepRepoCount: keepCountOf(settings),
+  })
+}
+
 /**
  * 保存仓库路径 / 远端地址 / 私钥路径。三样都可以单独改，也可以一起改。
  * 顺序：先校验 → 写设置文件 → 改 git remote（失败就回滚设置文件），不会留下半截状态。
@@ -2701,20 +3136,46 @@ async function handleSettings(req, res, config) {
     const autoRestart = has('autoRestart') ? body.autoRestart !== false : before.autoRestart
     // 0.3.76：会话投影缓存守卫开关，字段没给就沿用原值
     const cacheGuard = has('cacheGuard') ? body.cacheGuard !== false : before.cacheGuard
+    // 0.4.100：配额满自动建仓续推三件套 + Gitee base 覆盖。字段没给就沿用原值。
+    const autoCreateRepoOnQuota = has('autoCreateRepoOnQuota') ? body.autoCreateRepoOnQuota === true : before.autoCreateRepoOnQuota
+    let giteeCreateToken = before.giteeCreateToken
+    if (body.clearGiteeCreateToken === true) giteeCreateToken = ''
+    else if (has('giteeCreateToken')) giteeCreateToken = String(body.giteeCreateToken || '').trim()
+    let repoNamePrefix = before.repoNamePrefix
+    if (has('repoNamePrefix')) {
+      repoNamePrefix = String(body.repoNamePrefix || '').trim() || 'config'
+      if (!/^[A-Za-z0-9_.\-]+$/.test(repoNamePrefix)) throw new Error(t('仓库名前缀只能含字母、数字、点、下划线、连字符', 'Repo name prefix allows only letters, digits, dot, underscore and hyphen'))
+    }
+    let giteeApiBase = before.giteeApiBase
+    if (body.clearGiteeApiBase === true) giteeApiBase = ''
+    else if (has('giteeApiBase')) {
+      giteeApiBase = String(body.giteeApiBase || '').trim().replace(/\/+$/, '')
+      if (giteeApiBase && !/^https?:\/\//i.test(giteeApiBase)) throw new Error(t('Gitee API 地址只能是 http(s) 链接；想用官方默认就留空', 'Gitee API base must be an http(s) link; leave empty for the official default'))
+    }
+    // 0.4.101：建仓后自动清理旧仓（默认关）+ 保留数量（clamp >=1）
+    const autoCleanupOldRepos = has('autoCleanupOldRepos') ? body.autoCleanupOldRepos === true : before.autoCleanupOldRepos
+    let keepRepoCount = before.keepRepoCount
+    if (has('keepRepoCount')) {
+      const n = Number(body.keepRepoCount)
+      keepRepoCount = Number.isFinite(n) ? Math.max(1, Math.floor(n)) : 2
+    }
 
     if (!has('repoPath') && !has('remoteUrl') && !has('sshKey') &&
         !has('autoPull') && !has('autoPush') && !has('autoRestart') &&
         !has('backupRoot') && !has('defaultWorkspace') && !has('cacheGuard') &&
-        !has('updateToken') && !has('updateManifestUrl') && body.clearUpdateToken !== true && body.clearUpdateManifestUrl !== true && body.clearBackupRoot !== true && body.clearDefaultWorkspace !== true) {
+        !has('updateToken') && !has('updateManifestUrl') && body.clearUpdateToken !== true && body.clearUpdateManifestUrl !== true && body.clearBackupRoot !== true && body.clearDefaultWorkspace !== true &&
+        !has('autoCreateRepoOnQuota') && !has('giteeCreateToken') && !has('repoNamePrefix') && !has('giteeApiBase') &&
+        !has('autoCleanupOldRepos') && !has('keepRepoCount') &&
+        body.clearGiteeCreateToken !== true && body.clearGiteeApiBase !== true) {
       throw new Error(t(
-        '没有要保存的字段（repoPath / remoteUrl / sshKey / autoPull / autoPush / autoRestart / backupRoot / defaultWorkspace / cacheGuard / updateToken / updateManifestUrl 至少给一个）',
-        'Nothing to save (provide at least one of repoPath / remoteUrl / sshKey / autoPull / autoPush / autoRestart / backupRoot / defaultWorkspace / cacheGuard / updateToken / updateManifestUrl)',
+        '没有要保存的字段（repoPath / remoteUrl / sshKey / autoPull / autoPush / autoRestart / backupRoot / defaultWorkspace / cacheGuard / updateToken / updateManifestUrl / autoCreateRepoOnQuota / giteeCreateToken / repoNamePrefix / giteeApiBase / autoCleanupOldRepos / keepRepoCount 至少给一个）',
+        'Nothing to save (provide at least one of repoPath / remoteUrl / sshKey / autoPull / autoPush / autoRestart / backupRoot / defaultWorkspace / cacheGuard / updateToken / updateManifestUrl / autoCreateRepoOnQuota / giteeCreateToken / repoNamePrefix / giteeApiBase / autoCleanupOldRepos / keepRepoCount)',
       ))
     }
 
     // 新仓库路径一落盘，后面的 git remote 要对它做，别用改之前解析出来的旧仓库。
     const repo = repoPath || (resolveRepo(config?.repoPath, dshHome).repo || '')
-    writeSettings(dshHome, { repoPath, remoteUrl, sshKey, autoPull, autoPush, autoRestart, updateToken, updateManifestUrl, backupRoot, defaultWorkspace, cacheGuard })
+    writeSettings(dshHome, { repoPath, remoteUrl, sshKey, autoPull, autoPush, autoRestart, updateToken, updateManifestUrl, backupRoot, defaultWorkspace, cacheGuard, autoCreateRepoOnQuota, giteeCreateToken, repoNamePrefix, giteeApiBase, autoCleanupOldRepos, keepRepoCount })
 
     const changed = {
       repoPath: before.repoPath !== repoPath,
@@ -2725,6 +3186,12 @@ async function handleSettings(req, res, config) {
       backupRoot: before.backupRoot !== backupRoot,
       defaultWorkspace: before.defaultWorkspace !== defaultWorkspace,
       cacheGuard: before.cacheGuard !== cacheGuard,
+      autoCreateRepoOnQuota: before.autoCreateRepoOnQuota !== autoCreateRepoOnQuota,
+      giteeCreateToken: before.giteeCreateToken !== giteeCreateToken,
+      repoNamePrefix: before.repoNamePrefix !== repoNamePrefix,
+      giteeApiBase: before.giteeApiBase !== giteeApiBase,
+      autoCleanupOldRepos: before.autoCleanupOldRepos !== autoCleanupOldRepos,
+      keepRepoCount: before.keepRepoCount !== keepRepoCount,
     }
     let gitSet = null
     if (repo && isDir(join(repo, '.git')) && remoteUrl) {
@@ -2774,6 +3241,12 @@ async function handleSettings(req, res, config) {
         defaultWorkspace: defaultWorkspace,
         defaultWorkspaceAuto: !defaultWorkspace,
         settingsPath: file,
+        autoCreateRepoOnQuota,
+        giteeCreateTokenSet: Boolean(giteeCreateToken),
+        repoNamePrefix,
+        giteeApiBase: giteeApiBaseOf({ giteeApiBase }),
+        autoCleanupOldRepos,
+        keepRepoCount,
       },
     }
     // autoPull/autoPush 开关变更时，若已开启则立即判断并排队（不等 2 分钟周期）
@@ -6617,6 +7090,23 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: ROUTE_AUTO,
         handler: withLang(handleAuto),
+      }))
+      // 0.4.100：配额满自动建新仓续推（建仓 / 查当前生效远端与配额状态）
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_CREATE_REPO,
+        handler: withLang(handleCreateRepo),
+      }))
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_REMOTE_STATUS,
+        handler: withLang(handleRemoteStatus),
+      }))
+      // 0.4.101：清理旧仓（预览 / 真删）
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_CLEANUP_REPOS,
+        handler: withLang(handleCleanupRepos),
       }))
       // 0.3.96：页面卸载信标（pagehide → sendBeacon），绕开 Electron closed 钩子死结
       scoped.effect(() => scoped.webServer.register({

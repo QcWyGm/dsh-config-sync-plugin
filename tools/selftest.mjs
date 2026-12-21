@@ -19,7 +19,7 @@ import zlib from 'node:zlib'
 // 真实 .dsh 读进去了，它里面 20 多处 `config?.dshHome || process.env.DSH_HOME || ...`）。
 import { cleanupIsolatedHome, isolatedHomeInfo, realDshHome, tempDshHome } from './selftest-env.mjs'
 import { runEndToEnd } from './selftest-e2e.mjs'
-import { apply, sessionSubstantiveFingerprint, contentFingerprint, localPending } from '../index.js'
+import { apply, sessionSubstantiveFingerprint, contentFingerprint, localPending, planCleanup } from '../index.js'
 
 /**
  * 极早读开关：detectRepo 在模块顶层就要用，那时 envInfo/readToggleBool 都还没定义，
@@ -186,7 +186,37 @@ if (envInfo.isolated) {
   console.log(`  [SKIP] 自检：DSH_HOME 隔离 — selftest.isolatedHome 关着，本套自检直接操作 ${envInfo.realHome}`)
   console.log(`         会真写 settings / scope / conflict / backups，跑完靠 finally 还原，中途被杀会留下改动。`)
 }
-check('apply() 注册了路由', routes.size === 17 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update-guard') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+check('apply() 注册了路由', routes.size === 20 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update-guard') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe') && routes.has('/config-sync/create-repo') && routes.has('/config-sync/remote-status') && routes.has('/config-sync/cleanup-repos'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+
+// --- 0.4.101：planCleanup 纯函数断言（不碰网络、不碰真实配置） ---
+{
+  const mk = (name, created_at) => ({
+    name, full_name: `you/${name}`, html_url: `https://gitee.com/you/${name}`,
+    ssh_url: `git@gitee.com:you/${name}.git`, created_at,
+  })
+  const repos = [
+    mk('config', '2026-01-01T00:00:00Z'),
+    mk('config-2', '2026-01-02T00:00:00Z'),
+    mk('config-3', '2026-01-03T00:00:00Z'),
+    mk('config-4', '2026-01-04T00:00:00Z'),
+    mk('config-5', '2026-01-05T00:00:00Z'),
+    mk('dsh-mnemon', '2026-01-06T00:00:00Z'),
+  ]
+  const s = { repoNamePrefix: 'config', keepRepoCount: 2 }
+  const namesOf = (arr) => arr.map((r) => r.name).join(',')
+  const p0 = planCleanup(repos, s, '')
+  check('planCleanup: 保留序号最大的 2 个', namesOf(p0.keep) === 'config-4,config-5', namesOf(p0.keep))
+  check('planCleanup: 删最老 3 个', namesOf(p0.remove) === 'config,config-2,config-3', namesOf(p0.remove))
+  check('planCleanup: 忽略无关仓', !p0.keep.concat(p0.remove, p0.protected).some((r) => r.name === 'dsh-mnemon'))
+  check('planCleanup: 数组元素是原 repo 对象引用', p0.keep[0] === repos[3] && p0.remove[0] === repos[0])
+  const p1 = planCleanup(repos, s, 'git@gitee.com:you/config-2.git')
+  check('planCleanup: 活跃仓在待删区受保护', namesOf(p1.protected) === 'config-2' && !p1.remove.some((r) => r.name === 'config-2') && namesOf(p1.remove) === 'config,config-3', `${namesOf(p1.protected)} / ${namesOf(p1.remove)}`)
+  check('planCleanup: keepRepoCount=0 clamp 到 1', planCleanup(repos, { repoNamePrefix: 'config', keepRepoCount: 0 }, '').keep.length === 1)
+  check('planCleanup: keepRepoCount 缺省 → 2', planCleanup(repos, { repoNamePrefix: 'config' }, '').keep.length === 2)
+  check('planCleanup: keepRepoCount 非法 → 2', planCleanup(repos, { repoNamePrefix: 'config', keepRepoCount: 'x' }, '').keep.length === 2)
+  const tie = [mk('config', '2026-02-01T00:00:00Z'), mk('config-0', '2026-01-01T00:00:00Z')]
+  check('planCleanup: 同序号按 created_at 升序', namesOf(planCleanup(tie, { repoNamePrefix: 'config', keepRepoCount: 1 }, '').remove) === 'config-0')
+}
 
 // [local] DSH 更新中抑制自动同步：update-guard 路由真置位/清除/回读（隔离 DSH_HOME，不碰真实配置）
 {
@@ -1817,6 +1847,28 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       (syn.match(/Invoke-GitHistoryCleanup \$/g) || []).length >= 2
       && (syn.match(/\(Test-SyncToggle \$T 'safety\.cleanupGitHistoryOnPushFailure'\) -or \(Test-SyncToggle \$T 'bundle\.releaseHistory'\)/g) || []).length >= 2
       && syn.includes('$gateCleanupWanted') && syn.includes('已自动清史并推送'), 'sync.ps1')
+    // 0.4.101：总量闸门命中时先自动建仓续推，建仓/推送失败才落回清史兜底。
+    // 0.4.102：建仓改执行体直连 Gitee REST（Invoke-GiteeCreateRepo），不再打宿主 HTTP 路由。
+    check('AUDIT 总量闸门超限优先自动建仓续推（失败才清史）',
+      syn.includes('$gateAutoCreate = [bool]$gateSettings.autoCreateRepoOnQuota')
+      && syn.includes("-Reason 'quota' -RepoRoot $RepoRoot -CurrentOrigin $gateOrigin.Trim()")
+      && syn.includes('$gateNewUrl = [string]$gateCr.Data.activeRemoteUrl')
+      && syn.includes('Invoke-PushHeadToNewRepo $gateBranch')
+      && syn.indexOf('$gateCr = Invoke-GiteeCreateRepo') < syn.indexOf('$gateCleanupWanted')
+      && syn.includes('仓库总量超限，已自动建新仓并推送快照')
+      && syn.includes('下面退回清史兜底'), 'sync.ps1')
+    // 0.4.102：两处建仓调用都必须是直连，且 common 里确有 Gitee REST 实现（防止回退成宿主路由）。
+    check('AUDIT 建仓/清仓直连 Gitee REST（不再依赖宿主进程与 9074 端口）',
+      (syn.match(/Invoke-GiteeCreateRepo -DshHome \$DshHome -Reason 'quota'/g) || []).length >= 2
+      && !syn.includes('Invoke-ConfigSyncCreateRepo')
+      && com.includes('function Invoke-GiteeCreateRepo')
+      && com.includes('function Invoke-GiteeCleanupOldRepos')
+      && com.includes('function Get-GiteeApiBase')
+      && com.includes('function Set-SyncSettingsRemoteUrl')
+      && com.includes('function Invoke-GiteeRest')
+      && com.includes('/user/repos')
+      && com.includes('UserAgent')
+      && !com.includes("-Headers @{ 'User-Agent'"), 'sync.ps1 + dsh-sync-common.ps1')
     check('AUDIT 闸门 Die 文案不再引导开启 releaseHistory（改为真实可执行的处理）',
       !/仓库总量超限[\s\S]{0,220}开启 bundle\.releaseHistory/.test(syn)
       && syn.includes('让推送前自动清史'), 'sync.ps1')

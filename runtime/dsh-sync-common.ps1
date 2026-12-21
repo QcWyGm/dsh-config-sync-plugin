@@ -2391,3 +2391,469 @@ function Write-BiliStateSyncReport($State, [string]$DshHome) {
     if ($DshHome) { Add-SyncNotice -Kind 'context-state' -Path $sid -Reason ('billion-context 压缩状态搬运失败：' + [string]$f.error) }
   }
 }
+
+# ---------- 0.4.100/0.4.102：配额满自动建新仓续推的可注入路径（跨机 / 本地 mock 实测） ----------
+# 可注入点（smoke-e2e 用环境变量指向私有文件与 mock 端口，绝不污染真实配置）：
+#   CONFIG_SYNC_SETTINGS_PATH  设置文件绝对路径，回退 <DshHome>\dsh-config-sync.json
+#   CONFIG_SYNC_API_ORIGIN     插件本地 HTTP API origin，回退 http://127.0.0.1:9074（0.4.102 起仅降级用）
+#   GITEE_API_BASE             Gitee REST base，回退 settings.giteeApiBase，再回退官方 v5（0.4.102 新增）
+#   指针文件按仓库根相对定位 <RepoRoot>\config-sync-pointer.json
+# 0.4.102：建仓/清仓由「调宿主 HTTP 路由」改为执行体侧直连 Gitee REST——
+# post-exit 是独立进程，宿主可能已退出、端口也会漂移，依赖宿主会让整条续推链路失效。
+
+function Get-ConfigSyncSettingsPath([string]$DshHome) {
+  $p = $env:CONFIG_SYNC_SETTINGS_PATH
+  if ($p -and $p.Trim()) { return $p.Trim() }
+  return (Join-Path $DshHome 'dsh-config-sync.json')
+}
+
+function Get-SyncSettingsObject([string]$DshHome) {
+  $f = Get-ConfigSyncSettingsPath $DshHome
+  if (-not (Test-Path -LiteralPath $f)) { return $null }
+  try { return (Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json) } catch { return $null }
+}
+
+function Get-ConfigSyncApiOrigin {
+  $p = $env:CONFIG_SYNC_API_ORIGIN
+  if ($p -and $p.Trim()) { return $p.Trim().TrimEnd('/') }
+  return 'http://127.0.0.1:9074'
+}
+
+function Get-SyncPointerPath([string]$RepoRoot) {
+  $name = $env:CONFIG_SYNC_POINTER_NAME
+  if (-not $name -or -not $name.Trim()) { $name = 'config-sync-pointer.json' }
+  return (Join-Path $RepoRoot $name.Trim())
+}
+
+function Read-SyncPointer([string]$RepoRoot) {
+  $f = Get-SyncPointerPath $RepoRoot
+  if (-not (Test-Path -LiteralPath $f)) { return $null }
+  try {
+    $o = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
+    $url = if ($null -ne $o.PSObject.Properties['activeRemoteUrl']) { [string]$o.activeRemoteUrl } else { '' }
+    $seq = if ($null -ne $o.PSObject.Properties['sequence']) { [int]$o.sequence } else { 0 }
+    $at  = if ($null -ne $o.PSObject.Properties['updatedAt']) { [string]$o.updatedAt } else { '' }
+    return [pscustomobject]@{ ActiveRemoteUrl = $url; Sequence = $seq; UpdatedAt = $at; Path = $f }
+  } catch { return $null }
+}
+
+function Write-SyncPointer([string]$RepoRoot, [string]$ActiveRemoteUrl, [int]$Sequence) {
+  $f = Get-SyncPointerPath $RepoRoot
+  $o = [ordered]@{
+    activeRemoteUrl = $ActiveRemoteUrl
+    sequence = $Sequence
+    updatedAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+  }
+  [IO.File]::WriteAllText($f, (($o | ConvertTo-Json -Depth 4) + "`n"), (New-Object Text.UTF8Encoding($false)))
+  return $f
+}
+
+function Get-SyncQuotaMarkerPath([string]$DshHome) { return (Join-Path $DshHome 'config-sync-quota.json') }
+
+function Write-SyncQuotaMarker([string]$DshHome, [string]$Reason) {
+  $f = Get-SyncQuotaMarkerPath $DshHome
+  $o = [ordered]@{ quotaHit = $true; at = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'); reason = [string]$Reason }
+  [IO.File]::WriteAllText($f, (($o | ConvertTo-Json -Depth 3) + "`n"), (New-Object Text.UTF8Encoding($false)))
+  return $f
+}
+
+function Clear-SyncQuotaMarker([string]$DshHome) {
+  $f = Get-SyncQuotaMarkerPath $DshHome
+  try { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } } catch { }
+}
+
+# 0.4.102 起降级为兜底路径：执行体不再调用它，建仓走本文件末尾的 Invoke-GiteeCreateRepo（直连 Gitee REST）。
+# 保留函数是因为宿主侧 POST /config-sync/create-repo 路由仍在，面板与其它调用方可能还在用。
+function Invoke-ConfigSyncCreateRepo([string]$Reason) {
+  $origin = Get-ConfigSyncApiOrigin
+  $url = $origin + '/config-sync/create-repo'
+  $body = (@{ reason = [string]$Reason } | ConvertTo-Json -Compress)
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $resp = Invoke-RestMethod -Method Post -Uri $url -Body $body -ContentType 'application/json' -TimeoutSec 90
+    return [pscustomobject]@{ Ok = [bool]$resp.ok; Data = $resp; Error = '' }
+  } catch {
+    $msg = $_.Exception.Message
+    $r = $_.Exception.Response
+    if ($null -ne $r) {
+      try {
+        $sr = New-Object IO.StreamReader($r.GetResponseStream())
+        $txt = $sr.ReadToEnd(); $sr.Dispose()
+        if ($txt) { $msg = $msg + ' ' + $txt }
+      } catch { }
+    }
+    return [pscustomobject]@{ Ok = $false; Data = $null; Error = $msg }
+  } finally {
+    $ErrorActionPreference = $eap
+  }
+}
+
+# ---------- 0.4.102：执行体直连 Gitee REST（建仓 / 清仓不再依赖宿主进程） ----------
+# 为什么不再走宿主：post-exit.ps1 是 DSH 退出之后才起来的独立进程，宿主多半已经没了，
+# 本地 API 端口（CONFIG_SYNC_API_ORIGIN，默认 9074）也会随每次启动漂移 —— 请求方和被请求方
+# 永远不会同时存在。所以建仓/清仓必须由执行体自己打 Gitee REST。
+# 语义与 index.js 的 createGiteeRepo / cleanupOldRepos / planCleanup 严格对齐：
+#   命名：<prefix>-N，N = 已有最大序号 + 1（一个都没有时从 config-2 起，config 留给首仓）
+#   排序：序号升序（无序号=0 排最前），序号相同按 created_at 升序
+#   保留：序号最大的 keepRepoCount 个（默认 2，最小 1），当前活跃仓永不删
+
+function Get-SyncSettingValue([string]$DshHome, [string]$Name) {
+  $s = Get-SyncSettingsObject $DshHome
+  if ($null -eq $s) { return $null }
+  $p = $s.PSObject.Properties[$Name]
+  if ($null -eq $p) { return $null }
+  return $p.Value
+}
+
+# Gitee REST base：环境变量 GITEE_API_BASE → settings.giteeApiBase → 官方 v5。
+# 环境变量优先是为了离线实测能指向本地 mock，不污染真实配置。
+function Get-GiteeApiBase([string]$DshHome) {
+  $envBase = $env:GITEE_API_BASE
+  if ($envBase -and $envBase.Trim()) { return $envBase.Trim().TrimEnd('/') }
+  $s = Get-SyncSettingValue $DshHome 'giteeApiBase'
+  if ($null -ne $s) {
+    $v = [string]$s
+    if ($v -and $v.Trim()) { return $v.Trim().TrimEnd('/') }
+  }
+  return 'https://gitee.com/api/v5'
+}
+
+# 只改 settings 里的 remoteUrl 一个键，其余字节原样保留。
+# 宿主已退出，没人替执行体回写 settings —— 不回写的话面板下次显示的还是老仓地址。
+# 用正则定点替换而不是 JSON 反序列化重写：settings 里还有中文和自定义字段，
+# 整体 ConvertTo-Json 一遍会把键序、缩进、未识别的字段全洗掉。
+function Set-SyncSettingsRemoteUrl([string]$DshHome, [string]$RemoteUrl) {
+  $f = Get-ConfigSyncSettingsPath $DshHome
+  if (-not (Test-Path -LiteralPath $f)) { return $false }
+  try {
+    $text = Read-TextPreserveBom $f
+    $esc = $RemoteUrl.Replace('\', '\\').Replace('"', '\"')
+    $rx = New-Object Text.RegularExpressions.Regex('"remoteUrl"\s*:\s*"(?:[^"\\]|\\.)*"')
+    if ($rx.IsMatch($text)) {
+      $eval = [Text.RegularExpressions.MatchEvaluator] { param($m) return ('"remoteUrl": "' + $esc + '"') }
+      $new = $rx.Replace($text, $eval, 1)
+    } else {
+      $o = $text | ConvertFrom-Json
+      $o | Add-Member -NotePropertyName remoteUrl -NotePropertyValue $RemoteUrl -Force
+      $new = (($o | ConvertTo-Json -Depth 8) + "`n")
+    }
+    if ($new -ne $text) { Write-TextPreserveBom $f $new }
+    return $true
+  } catch { return $false }
+}
+
+# 统一的 Gitee REST 调用：access_token 走 query（与宿主侧一致），429 按 800*2^n 退避重试。
+# PS 5.1 的 .NET 默认可能只开 TLS1.0，Gitee 会直接断连 —— 这里补上 TLS1.2 再发请求。
+# 注意：PS 5.1 不允许用 -Headers 设 User-Agent（会抛「必须用相应属性」），只能走 -UserAgent。
+function Invoke-GiteeRest {
+  param(
+    [Parameter(Mandatory = $true)][string]$Base,
+    [Parameter(Mandatory = $true)][string]$Token,
+    [Parameter(Mandatory = $true)][string]$Method,
+    [Parameter(Mandatory = $true)][string]$PathAndQuery,
+    [string]$FormBody = '',
+    [int]$MaxAttempts = 4
+  )
+  $sep = '?'
+  if ($PathAndQuery.Contains('?')) { $sep = '&' }
+  $url = $Base + $PathAndQuery + $sep + 'access_token=' + [Uri]::EscapeDataString($Token)
+  try {
+    $proto = [Net.ServicePointManager]::SecurityProtocol
+    if (-not ($proto -band [Net.SecurityProtocolType]::Tls12)) {
+      [Net.ServicePointManager]::SecurityProtocol = $proto -bor [Net.SecurityProtocolType]::Tls12
+    }
+  } catch { }
+  $eap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+      $req = @{
+        Uri         = $url
+        Method      = $Method
+        Headers     = @{ Accept = 'application/json' }
+        UserAgent   = 'dsh-config-sync-plugin'
+        TimeoutSec  = 60
+        UseBasicParsing = $true
+      }
+      if ($FormBody) {
+        $req['Body'] = $FormBody
+        $req['ContentType'] = 'application/x-www-form-urlencoded; charset=utf-8'
+      }
+      try {
+        $resp = Invoke-WebRequest @req
+        $txt = [string]$resp.Content
+        $json = $null
+        try { if ($txt) { $json = $txt | ConvertFrom-Json } } catch { }
+        return [pscustomobject]@{ Ok = $true; Status = [int]$resp.StatusCode; Json = $json; Text = $txt; Error = '' }
+      } catch {
+        $msg = $_.Exception.Message
+        $status = 0
+        $body = ''
+        $r = $_.Exception.Response
+        if ($null -ne $r) {
+          try { $status = [int]$r.StatusCode } catch { }
+          try {
+            $sr = New-Object IO.StreamReader($r.GetResponseStream())
+            $body = $sr.ReadToEnd(); $sr.Dispose()
+          } catch { }
+        }
+        if ($body) { $msg = $msg + ' ' + $body }
+        if ($status -eq 429 -and $attempt -lt $MaxAttempts) {
+          Start-Sleep -Milliseconds ([int](800 * [Math]::Pow(2, $attempt - 1)))
+          continue
+        }
+        $json = $null
+        try { if ($body) { $json = $body | ConvertFrom-Json } } catch { }
+        return [pscustomobject]@{ Ok = $false; Status = $status; Json = $json; Text = $body; Error = $msg }
+      }
+    }
+    return [pscustomobject]@{ Ok = $false; Status = 0; Json = $null; Text = ''; Error = 'Gitee 请求重试次数用尽' }
+  } finally {
+    $ErrorActionPreference = $eap
+  }
+}
+
+function Get-GiteeRepoList([string]$Base, [string]$Token) {
+  $r = Invoke-GiteeRest -Base $Base -Token $Token -Method 'GET' -PathAndQuery '/user/repos?per_page=100&page=1'
+  if (-not $r.Ok) {
+    return [pscustomobject]@{
+      Ok    = $false
+      Repos = @()
+      Error = ('列 Gitee 仓库失败（{0}）：{1}' -f $r.Status, ([string]$r.Error).Trim())
+    }
+  }
+  $repos = @()
+  if ($null -ne $r.Json) { $repos = @($r.Json) }
+  return [pscustomobject]@{ Ok = $true; Repos = $repos; Error = '' }
+}
+
+# 仓库名 → 序号。不匹配前缀返回 -1（表示「不是我们的仓，忽略」）；
+# 无后缀（如 config）返回 0，与宿主侧 repoSequenceOf 一致。
+function Get-GiteeRepoSequence([string]$Name, [string]$Prefix) {
+  if (-not $Name -or -not $Prefix) { return -1 }
+  $rx = '^' + [regex]::Escape($Prefix) + '(?:-(\d+))?$'
+  $m = [regex]::Match($Name, $rx, 'IgnoreCase')
+  if (-not $m.Success) { return -1 }
+  if ($m.Groups[1].Success) { return [int]$m.Groups[1].Value }
+  return 0
+}
+
+function Get-GiteeNextRepoName($Repos, [string]$Prefix) {
+  $max = 1
+  foreach ($r in @($Repos)) {
+    $n = [string]$r.name
+    if (-not $n) { continue }
+    $rx = '^' + [regex]::Escape($Prefix) + '-(\d+)$'
+    $m = [regex]::Match($n, $rx, 'IgnoreCase')
+    if ($m.Success) {
+      $v = [int]$m.Groups[1].Value
+      if ($v -gt $max) { $max = $v }
+    }
+  }
+  return ($Prefix + '-' + ($max + 1))
+}
+
+function Test-GiteeRepoActive($Repo, [string]$ActiveRemoteUrl) {
+  if (-not $ActiveRemoteUrl) { return $false }
+  $name = [string]$Repo.name
+  if (-not $name) { return $false }
+  if ($ActiveRemoteUrl -like ('*/' + $name + '.git')) { return $true }
+  if ($ActiveRemoteUrl -like (':' + $name + '.git')) { return $true }
+  if ($ActiveRemoteUrl -like ('*/' + $name)) { return $true }
+  return $false
+}
+
+# 新仓的 origin 用 https 还是 ssh，跟本机现有 origin 保持一致：
+# 老仓是 https（凭据走 credential manager）就继续 https，别突然换成 ssh 把推送打断。
+function Get-GiteeRepoRemoteUrl($Repo, [string]$CurrentOrigin) {
+  $ssh = [string]$Repo.ssh_url
+  $https = ''
+  $full = [string]$Repo.full_name
+  if ($full) {
+    $https = 'https://gitee.com/' + $full + '.git'
+  } elseif ($Repo.html_url) {
+    $https = [string]$Repo.html_url
+    if (-not $https.EndsWith('.git')) { $https = $https + '.git' }
+  }
+  if ($CurrentOrigin -and $CurrentOrigin.Trim() -match '^git@') {
+    if ($ssh) { return $ssh }
+  }
+  if ($https) { return $https }
+  if ($ssh) { return $ssh }
+  return [string]$Repo.url
+}
+
+# 建仓：列仓 → 算下一个名字 → POST /user/repos → 写指针 → 回写 settings.remoteUrl → 清 quota marker。
+# 切 origin 与推快照留给 sync.ps1（它手上有 $git 和 $branch），这里只保证「云端有仓、本地指向它」。
+# 返回结构与 Invoke-ConfigSyncCreateRepo 同形（Ok/Data.activeRemoteUrl/Data.sequence/Error），
+# 两个调用点因此可以原地替换，不用改判断逻辑。
+function Invoke-GiteeCreateRepo {
+  param(
+    [string]$DshHome,
+    [string]$Reason = 'quota',
+    [string]$RepoRoot = '',
+    [string]$CurrentOrigin = ''
+  )
+  $settings = Get-SyncSettingsObject $DshHome
+  if ($null -eq $settings) {
+    return [pscustomobject]@{ Ok = $false; Data = $null; Error = ('读不到设置文件：' + (Get-ConfigSyncSettingsPath $DshHome)) }
+  }
+  $token = ''
+  $p = $settings.PSObject.Properties['giteeCreateToken']
+  if ($null -ne $p) { $token = ([string]$p.Value).Trim() }
+  if (-not $token) {
+    return [pscustomobject]@{ Ok = $false; Data = $null; Error = '没有配置 Gitee 建仓令牌（giteeCreateToken）' }
+  }
+  $prefix = 'config'
+  $p = $settings.PSObject.Properties['repoNamePrefix']
+  if ($null -ne $p) {
+    $v = ([string]$p.Value).Trim()
+    if ($v) { $prefix = $v }
+  }
+  $base = Get-GiteeApiBase $DshHome
+  $list = Get-GiteeRepoList $base $token
+  if (-not $list.Ok) {
+    return [pscustomobject]@{ Ok = $false; Data = $null; Error = $list.Error }
+  }
+  $name = Get-GiteeNextRepoName $list.Repos $prefix
+  $form = 'name=' + [Uri]::EscapeDataString($name) + '&private=true&auto_init=false'
+  $cr = Invoke-GiteeRest -Base $base -Token $token -Method 'POST' -PathAndQuery '/user/repos' -FormBody $form
+  if (-not $cr.Ok) {
+    return [pscustomobject]@{
+      Ok    = $false
+      Data  = $null
+      Error = ('Gitee 建仓失败（{0}）：{1}' -f $cr.Status, ([string]$cr.Error).Trim())
+    }
+  }
+  $created = $cr.Json
+  $remoteUrl = Get-GiteeRepoRemoteUrl $created $CurrentOrigin
+  $seq = Get-GiteeRepoSequence $name $prefix
+  if ($seq -lt 0) { $seq = 2 }
+  # 指针 + settings 必须在这里落，因为宿主已经退出、没人会替我们补这一步。
+  if ($RepoRoot) {
+    try { Write-SyncPointer $RepoRoot $remoteUrl $seq | Out-Null } catch { }
+  }
+  try { Set-SyncSettingsRemoteUrl $DshHome $remoteUrl | Out-Null } catch { }
+  Clear-SyncQuotaMarker $DshHome
+  # 建仓后顺带清旧仓（用户规格：超过保留数就删最早的那个）。
+  # 清理失败只记录，不能让已经建好的新仓白建。
+  $cleanup = $null
+  $autoCleanup = $false
+  $p = $settings.PSObject.Properties['autoCleanupOldRepos']
+  if ($null -ne $p) { $autoCleanup = [bool]$p.Value }
+  if ($autoCleanup) {
+    try {
+      # 注意：$list.Repos 是**建仓前**的快照，里面没有刚建的这个仓。
+      # 直接拿它算「保留最新 N 个」会把新仓漏掉，导致一个都删不掉（实测 config/config-2 都被留）。
+      # 把刚建好的仓并进去再算，顺序仍按 序号,created_at 排。
+      $reposForCleanup = @(@($list.Repos) + @($created))
+      $cleanup = Invoke-GiteeCleanupOldRepos -DshHome $DshHome -ActiveRemoteUrl $remoteUrl -Repos $reposForCleanup
+    } catch {
+      $cleanup = [pscustomobject]@{ Ok = $false; KeptNames = @(); RemovedNames = @(); Errors = @($_.Exception.Message) }
+    }
+  }
+  $data = [pscustomobject]@{
+    name            = $name
+    sequence        = $seq
+    activeRemoteUrl = $remoteUrl
+    apiBase         = $base
+    reason          = $Reason
+    cleanup         = $cleanup
+  }
+  return [pscustomobject]@{ Ok = $true; Data = $data; Error = '' }
+}
+
+# 清旧仓：列仓 → 按序号排序 → 保留最大 N 个（活跃仓强制保留）→ DELETE 其余。
+# -Repos 可复用调用方刚列过的结果，省一次 GET；-DryRun 只算不删（排查用）。
+function Invoke-GiteeCleanupOldRepos {
+  param(
+    [string]$DshHome,
+    [string]$ActiveRemoteUrl = '',
+    $Repos = $null,
+    [switch]$DryRun
+  )
+  $settings = Get-SyncSettingsObject $DshHome
+  if ($null -eq $settings) {
+    return [pscustomobject]@{ Ok = $false; KeptNames = @(); RemovedNames = @(); Errors = @('读不到设置文件，无法清理旧仓库') }
+  }
+  $token = ''
+  $p = $settings.PSObject.Properties['giteeCreateToken']
+  if ($null -ne $p) { $token = ([string]$p.Value).Trim() }
+  if (-not $token) {
+    return [pscustomobject]@{ Ok = $false; KeptNames = @(); RemovedNames = @(); Errors = @('没有配置 Gitee 建仓令牌（giteeCreateToken）') }
+  }
+  $prefix = 'config'
+  $p = $settings.PSObject.Properties['repoNamePrefix']
+  if ($null -ne $p) {
+    $v = ([string]$p.Value).Trim()
+    if ($v) { $prefix = $v }
+  }
+  $keepCount = 2
+  $p = $settings.PSObject.Properties['keepRepoCount']
+  if ($null -ne $p) {
+    $n = 0
+    if ([int]::TryParse(([string]$p.Value).Trim(), [ref]$n)) { $keepCount = $n }
+  }
+  if ($keepCount -lt 1) { $keepCount = 1 }
+  if (-not $ActiveRemoteUrl) { $ActiveRemoteUrl = [string]$settings.remoteUrl }
+  $base = Get-GiteeApiBase $DshHome
+  if ($null -eq $Repos) {
+    $list = Get-GiteeRepoList $base $token
+    if (-not $list.Ok) {
+      return [pscustomobject]@{ Ok = $false; KeptNames = @(); RemovedNames = @(); Errors = @($list.Error) }
+    }
+    $Repos = $list.Repos
+  }
+  $matched = @()
+  foreach ($r in @($Repos)) {
+    $seq = Get-GiteeRepoSequence ([string]$r.name) $prefix
+    if ($seq -lt 0) { continue }
+    $matched += [pscustomobject]@{ Repo = $r; Seq = $seq; CreatedAt = [string]$r.created_at }
+  }
+  $sorted = @($matched | Sort-Object -Property Seq, CreatedAt)
+  $cut = $sorted.Count - $keepCount
+  if ($cut -lt 0) { $cut = 0 }
+  $kept = @()
+  if ($sorted.Count -gt 0 -and $cut -lt $sorted.Count) { $kept = @($sorted[$cut..($sorted.Count - 1)]) }
+  $cand = @()
+  if ($cut -gt 0) { $cand = @($sorted[0..($cut - 1)]) }
+  $remove = @($cand | Where-Object { -not (Test-GiteeRepoActive $_.Repo $ActiveRemoteUrl) })
+  $keptNames = @($kept | ForEach-Object { [string]$_.Repo.name })
+  $removedNames = @()
+  $errors = @()
+  if ($DryRun) {
+    return [pscustomobject]@{
+      Ok           = $true
+      DryRun       = $true
+      KeptNames    = $keptNames
+      RemovedNames = @($remove | ForEach-Object { [string]$_.Repo.name })
+      Errors       = @()
+    }
+  }
+  foreach ($x in $remove) {
+    $repoObj = $x.Repo
+    $name = [string]$repoObj.name
+    $full = [string]$repoObj.full_name
+    $owner = ''
+    if ($full -and $full.Contains('/')) { $owner = $full.Split('/')[0] }
+    if (-not $owner) {
+      $errors += ('仓库 {0} 缺 full_name，无法删除' -f $name)
+      continue
+    }
+    $path = '/repos/' + [Uri]::EscapeDataString($owner) + '/' + [Uri]::EscapeDataString($name)
+    $del = Invoke-GiteeRest -Base $base -Token $token -Method 'DELETE' -PathAndQuery $path
+    if ($del.Ok) {
+      $removedNames += $name
+    } else {
+      $errors += ('删除仓库 {0} 失败（{1}）：{2}' -f $name, $del.Status, ([string]$del.Error).Trim())
+    }
+  }
+  return [pscustomobject]@{
+    Ok           = ($errors.Count -eq 0)
+    DryRun       = $false
+    KeptNames    = $keptNames
+    RemovedNames = $removedNames
+    Errors       = $errors
+  }
+}
