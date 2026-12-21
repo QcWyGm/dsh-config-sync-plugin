@@ -6,5 +6,8 @@
   "notesEn": "0.4.100/0.4.101/0.4.102 combined: auto-create a fresh cloud repo and continue pushing when quota is full (off by default, autoCreateRepoOnQuota); after creation, auto-clean the oldest repos while keeping the latest N and never deleting the active one (autoCleanupOldRepos/keepRepoCount). 0.4.102 moves repo creation/cleanup from \"calling the host HTTP route\" to the exit-script side talking directly to Gitee REST — during post-exit the host is already gone and its port drifts, so the old requester and responder never coexist; the new path has zero dependency on the host process or port 9074. Includes 429 backoff, https/ssh scheme following the old repo, settings.remoteUrl write-back, pointer file and quota marker handling, plus offline mock tests and selftest assertions.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 735288,
-  "sha256": "887adaf0f860d1f72dfbb5f1bf1ad8e6d41cb9d2121061bf8301ea38364561bf"
+  "sha256": "887adaf0f860d1f72dfbb5f1bf1ad8e6d41cb9d2121061bf8301ea38364561bf",
+  "npmSha256": "bc3330a411188794fb8c9f4430f0d7f847092045898d27945f74a6d6690d1e11",
+  "npmBytes": 739181,
+  "npmShasum": "a1b50429d2fc24de6295223b9f1a4f26f6d9ff8f"
 }
