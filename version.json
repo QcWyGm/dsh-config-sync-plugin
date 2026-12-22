@@ -1,15 +1,12 @@
 {
-  "version": "0.4.103",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.103/dsh-config-sync-plugin-0.4.103.tgz",
+  "version": "0.4.104",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.104/dsh-config-sync-plugin-0.4.104.tgz",
   "releasedAt": "2026-12-22",
   "prerelease": true,
-  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.103：面板顶部标题旁与眉标处新增醒目「测试版 BETA」徽章（读本地 package.json 的 prerelease 标记，经 status 透出）；修复「本机一致检查一直显示未检测」——本机仓库只有 origin remote、无 upstream 跟踪分支时，rev-list HEAD...@{upstream} 失败导致 behind=null、面板误判 idle，现 fallback 到 origin/<branch>。含 selftest 契约断言。",
-  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.103: the panel now shows a prominent \"BETA\" badge next to the title and in the eyebrow (reads the local package.json prerelease flag, exposed via status); fixes \"local consistency check stuck on Unchecked\" — when the local repo has only an origin remote and no upstream tracking branch, rev-list HEAD...@{upstream} fails, behind=null and the panel mislabels it idle; now falls back to origin/<branch>. Includes a selftest contract assertion.",
+  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.104：P3 修复 Bili 派生会话孤儿告警分类失配——判据按 scriptRoot 的父目录对齐 Bili 派生会话目录，未匹配的派生会话不再误报，09:41 真机日志 494 条误报降到 7 条；P2 修复推送两段静默（建仓快照与清史阶段改为逐阶段进度日志 + Stopwatch 耗时），`gc --aggressive` 降级为 `gc --prune=now`（1GB+ 仓库实测 24 分钟，orphan 单根收益极小）；仓库总量闸门改为非首推只量 `origin/<branch>..HEAD` 增量 + 暂存文件体积、首推才量 HEAD 全树，避免大仓库误判超限反复重建 orphan 仓。",
+  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.104: P3 fixes Bili-derived-session orphan warning misclassification — the classifier now resolves derived-session directories relative to the parent of scriptRoot, so unmatched derived sessions are no longer reported as missing (494 false alarms in the 09:41 live log dropped to 7). P2 fixes the two silent stretches during push (repo creation snapshot and history cleanup now emit per-step progress with Stopwatch timings), downgrades `gc --aggressive` to `gc --prune=now` (24 minutes on a 1GB+ repo with negligible single-root orphan benefit), and changes the repo-size gate to measure only `origin/<branch>..HEAD` delta plus staged bytes on non-first pushes (HEAD tree only on first push), preventing false quota failures and repeated orphan-repo rebuilds.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 736554,
-  "sha256": "9e4b1a8ac602c41d75b01d9b3e7e9cfd548fb8351dda06606c11b1e41241068e",
-  "npmSha256": "e0f04ee991c7b5143ddf952e479fb4be8a93947af9a1261fb758a468c6c5e6f2",
-  "npmBytes": 740539,
-  "npmShasum": "f0adac67c3e0a22942539af3c945d82394a6bd74",
-  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.4.103.tgz"
+  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.4.104.tgz",
+  "tgzBytes": 740748,
+  "sha256": "7ebc0e127de16a61d570f717280ef77b9c190005059ebe6ab5e750ff08f887f6"
 }

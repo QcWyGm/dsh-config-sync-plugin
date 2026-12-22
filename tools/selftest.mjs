@@ -1748,7 +1748,19 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
   check('C3 common 真 missing 仍逐条 Warn',
     commonSrcC.includes('仓库里没有这个会话的压缩记录'))
   check('C3 common 未接管不发 context-state 通知',
-    /未接管[\s\S]{0,600}?foreach \(\$m in @\(\$State\.Missing\)\)/.test(commonSrcC))
+    /未接管[\s\S]{0,900}?foreach \(\$m in \$realMissing\)/.test(commonSrcC))
+  // --- C3b：494 条假告警分类失配（老版 bili-state.mjs 被仓库副本选中） ---
+  check('C3b 工具解析优先插件自带 tools 副本',
+    commonSrcC.includes('(Join-Path (Split-Path -Parent $scriptRoot) \'tools\')')
+    && commonSrcC.includes('$Bases += (Join-Path (Split-Path -Parent $here) \'tools\')'.replace('$Bases', '$bases')))
+  check('C3b 派生短会话判据与 bili-state.mjs 分组一致',
+    /function Test-BiliDerivedSessionId[\s\S]{0,220}?\.StartsWith\('mnemon-'\)/.test(commonSrcC))
+  check('C3b Missing 分支按判据过滤且只 Warn 真主会话',
+    commonSrcC.includes('$derivedMissing = @($rawMissing | Where-Object')
+    && commonSrcC.includes('$realMissing = @($rawMissing | Where-Object')
+    && commonSrcC.includes('foreach ($m in $realMissing)'))
+  check('C3b 派生短会话走聚合 Say 不逐条告警',
+    commonSrcC.includes('个派生短会话无压缩记录（本机 billion-context 从未接管，属正常，无需同步）'))
 
   // --- R1：0.4.87 同步后重启总开关 restart.master + 分场景独立配置 ---
   {
@@ -1861,6 +1873,20 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       && syn.indexOf('$gateCr = Invoke-GiteeCreateRepo') < syn.indexOf('$gateCleanupWanted')
       && syn.includes('仓库总量超限，已自动建新仓并推送快照')
       && syn.includes('下面退回清史兜底'), 'sync.ps1')
+    // 0.4.104：P2 三处硬契约——快照逐阶段进度、gc 降级、总量闸门按 push 增量计体积。
+    check('AUDIT 0.4.104 建仓快照逐阶段进度 + Stopwatch 耗时',
+      syn.includes('function Invoke-PushHeadToNewRepo')
+      && syn.includes('$stepSw = [Diagnostics.Stopwatch]::StartNew()')
+      && syn.includes('[快照 1/7]') && syn.includes('[快照 7/7]')
+      && (syn.match(/\[快照 \d\/7\] 完成/g) || []).length >= 7, 'sync.ps1')
+    check('AUDIT 0.4.104 gc --aggressive 降级 gc --prune=now',
+      syn.includes("$gcArg = 'gc --prune=now'")
+      && !syn.includes("Invoke-GitCapture 'gc --aggressive'"), 'sync.ps1')
+    check('AUDIT 0.4.104 总量闸门非首推只量增量',
+      syn.includes('function Get-PendingPushBytes')
+      && syn.includes("$remoteRef + '..HEAD'")
+      && syn.includes('$repoBytes = [long](Get-PendingPushBytes')
+      && syn.includes('diff --cached --name-only'), 'sync.ps1')
     // 0.4.102：两处建仓调用都必须是直连，且 common 里确有 Gitee REST 实现（防止回退成宿主路由）。
     check('AUDIT 建仓/清仓直连 Gitee REST（不再依赖宿主进程与 9074 端口）',
       (syn.match(/Invoke-GiteeCreateRepo -DshHome \$DshHome -Reason 'quota'/g) || []).length >= 2

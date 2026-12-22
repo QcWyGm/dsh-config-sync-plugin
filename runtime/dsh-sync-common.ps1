@@ -2258,6 +2258,7 @@ function Get-BiliStateToolPath([string]$scriptRoot, [string]$repoRoot) {
   if ($scriptRoot) {
     $bases += (Join-Path $scriptRoot 'tools')
     if ((Split-Path -Leaf $scriptRoot) -ne 'runtime') { $bases += (Join-Path $scriptRoot 'runtime\tools') }
+    else { $bases += (Join-Path (Split-Path -Parent $scriptRoot) 'tools') }
   }
   if ($repoRoot) {
     $bases += (Join-Path $repoRoot 'tools')
@@ -2266,7 +2267,10 @@ function Get-BiliStateToolPath([string]$scriptRoot, [string]$repoRoot) {
   if ($MyInvocation.MyCommand.Path) {
     $here = Split-Path -Parent $MyInvocation.MyCommand.Path
     $bases += (Join-Path $here 'tools')
+    $bases += (Join-Path (Split-Path -Parent $here) 'tools')
   }
+  # 插件自带 tools\bili-state.mjs 必须先于仓库副本：G:\dsh-config\tools 里可能留着旧版
+  # （没有 unmanaged 分类，把派生短会话全塞进 missing），选错执行体会刷出几百条假告警。
   foreach ($b in $bases) {
     if (-not $b) { continue }
     $p = Join-Path $b 'bili-state.mjs'
@@ -2338,6 +2342,12 @@ function Invoke-BiliStateSync {
   }
 }
 
+# 派生短会话（mnemon-task / mnemon-review / mnemon-review-owner / mnemon-run 等）从来没进过
+# bili 压缩管线，无压缩记录是正常态；与 bili-state.mjs 的 mnemon-* 分组口径保持一致。
+function Test-BiliDerivedSessionId([string]$SessionId) {
+  return ([string]$SessionId).StartsWith('mnemon-')
+}
+
 # 把压缩状态搬运结果变成用户能看懂的提示；导入失败一律进 context-state 通知。
 function Write-BiliStateSyncReport($State, [string]$DshHome) {
   if (-not $State) { return }
@@ -2379,7 +2389,25 @@ function Write-BiliStateSyncReport($State, [string]$DshHome) {
     }) -join '；'
     Say ('  {0} 个会话本机 billion-context 从未接管（派生短会话，无压缩记录属正常，无需同步）：{1}' -f $unmanagedTotal, $detail)
   }
-  foreach ($m in @($State.Missing)) {
+  # 老版 bili-state.mjs（仓库副本）会把派生短会话也塞进 Missing；报告侧按同一判据再兜一道，
+  # 它们归到上面这类聚合说明，只有 session-* 主会话才逐条告警、写 context-state 通知。
+  $rawMissing = @($State.Missing)
+  $derivedMissing = @($rawMissing | Where-Object { $_ -and (Test-BiliDerivedSessionId ([string]$_)) })
+  $realMissing = @($rawMissing | Where-Object { $_ -and -not (Test-BiliDerivedSessionId ([string]$_)) })
+  if ($derivedMissing.Count -gt 0) {
+    $groups = @{}
+    foreach ($sid in $derivedMissing) {
+      $key = if ([string]$sid -match '^mnemon-([a-z0-9]+)') { $matches[1] } else { 'other' }
+      if (-not $groups.ContainsKey($key)) { $groups[$key] = [ordered]@{ count = 0; samples = @() } }
+      $groups[$key].count++
+      if (@($groups[$key].samples).Count -lt 3) { $groups[$key].samples += [string]$sid }
+    }
+    $detail = ((@($groups.Keys) | Sort-Object | ForEach-Object {
+      '{0} {1} 个（如 {2}）' -f $_, [int]$groups[$_].count, ((@($groups[$_].samples) | ForEach-Object { [string]$_ }) -join '、')
+    }) -join '；')
+    Say ('  {0} 个派生短会话无压缩记录（本机 billion-context 从未接管，属正常，无需同步）：{1}' -f $derivedMissing.Count, $detail)
+  }
+  foreach ($m in $realMissing) {
     Warn ('  仓库里没有这个会话的压缩记录：{0}（B 机继续该会话可能报上下文超长）' -f [string]$m)
     if ($DshHome -and $State.Mode -eq 'import') {
       Add-SyncNotice -Kind 'context-state' -Path ([string]$m) -Reason '会话压缩状态没同步过来：本机继续该会话可能报上下文超长。在主力机重推一次（抓取会带上压缩状态），或在本机设置 BILLION_CONTEXT_PLUGIN=0 让 DSH 原生压缩兜底。'

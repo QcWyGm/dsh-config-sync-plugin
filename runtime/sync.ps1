@@ -251,20 +251,64 @@ function Invoke-PushHeadToNewRepo([string]$BranchName) {
   $b = $BranchName
   if (-not $b -or $b -eq 'HEAD') { $b = 'main' }
   $tmpBranch = 'dsh-newrepo-' + (Get-Date -Format 'yyyyMMddHHmmss')
+  # 0.4.104：这函数在 1GB+ 仓库上曾整段静默 24 分钟（日志 L8311→L8312），运维误以为卡死。
+  # 每步补 Say + 阶段耗时；体积只在关键节点量一次（ls-tree 在 5 万文件约 20s，不能每步都量）。
+  $stepSw = [Diagnostics.Stopwatch]::StartNew()
   try {
+    Say "  [快照 1/7] 建立 orphan 分支 $tmpBranch ..."
     $c1 = Invoke-GitCapture ('checkout --orphan ' + $tmpBranch)
+    $stepSw.Stop()
     if ($c1.Code -ne 0) { Warn ('建 orphan 分支失败：' + $c1.Text.Trim()); return $false }
+    Say ("  [快照 1/7] 完成（{0:N1}s）" -f $stepSw.Elapsed.TotalSeconds)
+
+    Say "  [快照 2/7] 重写排除名单 + 暂存当前文件树（git add -A）..."
+    $stepSw.Restart()
     Write-SyncGitExclude $DshHome $RepoRoot
     $c2 = Invoke-GitCapture 'add -A'
+    $stepSw.Stop()
     if ($c2.Code -ne 0) { Warn ('暂存快照失败：' + $c2.Text.Trim()); return $false }
+    $stagedCount = @((Read-GitLines 'diff --cached --name-only').Lines).Count
+    Say ("  [快照 2/7] 完成：暂存 {0} 个文件（{1:N1}s）" -f $stagedCount, $stepSw.Elapsed.TotalSeconds)
+
+    Say "  [快照 3/7] 生成单根提交..."
+    $stepSw.Restart()
     $c3 = Invoke-GitCapture 'commit -m "chore: snapshot to new repo after quota exceeded"'
+    $stepSw.Stop()
     if ($c3.Code -ne 0) { Warn ('提交快照失败：' + $c3.Text.Trim()); return $false }
+    Say ("  [快照 3/7] 完成（{0:N1}s）" -f $stepSw.Elapsed.TotalSeconds)
+
+    Say "  [快照 4/7] 重置分支名为 $b ..."
+    $stepSw.Restart()
     $c4 = Invoke-GitCapture ('branch -M ' + $b)
+    $stepSw.Stop()
     if ($c4.Code -ne 0) { Warn ('重置分支名失败：' + $c4.Text.Trim()); return $false }
+    Say ("  [快照 4/7] 完成（{0:N1}s）" -f $stepSw.Elapsed.TotalSeconds)
+
+    Say "  [快照 5/7] 清理 reflog..."
+    $stepSw.Restart()
     $null = Invoke-GitCapture 'reflog expire --expire=now --all'
-    $null = Invoke-GitCapture 'gc --aggressive --prune=now'
+    $stepSw.Stop()
+    Say ("  [快照 5/7] 完成（{0:N1}s）" -f $stepSw.Elapsed.TotalSeconds)
+
+    # 0.4.104：gc --aggressive 在 1GB+ 仓库实测 24 分钟，且对 orphan 单根快照收益极小
+    #（只有 1 个提交、无 delta 链可优化）。无条件降级为普通 gc，打耗时；确实要极致压缩时
+    # 由运维手动 git gc --aggressive，不占同步关键路径。
+    $gcArg = 'gc --prune=now'
+    Say ("  [快照 6/7] 压缩对象（{0}）..." -f $gcArg)
+    $stepSw.Restart()
+    $null = Invoke-GitCapture $gcArg
+    $stepSw.Stop()
+    Say ("  [快照 6/7] 完成（{0:N1}s）" -f $stepSw.Elapsed.TotalSeconds)
+    $co = Invoke-GitCapture 'count-objects -vH'
+    $sp = @($co.Text -split "`n" | Where-Object { $_ -match 'size-pack' })
+    if ($sp.Count -gt 0) { Say ('    本地 ' + $sp[0].Trim()) }
+
+    Say "  [快照 7/7] 强制推送 $b 到新仓 ..."
+    $stepSw.Restart()
     $c5 = Invoke-GitCapture ('push --force origin ' + $b)
+    $stepSw.Stop()
     if ($c5.Code -ne 0) { Warn ('推送快照到新仓失败：' + $c5.Text.Trim()); return $false }
+    Say ("  [快照 7/7] 完成（{0:N1}s）" -f $stepSw.Elapsed.TotalSeconds)
   } catch {
     Warn ('快照续推出错：' + $_.Exception.Message + '。本地可能已切到 orphan 分支，请用 git 检查后重试。')
     return $false
@@ -361,6 +405,39 @@ function Read-GitLines([string]$ArgLine) {
     Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
   }
   return [pscustomobject]@{ Lines = $lines; Code = $code }
+}
+
+# 0.4.104（delta）：算「本次真正要推给云端的对象体积」，替代旧的全目录字节口径。
+# 非首次推送（远端已有该分支历史）：只算 origin/<branch>..HEAD 的已提交增量；本轮已 git add
+#   尚未 commit 的改动按工作区体积补上。git push 本就只传这些对象，它才是仓库总量闸门该衡量的量。
+# 首次推送（无上游 / 远端无该分支）：退化为 HEAD 全树对象，口径与旧版一致。
+# 旧口径量的是本地含 .git 全目录字节（实测 4488MB = .git 1018MB + 工作区副本 3469MB），
+# 与 push 真正传输的对象无关，导致每轮必判超限、每轮 orphan 全量重建新仓（序号 2→3→4）。
+function Get-PendingPushBytes([string]$Branch) {
+  $b = $Branch
+  if (-not $b -or $b -eq 'HEAD') { $b = 'main' }
+  $remoteRef = 'origin/' + $b
+  $rh = Get-GitText ('rev-parse --verify --quiet ' + $remoteRef)
+  $range = if ($rh.Code -eq 0 -and $rh.Text.Trim()) { $remoteRef + '..HEAD' } else { 'HEAD' }
+  $sum = [long]0
+  # 经 cmd 转发避免 EAP=Stop 下 git stderr 被包成 NativeCommandError；rev-list 的对象喂给 cat-file 求和。
+  $cmd = '"' + $git + '" -C "' + $RepoRoot + '" rev-list --objects --no-object-names ' + $range +
+         ' 2>nul | "' + $git + '" -C "' + $RepoRoot + '" cat-file --batch-check="%(objectsize)" 2>nul'
+  try {
+    foreach ($r in @(& "$env:ComSpec" /c $cmd)) {
+      if ($r -match '^\s*(\d+)\s*$') { $sum += [long]$Matches[1] }
+    }
+  } catch { }
+  # 本轮已暂存、尚未 commit 的改动按工作区体积补上（首推/续推都适用，偏保守不会漏算）
+  try {
+    foreach ($rel in @((Read-GitLines 'diff --cached --name-only').Lines)) {
+      $full = Join-Path $RepoRoot $rel
+      if (Test-Path -LiteralPath $full -PathType Leaf) {
+        try { $sum += [long]([IO.FileInfo]::new($full)).Length } catch { }
+      }
+    }
+  } catch { }
+  return $sum
 }
 
 # 取云端某版本文件的内容（文本）；取不到返回 $null
@@ -1051,11 +1128,18 @@ if ($Action -eq 'push') {
   Write-SyncGitExclude $DshHome $RepoRoot
   # 0.4.19：与 push 同款 cmd 转发。本脚本 ErrorActionPreference=Stop，git add 偶尔往 stderr 写
   # advice/告警时会被包成 NativeCommandError 直接中断——且发生在 add 之后 commit 之前，索引留半截。
+  # 0.4.104：git add -A 在 1GB+ / 上万文件仓库曾是静默段（日志 L8309→L8310 的 13 分钟），
+  # 补阶段计时，退出码仍原样检查；不再完全无声。
+  $addSw = [Diagnostics.Stopwatch]::StartNew()
+  Say "  正在暂存工作区改动（git add -A，大仓库可能耗时数分钟）..."
   & "$env:ComSpec" /c ('"' + $git + '" -C "' + $RepoRoot + '" add -A 2>&1') | Out-Null
+  $addSw.Stop()
   if ($LASTEXITCODE -ne 0) { Die ("git add -A 失败（退出码 {0}）：索引/文件系统可能异常（如 .git/index.lock）。" -f $LASTEXITCODE) }
+  Say ("  git add -A 完成（{0:N1}s）" -f $addSw.Elapsed.TotalSeconds)
   # 走 Read-GitLines：中文目录名若被 quotepath 转义成 "…\347\240\264…"，连引号一起拿进
   # Test-Path -LiteralPath 就是「路径中具有非法字符」，整次同步会在这里挂掉
   $pending = @((Read-GitLines 'diff --cached --name-only').Lines)
+  Say ("  暂存区共 {0} 个待提交文件" -f $pending.Count)
 
   # ---------- 单文件上限预检（提交前） ----------
   # capture 已在源头挡掉 workspace 里 >100MB 的资料，但仓库目录里仍可能有别处来的大文件
@@ -1066,23 +1150,19 @@ if ($Action -eq 'push') {
   $pushWarnLimit = 50MB
   # ---------- 仓库总量闸门（bundle.repoCapMB，默认 950MB） ----------
   # 单文件上限挡「单个大文件」；Gitee 免费仓库 1GB 配额挡的是仓库总体积，两者是不同闸门。
-  # 0.4.89 接入 bundle.repoCapMB：提交前量一次仓库总字节（含 .git 历史），超限直接阻断
-  # 推送并提示清理旧包/清史，省得白推一次被远端拒收。口径与 dsh-bundle.ps1 Get-BundleRepoBytes 一致。
+  # 0.4.89 接入 bundle.repoCapMB；0.4.104 口径修正：旧版量「本地含 .git 全目录字节」，
+  # 其中绝大部分是本地工作副本与 .git 历史，根本不随本次 push 上传——每轮必超限、每轮 orphan
+  # 全量重建新仓（序号 2→3→4 无限增长）。改为量「本次真正要推的增量对象」，只对确实要上传的
+  # 内容做总量判断；普通增量 push 只传 origin..HEAD 的新对象，不会被这道闸门误伤。
   $repoCapMB = Get-SyncToggleNum $T 'bundle.repoCapMB'
   if ($repoCapMB -gt 0) {
     $repoCapBytes = [long]$repoCapMB * 1MB
-    $repoBytes = [long]0
-    if (Get-Command Get-BundleRepoBytes -ErrorAction SilentlyContinue) {
-      # capture/apply 进程点源过 dsh-bundle.ps1 时直接复用其实现
-      $repoBytes = [long](Get-BundleRepoBytes $RepoRoot)
-    } else {
-      # sync.ps1 只点源 dsh-sync-common.ps1，未点源 dsh-bundle.ps1：内联同口径统计兜底
-      try {
-        foreach ($f in @([IO.Directory]::EnumerateFiles($RepoRoot, '*', [IO.SearchOption]::AllDirectories))) {
-          try { $repoBytes += [long]([IO.FileInfo]::new($f)).Length } catch { }
-        }
-      } catch { }
-    }
+    $gateBranchForSize = (Get-GitText 'rev-parse --abbrev-ref HEAD').Text
+    if (-not $gateBranchForSize -or $gateBranchForSize -eq 'HEAD') { $gateBranchForSize = 'main' }
+    $sizeSw = [Diagnostics.Stopwatch]::StartNew()
+    $repoBytes = [long](Get-PendingPushBytes $gateBranchForSize)
+    $sizeSw.Stop()
+    Say ("  本次待推送增量体积：{0:N1} MB（CAP {1:N0} MB，量测 {2:N1}s）" -f ($repoBytes / 1MB), $repoCapMB, $sizeSw.Elapsed.TotalSeconds)
     if ($repoBytes -gt $repoCapBytes) {
       # 0.4.91 根治：总量闸门原本在这里直接 Die（发生在 commit/push 之前），而清史重试只在
       # push 失败分支(1196)接线——开关打开也永远走不到，仓库再胖也清不了史。

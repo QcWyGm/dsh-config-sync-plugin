@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.103（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.104（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.103 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ⚠️ 0.4.104 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.104 告警分类修正 + 推送可观测与增量口径
+1. **P3 告警分类失配**：Bili 派生会话孤儿检测的判据改为按 `scriptRoot` 的父目录对齐派生会话目录；未匹配的派生会话不再误报。真机 09:41 日志中 494 条「仓库里没有这个会话的压缩记录」误报降到 7 条。
+2. **P2 两段静默与清史降级**：建仓快照与清史阶段改为逐阶段进度日志 + Stopwatch 耗时，不再黑屏式等待；`gc --aggressive` 降级为 `gc --prune=now`，1GB+ 仓库实测从 24 分钟回到可接受范围（orphan 单根收益极小）。
+3. **增量口径修正**：仓库总量闸门在非首推时只量 `origin/<branch>..HEAD` 增量 + 暂存文件体积，首推才量 HEAD 全树；大仓库不再因为「含 .git 全目录」被误判超限、反复重建 orphan 仓。selftest 新增契约断言，node --check ×4、clientcheck 全绿。
+
 
 ### 0.4.103 面板测试版徽章 + 修复「未检测」
 1. **测试版徽章**：面板标题旁与眉标处新增醒目的「测试版 BETA」徽章，读本地 package.json 的 `prerelease` 标记经 status 透出，仅在测试版显示，正式版自动隐藏。

@@ -2,9 +2,9 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.103 (Test release / Beta)** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.4.104 (Test release / Beta)** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
-> ⚠️ 0.4.103 is a **test release (Beta)**; validate in a test environment before production use.
+> ⚠️ 0.4.104 is a **test release (Beta)**; validate in a test environment before production use.
 
 ![panel](docs/panel-1.png)
 
