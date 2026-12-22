@@ -6,7 +6,11 @@
   "notes": "【测试版本 / Beta】谨慎用于生产。0.4.105：修复 `runtime/capture.ps1` 两处 `CopyTrackedTokens` 把 `.zstd`/`.zst` 会话压缩流误判为文本的问题——白名单补齐 zstd 扩展名，探测改为只读前 64KB 并同时检查 NUL 与非法 UTF-8 字节序列，整文件严格 UTF-8 解码失败也回退字节保真；避免每个非法字节被写成 EF BF BD 导致 1.96× 膨胀与 Gitee 100MB 单文件配额拒收。selftest 新增两处定义/白名单/探测/回退断言。",
   "notesEn": "[Test release / Beta] Use with caution in production. 0.4.105: fixes `runtime/capture.ps1` treating `.zstd`/`.zst` session streams as text in both `CopyTrackedTokens` definitions — the binary extension whitelist now includes zstd, and the probe reads only the first 64KB while checking both NUL bytes and invalid UTF-8 sequences; a strict whole-file UTF-8 decode failure also falls back to byte-preserving copy. This prevents every invalid byte from becoming EF BF BD (1.96x bloat) and the resulting Gitee 100MB per-file quota rejection. selftest adds assertions for both definitions, whitelists, probing and fallback.",
   "minClient": "0.2.2-rc.2",
-  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.4.104.tgz",
+  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.4.105.tgz",
   "tgzBytes": 742151,
-  "sha256": "fea774b8ee4e18fd04e79248b231fdd31ac46f99e19e91f1dcd718658c932155"
+  "sha256": "fea774b8ee4e18fd04e79248b231fdd31ac46f99e19e91f1dcd718658c932155",
+  "npmSha256": "869410f8b1e608a8e041179ed211d609ec1632f6cca263279c2ef63334825b39",
+  "npmBytes": 746111,
+  "npmShasum": "85b5494b847115f9d11840ce240efe5ebc596e9a",
+  "npmIntegrity": "sha512-xq/dupRRPsuTYyKbThLe7R/cGbE8Gz9fqu3HlVEJYV7xhfyz0EOAjdBS9F00sdfgc9vCIPwXhHGeAIEsRjZCKg=="
 }
