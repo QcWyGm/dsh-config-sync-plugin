@@ -263,6 +263,10 @@ else console.log(`  [SKIP] repo 探测到仓库 — 本机仓库还没有内容�
 check('版本契约两个字段都读到',
   typeof body.version?.local === 'string' && typeof body.version?.contract === 'string',
   `${body.version?.local} / ${body.version?.contract}`)
+// 0.4.103：version.prerelease 必为 boolean（面板据此渲染测试版徽章），缺失或类型错都应暴露。
+check('version.prerelease 是 boolean（测试版徽章契约）',
+  typeof body.version?.prerelease === 'boolean',
+  String(body.version?.prerelease))
 check('bundle 数量与解析结果都在',
   typeof body.bundles?.total === 'number' && Array.isArray(body.bundles?.unresolved))
 check('依赖缺失是数组', Array.isArray(body.deps?.missing))

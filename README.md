@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.102（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.103（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.102 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ⚠️ 0.4.103 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,12 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.103 面板测试版徽章 + 修复「未检测」
+1. **测试版徽章**：面板标题旁与眉标处新增醒目的「测试版 BETA」徽章，读本地 package.json 的 `prerelease` 标记经 status 透出，仅在测试版显示，正式版自动隐藏。
+2. **修复「本机一致检查一直显示未检测」**：本机仓库只有 origin remote、没有 upstream 跟踪分支时，`git rev-list HEAD...@{upstream}` 失败 → behind=null → 面板把本机徽标判成 idle「未检测」且永远好不了。现 fallback 到 `origin/<branch>`，与既有云端判据一致。
+3. **实测**：selftest 新增 version.prerelease 契约断言，node --check ×4、clientcheck 全绿。
+
 
 ### 0.4.102 配额满自动建仓续推（直连 Gitee REST）【测试版本 / Beta】
 1. **问题**：Gitee 免费仓库 1GB 配额，配置同步仓库一旦超限，`git push` 被 pre-receive 拒收；清史后远端旧对象仍占空间，本地再怎么清也过不去，只能手工新建仓库、改地址、重新初始化推送。

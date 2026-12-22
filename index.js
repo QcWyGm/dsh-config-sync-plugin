@@ -106,6 +106,13 @@ const PLUGIN_VERSION = (() => {
     return String(pkg.version || '')
   } catch { return '' }
 })()
+// 0.4.103：本地 package.json 的 prerelease=true 表示该版本是测试版；面板顶部据此显示醒目徽章。
+const pluginPrerelease = (() => {
+  try {
+    const pkg = JSON.parse(readFileSync(join(PLUGIN_DIR, 'package.json'), 'utf8'))
+    return pkg.prerelease === true
+  } catch { return false }
+})()
 // version.json 放在公开插件仓库根：{ version, notes, releasedAt, tgz, sha256 }
 // 更新检查只读这一个文件，几百字节，不拉整包。公开仓库不需要令牌。
 //
@@ -1287,8 +1294,15 @@ async function inspect(config, opts = {}) {
   const sshKey = settings.sshKey || defaultSshKey()
   let ahead = null
   let behind = null
-  if (counts) {
-    const parts = counts.split(/\s+/)
+  // 0.4.103：@{upstream} 未设置时（仓库只有 origin remote、没建跟踪分支），rev-list 会失败返回 null，
+  // 面板据此把本机徽标判成 idle「未检测」且永远好不了。fallback 到 origin/<branch>——
+  // 与 1700/1721 行既有做法一致，branch 已在上面 Promise.all 里读到。
+  let countsResolved = counts
+  if (!countsResolved && branch && branch !== 'HEAD') {
+    countsResolved = await git(repo, ['rev-list', '--left-right', '--count', `HEAD...origin/${branch}`])
+  }
+  if (countsResolved) {
+    const parts = countsResolved.split(/\s+/)
     ahead = Number(parts[0] ?? '')
     behind = Number(parts[1] ?? '')
     if (!Number.isFinite(ahead)) ahead = null
@@ -1461,7 +1475,9 @@ async function inspect(config, opts = {}) {
       // 面板上用户理解的「未提交」= git 工作树改动 + 本机还没同步的改动，反映「还没进云端的本机改动总数」。
       uncommitted: (dirty || 0) + ((local && local.pending) || 0),
     },
-    version: { local: localVersion, contract: contractVersion, electron: electronVersion, match: versionMatch },
+    // 0.4.103：把本地 package.json 的 prerelease 标记透出给面板，面板据此显示醒目「测试版」徽章。
+    // 契约字段 versionMatch 只比版本号，prerelease 单独带，不影响版本一致性判定。
+    version: { local: localVersion, contract: contractVersion, electron: electronVersion, match: versionMatch, prerelease: pluginPrerelease },
     // 本机数据侧：上次同步时间 + 「之后又写过多少文件」，与 repo.dirty 是两件事
     local: { ...syncState, ...local },
     bundles: { total: bundles.length, unresolved },

@@ -1,14 +1,11 @@
 {
-  "version": "0.4.102",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.102/dsh-config-sync-plugin-0.4.102.tgz",
-  "releasedAt": "2026-12-21",
+  "version": "0.4.103",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.103/dsh-config-sync-plugin-0.4.103.tgz",
+  "releasedAt": "2026-12-22",
   "prerelease": true,
-  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.100/0.4.101/0.4.102 三合一：配额满自动建新仓续推（默认关，autoCreateRepoOnQuota）；建仓后自动清理最老仓、保留最近 N 个且活跃仓永不删（autoCleanupOldRepos/keepRepoCount）。0.4.102 把建仓/清仓从「请求宿主 HTTP 路由」改为执行体侧直连 Gitee REST——post-exit 阶段宿主已退出、端口还会漂移，旧链路请求方与被请求方永不同时存在；新链路彻底不依赖宿主进程与 9074 端口。含 429 退避、https/ssh 跟随老仓、settings.remoteUrl 回写、指针文件与 quota marker 处理，并补离线 mock 实测与 selftest 断言。",
-  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.100/0.4.101/0.4.102 combined: auto-create a fresh cloud repo and continue pushing when quota is full (off by default, autoCreateRepoOnQuota); after creation, auto-clean the oldest repos while keeping the latest N and never deleting the active one (autoCleanupOldRepos/keepRepoCount). 0.4.102 moves repo creation/cleanup from \"calling the host HTTP route\" to the exit-script side talking directly to Gitee REST — during post-exit the host is already gone and its port drifts, so the old requester and responder never coexist; the new path has zero dependency on the host process or port 9074. Includes 429 backoff, https/ssh scheme following the old repo, settings.remoteUrl write-back, pointer file and quota marker handling, plus offline mock tests and selftest assertions.",
+  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.103：面板顶部标题旁与眉标处新增醒目「测试版 BETA」徽章（读本地 package.json 的 prerelease 标记，经 status 透出）；修复「本机一致检查一直显示未检测」——本机仓库只有 origin remote、无 upstream 跟踪分支时，rev-list HEAD...@{upstream} 失败导致 behind=null、面板误判 idle，现 fallback 到 origin/<branch>。含 selftest 契约断言。",
+  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.103: the panel now shows a prominent \"BETA\" badge next to the title and in the eyebrow (reads the local package.json prerelease flag, exposed via status); fixes \"local consistency check stuck on Unchecked\" — when the local repo has only an origin remote and no upstream tracking branch, rev-list HEAD...@{upstream} fails, behind=null and the panel mislabels it idle; now falls back to origin/<branch>. Includes a selftest contract assertion.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 735288,
-  "sha256": "887adaf0f860d1f72dfbb5f1bf1ad8e6d41cb9d2121061bf8301ea38364561bf",
-  "npmSha256": "bc3330a411188794fb8c9f4430f0d7f847092045898d27945f74a6d6690d1e11",
-  "npmBytes": 739181,
-  "npmShasum": "a1b50429d2fc24de6295223b9f1a4f26f6d9ff8f"
+  "tgzBytes": 736554,
+  "sha256": "9e4b1a8ac602c41d75b01d9b3e7e9cfd548fb8351dda06606c11b1e41241068e"
 }

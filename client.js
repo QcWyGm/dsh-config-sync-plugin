@@ -4467,12 +4467,33 @@ window.__ModuleLoader__.load({
               h('div', { style: S.eyebrow },
                 h('span', { style: S.eyebrowText }, M('DSH 插件 · 配置同步', 'DSH PLUGIN · CONFIG SYNC')),
                 h('span', { style: S.eyebrowRule }, null),
+                data && data.version && data.version.prerelease
+                  ? h('span', {
+                    title: M('该版本为测试版（Beta），建议先在测试环境验证后再用于生产配置。', 'This is a test release (Beta). Verify in a test environment before using it for production configs.'),
+                    style: {
+                      fontFamily: 'var(--cs-font-mono)', fontSize: '10.5px', lineHeight: '16px', flexShrink: 0,
+                      letterSpacing: '0.6px', fontWeight: 700, padding: '0 7px', borderRadius: '4px',
+                      color: 'var(--dsw-alias-label-primary)',
+                      background: 'var(--dsw-alias-state-warn-tertiary, rgba(217,119,6,.16))',
+                      border: '1px solid var(--dsw-alias-state-warn-primary, rgba(217,119,6,.5))',
+                    },
+                  }, M('测试版 BETA', 'BETA'))
+                  : null,
                 h('span', { style: S.eyebrowTag }, 'v' + ((data && data.version && data.version.local) || '?')),
               ),
-            h('div', { style: S.pageHeaderMain },
-              h('div', { style: S.pageTitleRow },
-                h('div', { style: S.pageTitle }, M('配置同步', 'Config Sync')),
-                h('div', { style: S.badgeGroup },
+              h('div', { style: S.pageHeaderMain },
+                h('div', { style: S.pageTitleRow },
+                  h('div', { style: S.pageTitle }, M('配置同步', 'Config Sync')),
+                  data && data.version && data.version.prerelease
+                    ? h('span', {
+                      title: M('该版本为测试版（Beta），建议先在测试环境验证后再用于生产配置。', 'This is a test release (Beta). Verify in a test environment before using it for production configs.'),
+                      style: Object.assign({}, chipStyle('warn'), {
+                        fontWeight: 700, letterSpacing: '0.5px',
+                        border: '1px solid var(--dsw-alias-state-warn-primary, rgba(217,119,6,.5))',
+                      }),
+                    }, M('测试版', 'Beta release'))
+                    : null,
+                  h('div', { style: S.badgeGroup },
                   h('span', { style: S.badgeKey }, M('本机', 'local')),
                   h('span', { className: 'cs-chip cs-chip-' + summary.kind, style: chipStyle(summary.kind) }, chipLabel(summary.kind)),
                 ),
