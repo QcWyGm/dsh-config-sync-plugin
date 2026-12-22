@@ -8,5 +8,9 @@
   "minClient": "0.2.2-rc.2",
   "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.4.104.tgz",
   "tgzBytes": 740748,
-  "sha256": "7ebc0e127de16a61d570f717280ef77b9c190005059ebe6ab5e750ff08f887f6"
+  "sha256": "7ebc0e127de16a61d570f717280ef77b9c190005059ebe6ab5e750ff08f887f6",
+  "npmSha256": "e45bfb26a9c38d9be4d83a4c5cf76c594ab75541980aab6f6e2615d0a41d0e56",
+  "npmBytes": 744751,
+  "npmShasum": "6d0c2d6fb52eb76404f3cb8f5d1556fad9fd0886",
+  "npmIntegrity": "sha512-9h7ifvk8x20WSkyP7J3xKgK1pHrzuiT4FZLtRFLPfthg1N579v327MgrTSjsJZz0+HlNjkUQ+T3HPWjesDIbtw=="
 }
