@@ -1394,15 +1394,48 @@ if (Test-Path -LiteralPath $mnemonSrc) {
 function CopyTrackedTokens($src, $dst, $label, $roots) {
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
-    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
+    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
     if (-not $bin) {
-      $probe = [IO.File]::ReadAllBytes($src)
-      if ($probe.Length -gt 0 -and $probe -contains 0) { $bin = $true }
+      # 0.4.105：只读前 64KB 探测，NUL 或非法 UTF-8 字节序列都判二进制；
+      # zstd 等压缩流可能没有 0x00，旧兜底会把每个非法字节写成 EF BF BD。
+      $probe = New-Object byte[] 65536
+      try {
+        $fs = [IO.File]::OpenRead($src)
+        try {
+          $n = 0
+          while ($n -lt $probe.Length) {
+            $got = $fs.Read($probe, $n, $probe.Length - $n)
+            if ($got -le 0) { break }
+            $n += $got
+          }
+        } finally { $fs.Dispose() }
+        if ($n -gt 0) {
+          $checkLen = $n
+          if ($checkLen -ge $probe.Length) { $checkLen = $checkLen - 3 }
+          if ($checkLen -gt 0) {
+            $check = New-Object byte[] $checkLen
+            [Array]::Copy($probe, $check, $checkLen)
+            if ($check -contains 0) { $bin = $true }
+            if (-not $bin) {
+              try {
+                $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+                [void]$strictUtf8.GetString($check, 0, $check.Length)
+              } catch [System.Text.DecoderFallbackException] { $bin = $true }
+            }
+          }
+        }
+      } catch { }
     }
     if ($bin) { CopyTracked $src $dst $label; return }
     $bytes = [IO.File]::ReadAllBytes($src)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    try {
+      $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+      $text = $strictUtf8.GetString($bytes, 0, $bytes.Length)
+    } catch [System.Text.DecoderFallbackException] {
+      # 超过探测窗口的非法字节也不能文本化：整文件按二进制字节保真。
+      CopyTracked $src $dst $label; return
+    }
     if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
     $text = $text -replace "`r`n", "`n"
     $text = ConvertTo-TokenText $text $roots
@@ -1538,15 +1571,48 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
   # 文本：占位符化（{{APP_ROOT}} / {{DSH_HOME}} / {{WORKSPACE_HOME}}）+ LF；二进制：字节保真
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
-    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
+    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
     if (-not $bin) {
-      $probe = [IO.File]::ReadAllBytes($src)
-      if ($probe.Length -gt 0 -and $probe -contains 0) { $bin = $true }
+      # 0.4.105：只读前 64KB 探测，NUL 或非法 UTF-8 字节序列都判二进制；
+      # zstd 等压缩流可能没有 0x00，旧兜底会把每个非法字节写成 EF BF BD。
+      $probe = New-Object byte[] 65536
+      try {
+        $fs = [IO.File]::OpenRead($src)
+        try {
+          $n = 0
+          while ($n -lt $probe.Length) {
+            $got = $fs.Read($probe, $n, $probe.Length - $n)
+            if ($got -le 0) { break }
+            $n += $got
+          }
+        } finally { $fs.Dispose() }
+        if ($n -gt 0) {
+          $checkLen = $n
+          if ($checkLen -ge $probe.Length) { $checkLen = $checkLen - 3 }
+          if ($checkLen -gt 0) {
+            $check = New-Object byte[] $checkLen
+            [Array]::Copy($probe, $check, $checkLen)
+            if ($check -contains 0) { $bin = $true }
+            if (-not $bin) {
+              try {
+                $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+                [void]$strictUtf8.GetString($check, 0, $check.Length)
+              } catch [System.Text.DecoderFallbackException] { $bin = $true }
+            }
+          }
+        }
+      } catch { }
     }
     if ($bin) { CopyTracked $src $dst $label; return }
     $bytes = [IO.File]::ReadAllBytes($src)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-    $text = [Text.Encoding]::UTF8.GetString($bytes)
+    try {
+      $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+      $text = $strictUtf8.GetString($bytes, 0, $bytes.Length)
+    } catch [System.Text.DecoderFallbackException] {
+      # 超过探测窗口的非法字节也不能文本化：整文件按二进制字节保真。
+      CopyTracked $src $dst $label; return
+    }
     if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
     $text = $text -replace "`r`n", "`n"
     $text = ConvertTo-TokenText $text $roots

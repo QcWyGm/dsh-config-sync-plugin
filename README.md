@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.104（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.105（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.104 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ⚠️ 0.4.105 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,11 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.105 zstd 会话字节保真修复
+1. **根因**：`runtime/capture.ps1` 两处 `CopyTrackedTokens` 的二进制扩展名白名单漏掉 `.zstd`/`.zst`；旧兜底 `$probe -contains 0` 在 zstd 压缩流没有 0x00 字节时误判为文本，`UTF8.GetString` 把每个非法字节写成 `EF BF BD`，体积膨胀约 1.96×，其中 2 个文件膨胀到 109.6MB/126.0MB 触发 Gitee 单文件配额拒收。
+2. **修复**：两处白名单补齐 `.zstd`/`.zst`；探测只读前 64KB，同时检查 NUL 与非法 UTF-8 字节序列；整文件严格 UTF-8 解码失败也回退 `CopyTracked` 字节保真。大文件不再为探测被整读两遍。
+3. **验证**：PowerShell Parser 对 `runtime/*.ps1` 逐个 syntaxErrs=0，BOM 与 BOM 后注释起始符复验；selftest 新增两处定义、白名单、64KB 探测、非法 UTF-8 回退断言，node --check ×4、clientcheck 全绿。
 
 ### 0.4.104 告警分类修正 + 推送可观测与增量口径
 1. **P3 告警分类失配**：Bili 派生会话孤儿检测的判据改为按 `scriptRoot` 的父目录对齐派生会话目录；未匹配的派生会话不再误报。真机 09:41 日志中 494 条「仓库里没有这个会话的压缩记录」误报降到 7 条。

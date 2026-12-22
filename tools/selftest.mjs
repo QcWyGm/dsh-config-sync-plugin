@@ -1987,6 +1987,22 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       (capE.match(/catch \{\s*\r?\n\s*Warn \('跳过无法读取或写入的文件：'/g) || []).length >= 2
       && capE.includes("Add-SyncNotice -Kind 'skipped' -Path $label")
       && capE.includes('文件被占用或无法读取，已跳过（下次同步再试）'), 'capture.ps1')
+
+    // --- ZSTD-0.4.105：两处 CopyTrackedTokens 必须把 zstd 当二进制，并用严格 UTF-8 探测兜底 ---
+    const capDefs = [...capE.matchAll(/function CopyTrackedTokens\([\s\S]*?\r?\n\}/g)].map((m) => m[0])
+    check('ZSTD 0.4.105 两处 CopyTrackedTokens 定义仍在', capDefs.length === 2, String(capDefs.length))
+    check('ZSTD 0.4.105 两处白名单均含 .zstd 与 .zst',
+      capDefs.length === 2 && capDefs.every((d) => d.includes("'.zstd', '.zst'")), 'capture.ps1')
+    check('ZSTD 0.4.105 两处按 64KB 探测 NUL + 非法 UTF-8 字节序列',
+      capDefs.length === 2 && capDefs.every((d) =>
+        d.includes('New-Object byte[] 65536')
+        && d.includes('$check -contains 0')
+        && d.includes('System.Text.UTF8Encoding -ArgumentList $false, $false')
+        && d.includes('catch [System.Text.DecoderFallbackException]')), 'capture.ps1')
+    check('ZSTD 0.4.105 整文件严格 UTF-8 解码失败也走字节保真',
+      capDefs.length === 2 && capDefs.every((d) =>
+        d.includes('$strictUtf8.GetString($bytes, 0, $bytes.Length)')
+        && /catch \[System\.Text\.DecoderFallbackException\][\s\S]{0,200}?CopyTracked \$src \$dst \$label; return/.test(d)), 'capture.ps1')
   }
 
   // --- B5：node --check 四项 + clientcheck ---
