@@ -27,6 +27,15 @@
       },
       "versions": [
         {
+          "version": "0.4.103",
+          "publishTimestamp": "2026-12-22T00:50:00.872Z",
+          "source": {
+            "type": "github",
+            "url": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.103/dsh-config-sync-plugin-0.4.103.tgz",
+            "commit": "e983d4fa971dcd7cd75cf2f2be9c21e48e612123"
+          }
+        },
+        {
           "version": "0.4.102",
           "publishTimestamp": "2026-12-21T11:21:11.386Z",
           "source": {
