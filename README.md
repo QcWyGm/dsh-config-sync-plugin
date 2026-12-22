@@ -2,7 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.102** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.102（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+
+> ⚠️ 0.4.102 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -439,7 +441,7 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.102 配额满自动建仓续推（直连 Gitee REST）
+### 0.4.102 配额满自动建仓续推（直连 Gitee REST）【测试版本 / Beta】
 1. **问题**：Gitee 免费仓库 1GB 配额，配置同步仓库一旦超限，`git push` 被 pre-receive 拒收；清史后远端旧对象仍占空间，本地再怎么清也过不去，只能手工新建仓库、改地址、重新初始化推送。
 2. **变更**：新增三个开关（默认关）——`autoCreateRepoOnQuota`（配额满自动建新仓续推）、`autoCleanupOldRepos`（建仓后自动清理旧仓）、`keepRepoCount`（保留最近 N 个，默认 2）。命中配额失败时：直连 Gitee REST 建 `config-<N>` 新仓 → 回写 `settings.remoteUrl` 与指针文件 → 把当前 HEAD 打成单根快照推到新仓；建仓成功后按保留数清理最老仓，活跃仓永不删。
 3. **关键修复（0.4.102）**：建仓/清仓原先请求宿主本地 HTTP 路由（9074），但退出脚本在 DSH 完全退出后才跑，宿主已不在、端口还会漂移，请求方与被请求方永不同时存在。改为执行体侧直接调用 Gitee REST（token 只存本机、不进同步仓库），带 429 指数退避、https/ssh 跟随老仓、TLS12 兼容。彻底不依赖宿主进程与 9074 端口。
