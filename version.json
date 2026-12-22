@@ -7,5 +7,9 @@
   "notesEn": "[Test release / Beta] Use with caution in production. 0.4.103: the panel now shows a prominent \"BETA\" badge next to the title and in the eyebrow (reads the local package.json prerelease flag, exposed via status); fixes \"local consistency check stuck on Unchecked\" — when the local repo has only an origin remote and no upstream tracking branch, rev-list HEAD...@{upstream} fails, behind=null and the panel mislabels it idle; now falls back to origin/<branch>. Includes a selftest contract assertion.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 736554,
-  "sha256": "9e4b1a8ac602c41d75b01d9b3e7e9cfd548fb8351dda06606c11b1e41241068e"
+  "sha256": "9e4b1a8ac602c41d75b01d9b3e7e9cfd548fb8351dda06606c11b1e41241068e",
+  "npmSha256": "e0f04ee991c7b5143ddf952e479fb4be8a93947af9a1261fb758a468c6c5e6f2",
+  "npmBytes": 740539,
+  "npmShasum": "f0adac67c3e0a22942539af3c945d82394a6bd74",
+  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.4.103.tgz"
 }
