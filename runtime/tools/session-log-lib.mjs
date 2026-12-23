@@ -43,7 +43,11 @@ export function isFrameMagic(buf, i) {
  */
 export function firstFrameEnd(buf) {
   if (!isFrameMagic(buf, 0)) return -1;
-  for (let i = 1; i + 4 <= buf.length; i++) {
+  let pos = 1;
+  while (pos + 4 <= buf.length) {
+    const i = buf.indexOf(0x28, pos);
+    if (i < 0 || i + 4 > buf.length) break;
+    pos = i + 1;
     if (!isFrameMagic(buf, i)) continue;
     for (const plus of [0, 4, 8]) {
       const e = i + plus;
@@ -65,8 +69,12 @@ export function splitFrames(buf) {
   if (!isFrameMagic(buf, 0)) throw new Error('not a zstd frame stream (bad magic at byte 0)');
 
   const cands = [0];
-  for (let i = 1; i + 4 <= buf.length; i++) {
-    if (buf[i] === 0x28 && buf[i + 1] === 0xb5 && buf[i + 2] === 0x2f && buf[i + 3] === 0xfd) cands.push(i);
+  let pos = 1;
+  while (pos + 4 <= buf.length) {
+    const i = buf.indexOf(0x28, pos);
+    if (i < 0 || i + 4 > buf.length) break;
+    pos = i + 1;
+    if (isFrameMagic(buf, i)) cands.push(i);
   }
   cands.push(buf.length);
 
@@ -186,13 +194,16 @@ export function parseLog(buf) {
   return { header, rows, frames, headerText: header ? JSON.stringify(header) : null };
 }
 
-export function loadLog(path) {
-  const buf = fs.readFileSync(path);
+export function parseBuf(buf, filePath) {
   const log = parseLog(buf);
-  log.path = path;
+  log.path = filePath;
   log.bytes = buf.length;
   log.buf = buf;
   return log;
+}
+
+export function loadLog(path) {
+  return parseBuf(fs.readFileSync(path), path);
 }
 
 /** 去掉首帧后的字节（跨机同源字节前缀判定用）。切不出首帧时返回 null。 */

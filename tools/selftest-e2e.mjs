@@ -123,7 +123,7 @@ export function runEndToEnd({ pluginRoot, check, log = () => { } }) {
         '-AppRoot', app, '-WorkspaceHome', wsA, '-NoResetNotices'])
     } catch (e) {
       capOk = false
-      capErr = String((e && (e.stderr || e.message)) || e).slice(0, 400)
+      capErr = String((e && (e.stderr || e.message)) || e).slice(0, 4000)
     }
     check('端到端：capture.ps1 在沙箱里跑通（退出码 0）', capOk, capErr)
     if (!capOk) return { skipped: false, failed: true }

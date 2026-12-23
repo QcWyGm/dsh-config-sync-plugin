@@ -875,14 +875,17 @@ function Initialize-EmptyRepo([string]$RemoteUrl) {
     }
   }
   if ($copied -gt 0) { Ok "已写入仓库骨架：$copied 个执行体（apply / capture / sync / restore / post-exit / common）" }
-  # tools\fix-session-cwd.mjs 也随仓库同步（apply 在没有插件副本时会用它修会话工作目录），
-  # 初始化骨架漏掉它，配置仓库就永远缺这一份，自检的逐字节一致性断言也会一直红。
-  $toolSrc = Join-Path (Join-Path $PSScriptRoot 'tools') 'fix-session-cwd.mjs'
-  if (Test-Path -LiteralPath $toolSrc) {
-    $toolDst = Join-Path $RepoRoot 'tools'
-    if (-not (Test-Path -LiteralPath $toolDst)) { New-Item -ItemType Directory -Path $toolDst -Force | Out-Null }
-    Copy-Item -LiteralPath $toolSrc -Destination (Join-Path $toolDst 'fix-session-cwd.mjs') -Force
-    Ok "已写入仓库骨架：tools\fix-session-cwd.mjs"
+  # tools 下的 mjs 辅助脚本也随仓库同步（apply 在无插件副本时需要它们），
+  # 初始化骨架漏掉它们，配置仓库就永远缺这几份，自检的逐字节一致性断言也会一直红。
+  $toolSrcDir = Join-Path $PSScriptRoot 'tools'
+  $toolDst = Join-Path $RepoRoot 'tools'
+  foreach ($tn in @('fix-session-cwd.mjs', 'session-log-lib.mjs', 'session-log-guard.mjs', 'sync-consistency-gate.mjs')) {
+    $toolSrc = Join-Path $toolSrcDir $tn
+    if (Test-Path -LiteralPath $toolSrc) {
+      if (-not (Test-Path -LiteralPath $toolDst)) { New-Item -ItemType Directory -Path $toolDst -Force | Out-Null }
+      Copy-Item -LiteralPath $toolSrc -Destination (Join-Path $toolDst $tn) -Force
+      Ok ("已写入仓库骨架：tools\{0}" -f $tn)
+    }
   }
 
   $contractPath = Join-Path $RepoRoot 'profile\host-contract.json'
@@ -1418,6 +1421,10 @@ if ($Action -eq 'push') {
         }
         Clear-SyncQuotaMarker $DshHome
         if (Invoke-PushHeadToNewRepo $branch) {
+          $pg = Invoke-ConsistencyGate -Mode push -RepoRoot $RepoRoot -AppRoot $AppRoot -ScriptRoot $PSScriptRoot
+          if ($pg.Skipped) { Warn ("推送后云端一致性门禁跳过（{0}）" -f $pg.Reason) }
+          elseif (-not $pg.Ok) { Die ("推送后云端一致性门禁未通过：{0}；报告：{1}" -f $pg.Reason, $pg.ReportPath) }
+          else { Ok ("推送后一致性门禁通过（云端 HEAD == 本机 HEAD）：{0}" -f $pg.ReportPath) }
           Ok "已推送：$(& $git -C $RepoRoot log -1 --oneline)"
           Write-SyncState 'push'
           Say "另一台机器执行：pwsh -File sync.ps1 pull（会读仓库根 config-sync-pointer.json 自动切到新仓）"
@@ -1438,6 +1445,9 @@ if ($Action -eq 'push') {
     $cleanupWorthTrying = ($quotaHit -or $rejectedHit -or $remoteOversized.Count -gt 0 -or $histTooLarge.Count -gt 0) -and (-not $networkHit) -and (-not $nonFastForwardHit)
     if ($cleanupWorthTrying -and ((Test-SyncToggle $T 'safety.cleanupGitHistoryOnPushFailure') -or (Test-SyncToggle $T 'bundle.releaseHistory'))) {
       if (Invoke-GitHistoryCleanup $branch) {
+        $pg = Invoke-ConsistencyGate -Mode push -RepoRoot $RepoRoot -AppRoot $AppRoot -ScriptRoot $PSScriptRoot
+        if (-not $pg.Ok) { Die ("推送后云端一致性门禁未通过：{0}；报告：{1}" -f $pg.Reason, $pg.ReportPath) }
+        Ok ("推送后一致性门禁通过（云端 HEAD == 本机 HEAD）：{0}" -f $pg.ReportPath)
         Ok "已推送：$(& $git -C $RepoRoot log -1 --oneline)"
         Write-SyncState 'push'
         Say "另一台机器执行：pwsh -File sync.ps1 pull"
@@ -1502,6 +1512,10 @@ if ($Action -eq 'push') {
          "改动已提交在本地，修好后再重跑。")
   }
   Ok "已推送：$(& $git -C $RepoRoot log -1 --oneline)"
+  $pg = Invoke-ConsistencyGate -Mode push -RepoRoot $RepoRoot -AppRoot $AppRoot -ScriptRoot $PSScriptRoot
+  if ($pg.Skipped) { Warn ("推送后云端一致性门禁跳过（{0}）" -f $pg.Reason) }
+  elseif (-not $pg.Ok) { Die ("推送后云端一致性门禁未通过：{0}；报告：{1}" -f $pg.Reason, $pg.ReportPath) }
+  else { Ok ("推送后一致性门禁通过（云端 HEAD == 本机 HEAD）：{0}" -f $pg.ReportPath) }
   Write-SyncState 'push'
   Say "另一台机器执行：pwsh -File sync.ps1 pull"
   return

@@ -2245,6 +2245,70 @@ function Write-SessionLogGuardReport($Guard, [string]$DshHome, [string]$Verb) {
   }
 }
 
+# 0.4.106 阻断式一致性门禁：capture 结束前做全量坏档/清单/bundle 校验，
+# push 成功后核验云端 HEAD == 本机 HEAD。门禁失败由调用方 Die，绝不带半截状态继续。
+function Get-ConsistencyGatePath([string]$scriptRoot, [string]$repoRoot) {
+  foreach ($base in @($scriptRoot, $repoRoot)) {
+    if (-not $base) { continue }
+    foreach ($rel in @('tools\sync-consistency-gate.mjs', 'runtime\tools\sync-consistency-gate.mjs')) {
+      $p = Join-Path $base $rel
+      if (Test-Path -LiteralPath $p) { return $p }
+    }
+  }
+  return $null
+}
+
+function Invoke-ConsistencyGate {
+  param(
+    [ValidateSet('capture', 'push')][string]$Mode,
+    [string]$RepoRoot,
+    [string]$AppRoot,
+    [string]$ScriptRoot,
+    $Guard = $null,
+    [string]$ReportPath = ''
+  )
+  $res = [ordered]@{ Ok = $false; Mode = $Mode; Reason = ''; ReportPath = ''; Errors = @(); Skipped = $false }
+  $helper = Get-ConsistencyGatePath $ScriptRoot $RepoRoot
+  if (-not $helper) { $res.Reason = '找不到 tools\sync-consistency-gate.mjs'; $res.Skipped = $true; return $res }
+  $runner = Get-HostNodeRunner $AppRoot
+  if (-not $runner) { $res.Reason = '这台机器既没有 Node 也找不到客户端本体'; $res.Skipped = $true; return $res }
+  if (-not $ReportPath) { $ReportPath = Join-Path (Join-Path $env:USERPROFILE '.dsh') 'config-sync-consistency-gate.json' }
+  $res.ReportPath = $ReportPath
+  $stamp = Get-Date -Format 'yyyyMMddHHmmssfff'
+  $inPath = Join-Path ([IO.Path]::GetTempPath()) ('dsh-consistency-gate-{0}-{1}.json' -f $stamp, $PID)
+  try {
+    $oldRunAsNode = $env:ELECTRON_RUN_AS_NODE
+    $env:ELECTRON_RUN_AS_NODE = if ($runner.Electron) { '1' } else { $null }
+    try {
+      if ($Mode -eq 'capture') {
+        $spec = [ordered]@{ repoDir = [string]$RepoRoot; guard = $Guard; capturedAt = (Get-Date).ToString('o') }
+        [IO.File]::WriteAllText($inPath, ($spec | ConvertTo-Json -Depth 8 -Compress), (New-Object Text.UTF8Encoding($false)))
+        & $runner.Exe $helper 'capture' $inPath $ReportPath *> $null
+      } else {
+        & $runner.Exe $helper 'push' $RepoRoot $ReportPath *> $null
+      }
+      $code = $LASTEXITCODE
+      if (-not (Test-Path -LiteralPath $ReportPath)) {
+        $res.Reason = ('门禁没有产出报告（退出码 {0}）' -f $code)
+        return $res
+      }
+      $r = ([IO.File]::ReadAllText($ReportPath, [Text.Encoding]::UTF8)) | ConvertFrom-Json -ErrorAction Stop
+      $res.Ok = ($code -eq 0) -and [bool]$r.ok
+      $res.Errors = @($r.errors)
+      if (-not $res.Ok) { $res.Reason = (@($r.errors) | Select-Object -First 3) -join '；' }
+      return $res
+    } finally {
+      if ($null -eq $oldRunAsNode) { Remove-Item Env:\ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue }
+      else { $env:ELECTRON_RUN_AS_NODE = $oldRunAsNode }
+    }
+  } catch {
+    $res.Reason = ('门禁执行出错：{0}' -f $_.Exception.Message)
+    return $res
+  } finally {
+    Remove-Item -LiteralPath $inPath -Force -ErrorAction SilentlyContinue
+  }
+}
+
 
 # ── billion-context 压缩状态跨机搬运 ───────────────────────────────────────
 # 为什么需要：DSH 原生 compaction 被 billion-context 接管（compaction gate 把

@@ -668,21 +668,27 @@ function Get-SessionDirName([string]$path) {
 
 function Sync-ConversationApply {
   $convDir = Join-Path $RepoRoot 'conversations'
-  # 0.4.80: 优先从 bundle 还原会话归一化目录。capture 把归一化后的 conversations\ 整目录打成
-  #   conversations:main 包；解包出的内容与逐文件副本同源，后续目录重映射 / cwd 改写 / seq 护栏 /
-  #   billion-context 导入逻辑全部不变。逐文件副本仍在，解包失败或无包时照旧走逐文件还原。
+  # 0.4.80: 优先从 bundle 还原会话归一化目录；0.4.106: 16 个稳定分片 shard-00..shard-15，
+  #   兼容旧 conversations:main 包（老仓库尚未迁移时仍可解）。后续目录重映射 / cwd 改写 /
+  #   seq 护栏 / billion-context 导入逻辑全部不变；逐文件副本仍在，解包失败时照旧逐文件还原。
   if (Test-BundleEnabled $T) {
     try {
-      $cbRes = Expand-BundlePartition $RepoRoot 'conversations' 'main' $convDir $T
-      if ($null -ne $cbRes) {
-        if ([int]$cbRes.Bad -gt 0) {
-          # 0.4.80: 校验失败的包不再静默跳过——明确告警，提示重新推送。
-          # 双写策略下逐文件副本仍在，坏包被跳过后 apply 照旧从逐文件副本还原，不会丢会话。
-          Warn ('会话数据 bundle 有 {0}/{1} 个包校验失败，已跳过这些包并由逐文件副本兜底；建议重新推送 conversations:main' -f $cbRes.Bad, $cbRes.Packages)
-        }
-        if ([int]$cbRes.Files -gt 0 -and [int]$cbRes.Bad -eq 0) {
-          Ok ('会话数据 bundle 解包：{0} 个包 / {1} 个文件 → {2}' -f $cbRes.Packages, $cbRes.Files, $convDir)
-        }
+      $cbFiles = 0; $cbBad = 0; $cbPkgs = 0; $cbSlots = 0
+      foreach ($slotName in @('main') + @(0..15 | ForEach-Object { 'shard-{0:d2}' -f $_ })) {
+        $cbRes = Expand-BundlePartition $RepoRoot 'conversations' $slotName $convDir $T
+        if ($null -eq $cbRes) { continue }
+        $cbSlots++
+        $cbFiles += [int]$cbRes.Files
+        $cbBad += [int]$cbRes.Bad
+        $cbPkgs += [int]$cbRes.Packages
+      }
+      if ($cbBad -gt 0) {
+        # 0.4.80: 校验失败的包不再静默跳过——明确告警，提示重新推送。
+        # 双写策略下逐文件副本仍在，坏包被跳过后 apply 照旧从逐文件副本还原，不会丢会话。
+        Warn ('会话数据 bundle 有 {0}/{1} 个包校验失败，已跳过这些包并由逐文件副本兜底；建议重新推送 conversations 分片' -f $cbBad, $cbPkgs)
+      }
+      if ($cbSlots -gt 0 -and $cbFiles -gt 0 -and $cbBad -eq 0) {
+        Ok ('会话数据 bundle 解包：{0} 个分片 / {1} 个包 / {2} 个文件 → {3}' -f $cbSlots, $cbPkgs, $cbFiles, $convDir)
       }
     } catch {
       Warn ('会话数据 bundle 解包失败，回退逐文件还原：' + $_.Exception.Message)

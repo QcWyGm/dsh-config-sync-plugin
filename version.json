@@ -1,16 +1,11 @@
 {
-  "version": "0.4.105",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.105/dsh-config-sync-plugin-0.4.105.tgz",
-  "releasedAt": "2026-12-22",
+  "version": "0.4.106-beta.1",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.106-beta.1/dsh-config-sync-plugin-0.4.106-beta.1.tgz",
+  "releasedAt": "2026-12-23",
   "prerelease": true,
-  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.105：修复 `runtime/capture.ps1` 两处 `CopyTrackedTokens` 把 `.zstd`/`.zst` 会话压缩流误判为文本的问题——白名单补齐 zstd 扩展名，探测改为只读前 64KB 并同时检查 NUL 与非法 UTF-8 字节序列，整文件严格 UTF-8 解码失败也回退字节保真；避免每个非法字节被写成 EF BF BD 导致 1.96× 膨胀与 Gitee 100MB 单文件配额拒收。selftest 新增两处定义/白名单/探测/回退断言。",
-  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.105: fixes `runtime/capture.ps1` treating `.zstd`/`.zst` session streams as text in both `CopyTrackedTokens` definitions — the binary extension whitelist now includes zstd, and the probe reads only the first 64KB while checking both NUL bytes and invalid UTF-8 sequences; a strict whole-file UTF-8 decode failure also falls back to byte-preserving copy. This prevents every invalid byte from becoming EF BF BD (1.96x bloat) and the resulting Gitee 100MB per-file quota rejection. selftest adds assertions for both definitions, whitelists, probing and fallback.",
+  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.106-beta.1：配置同步推送提速第一刀——会话日志护栏改字节快路径；conversations 按 sha256 稳定分 16 片并按槽独立缓存；billion-context 导出确定性化（去掉 Date.now + 内容未变跳过写入），消除 1132 个 JSON 每轮重写导致的 16 分片全量重打包；CopyTrackedTokens 单次读取 + 日志降噪；新增阻断式一致性门禁。真实抓取从 206.86s 降至 136.9s，分片缓存命中 16/16，门禁与 selftest/clientcheck 全通过。",
+  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.106-beta.1: first speedup pass for config sync push — byte fast path in session log guard; 16 stable sha256 conversation shards with per-slot fingerprint cache; deterministic billion-context export (remove Date.now, skip rewrite on identical content) eliminating 1132 JSON rewrites per capture that invalidated all shards; single-read CopyTrackedTokens and quieter logs; blocking consistency gate. Real capture dropped from 206.86s to 136.9s with 16/16 shard cache hits; gate, selftest and clientcheck all pass.",
   "minClient": "0.2.2-rc.2",
-  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.4.105.tgz",
-  "tgzBytes": 742151,
-  "sha256": "fea774b8ee4e18fd04e79248b231fdd31ac46f99e19e91f1dcd718658c932155",
-  "npmSha256": "869410f8b1e608a8e041179ed211d609ec1632f6cca263279c2ef63334825b39",
-  "npmBytes": 746111,
-  "npmShasum": "85b5494b847115f9d11840ce240efe5ebc596e9a",
-  "npmIntegrity": "sha512-xq/dupRRPsuTYyKbThLe7R/cGbE8Gz9fqu3HlVEJYV7xhfyz0EOAjdBS9F00sdfgc9vCIPwXhHGeAIEsRjZCKg=="
+  "tgzBytes": 836313,
+  "sha256": "93f3bcdf39ce05c1dc9c4a072e37da94eaa4b70d9b7867d287e056b6595fdfc5"
 }

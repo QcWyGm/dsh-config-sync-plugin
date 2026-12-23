@@ -176,6 +176,37 @@ function Get-BundleCachePath([string]$DshHome) {
   return (Join-Path $DshHome 'config-sync-bundle-cache.json')
 }
 
+# 0.4.106 性能：单文件缓存随槽位增多膨胀到 13.58MB，Get-DirFingerprint 每槽都要
+# ConvertFrom-Json + ConvertTo-Json 全量读写一次，16 个 conversations 分片单轮耗时 ~48s。
+# 改为按 slot key 分文件（每文件仅 ~10KB），首次使用时从旧的单文件缓存懒迁移该 key，
+# 不丢历史 sha 缓存，也不会触发 925MB 全量重哈希。
+function Get-BundleSlotCachePath([string]$DshHome, [string]$Key) {
+  if (-not $DshHome) { $DshHome = Join-Path $env:USERPROFILE '.dsh' }
+  $dir = Join-Path $DshHome 'config-sync-bundle-cache'
+  $safe = [string]$Key
+  foreach ($c in [IO.Path]::GetInvalidFileNameChars()) { $safe = $safe.Replace([string]$c, '_') }
+  $path = Join-Path $dir ($safe + '.json')
+  if (Test-Path -LiteralPath $path) { return $path }
+  if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  $legacy = Join-Path $DshHome 'config-sync-bundle-cache.json'
+  if (Test-Path -LiteralPath $legacy) {
+    if (-not (Test-Path -LiteralPath 'variable:BundleLegacyCacheObj')) {
+      try { $script:BundleLegacyCacheObj = [IO.File]::ReadAllText($legacy, [Text.Encoding]::UTF8) | ConvertFrom-Json }
+      catch { $script:BundleLegacyCacheObj = $null }
+    }
+    $lg = $script:BundleLegacyCacheObj
+    if ($lg) {
+      $prop = $lg.PSObject.Properties[$Key]
+      if ($prop -and $prop.Value -and $prop.Value.files) {
+        $wrap = [ordered]@{}
+        $wrap[$Key] = $prop.Value
+        Write-BundleJsonAtomic $path ($wrap | ConvertTo-Json -Depth 12 -Compress)
+      }
+    }
+  }
+  return $path
+}
+
 # 3) 目录指纹（核心提速）：size+mtime 命中缓存直接复用 sha，只对新/变文件深哈希
 # 0.4.46：$CacheKey 可选，用于区分不同分区下同名槽的缓存条目（缺省仍用目录叶子名，向后兼容）
 function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T, [string]$CacheKey = '') {
@@ -622,7 +653,7 @@ function Test-BundleSlotCaptured([string]$RepoRoot, [string]$Slot, [string]$Loca
   $result.Status = [string]$entry.status
   # 只要 manifest 里有该槽且源目录当前指纹与之一致，就说明目录没变 → 可整槽跳过逐文件比对。
   # 这跟 status 无关：migrating（双写）与 active（只留包）都享受提速；status 只决定是否删逐文件副本。
-  $fp = Get-DirFingerprint $LocalPath (Get-BundleCachePath $DshHome) $T $key
+  $fp = Get-DirFingerprint $LocalPath (Get-BundleSlotCachePath $DshHome $key) $T $key
   $result.Fingerprint = $fp.Fingerprint
   $result.Changed = ([string]$entry.fingerprint -ne $fp.Fingerprint)
   $result.Packages = @($entry.packages)
@@ -696,7 +727,7 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
   $hardMB = Get-BundleNum $T 'bundle.hardMB' 90
   $key = Get-BundleManifestKey $Partition $Slot
   $fpPath = if ($FingerprintPath) { $FingerprintPath } else { $LocalPath }
-  $fp = Get-DirFingerprint $fpPath (Get-BundleCachePath $DshHome) $T $key
+  $fp = Get-DirFingerprint $fpPath (Get-BundleSlotCachePath $DshHome $key) $T $key
   # 0.4.46: 指纹未变且 manifest 已有该 key → 复用已有包，不重复 tar。
   # 这让 plugin-data/extra 每轮都能安全调用（源目录变化会先经逐文件同步落到仓库侧目录，反映到指纹）。
   $mfNow = Read-BundleManifest $outDir

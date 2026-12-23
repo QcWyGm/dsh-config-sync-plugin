@@ -81,6 +81,9 @@ if (-not $bundleOk) {
 # 想换回 0.4.27 的快筛/镜像行为，改 <DshHome>\config-sync-toggles.json，或加 -DeepVerify / -NoMirror*。
 $T = Get-SyncToggles $DshHome
 
+# 0.4.106 阻断式一致性门禁：记录本轮会话日志护栏结果；本轮无日志变更时视作空护栏（0 个作业、0 失败）。
+$script:LastSessionLogGuard = [ordered]@{ Ok = $true; Total = 0; Take = 0; Merge = 0; Keep = 0; Failed = 0; Skipped = $false; Reason = '本轮无会话日志变更' }
+
 # 0.4.40 性能：静态 SHA256 实例，逐文件复用（apply.ps1 的 Get-FileHashFast 已验证同构写法快约 6 倍；
 # 这里基准实测 4105 文件从正则+每次 Create 的 803ms 降到字面 Replace+静态实例的 691ms，哈希值 100% 一致）。
 # 实例非线程安全，但 capture 是串行逐文件比对，无并发调用。
@@ -691,6 +694,7 @@ function Sync-ConversationCapture {
       $guardBackupDir = Join-Path $DshHome 'backups\session-log-guard'
       $g = Invoke-SessionLogGuard -Jobs $guardJobs.ToArray() -AppRoot $AppRoot -ScriptRoot $PSScriptRoot -RepoRoot $RepoRoot -BackupDir $guardBackupDir
       Write-SessionLogGuardReport $g $DshHome '抓取'
+      $script:LastSessionLogGuard = $g
       if ($g.Skipped) {
         # 护栏用不了（没 Node/脚本缺失）：退回整文件覆盖，至少保持原来的行为
         foreach ($j in $guardJobs) {
@@ -772,32 +776,69 @@ function Sync-ConversationCapture {
     }
     Remove-Item -LiteralPath $specPath -Force -ErrorAction SilentlyContinue
     # 归一改过文件，需要重新统计进 changed 列表，交给调用方统一 git add -A 兜住
-  # 0.4.80: conversations 归一化目录整目录分包。capture 把上面四块逐文件归一化 + cwd 占位符化 +
-  #   billion-context 导出后的 conversations\ 整目录打成 conversations:main 包；apply 端在还原前
-  #   优先解包。双写策略：保留逐文件副本（不接 bundle.autoRelease）——会话数据的逐文件副本是 apply
-  #   端目录重映射/seq 护栏/cwd 改写的输入，删了会导致每轮 capture 重建又删除、git 反复增删；双写
-  #   最稳。指纹源与打包源都是仓库侧归一化目录 $convDir，指纹未变直接复用已有包。
+  # 0.4.80: conversations 归一化目录整目录分包；0.4.106: 改为 16 个稳定分片。
+  #   原 conversations:main 单槽 ~745MB / 10 包，任一会话文件 append 都会令整槽指纹变化、
+  #   10 包全部重打（实测 64s，占整轮 capture 的 1/3）。按相对路径 sha256 首字节 % 16 分桶后，
+  #   一个会话文件变化只影响 1 个分片（~40MB / 1 包），其余 15 个分片指纹命中直接复用。
+  #   硬链接暂存与 $convDir 同卷（$RepoRoot\workspace），不复制文件内容；暂存目录在 finally 删除。
+  #   双写策略不变：保留逐文件副本供 apply 端目录重映射 / seq 护栏 / cwd 改写使用。
   if (Test-BundleEnabled $T) {
-    # 0.4.80: Sync-BundleSlot 自身不检查 excludeSlots（与 Test-BundleSlotCaptured 不同），
-    # 用户在高级开关里拉黑 conversations 时必须在这里显式挡住，否则黑名单元效、仍会重复打包。
     $cbExcl = @()
     if ($T -and $T.Contains('bundle.excludeSlots')) { $cbExcl = @($T['bundle.excludeSlots'] | ForEach-Object { [string]$_ }) }
-    $cbBlocked = ($cbExcl -contains 'conversations:main' -or $cbExcl -contains 'conversations' -or $cbExcl -contains 'main')
+    $cbBlocked = ($cbExcl -contains 'conversations:main' -or $cbExcl -contains 'conversations' -or ($cbExcl | Where-Object { $_ -like 'conversations:shard-*' }))
     if ($cbBlocked) {
-      Say '  会话目录 conversations:main 已被 bundle.excludeSlots 排除，本槽保留逐文件同步'
+      Say '  会话目录 conversations 分片已被 bundle.excludeSlots 排除，本槽保留逐文件同步'
     } else {
+      $shardCount = 16
+      $shardStageRoot = Join-Path (Join-Path $RepoRoot 'workspace') ('.bundle-shards-' + $PID)
       try {
-        $cbState = Test-BundleSlotCaptured $RepoRoot 'main' $convDir $DshHome $T 'conversations'
-        $cbFirst = -not $cbState.IsBundle
-        if ($cbFirst -or $cbState.Changed) {
-          $cbm = Sync-BundleSlot $RepoRoot 'main' $convDir $DshHome $T 'active' '' 'conversations'
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        $buckets = @()
+        for ($si = 0; $si -lt $shardCount; $si++) { $buckets += ,(New-Object System.Collections.ArrayList) }
+        try {
+          foreach ($f in @([IO.Directory]::EnumerateFiles($convDir, '*', [IO.SearchOption]::AllDirectories))) {
+            $rel = $f.Substring($convDir.Length).TrimStart('\', '/')
+            $h = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($rel.Replace('\', '/')))
+            $bi = [int]($h[0] % $shardCount)
+            [void]$buckets[$bi].Add([pscustomobject]@{ Full = $f; Rel = $rel })
+          }
+        } finally { $sha.Dispose() }
+        New-Item -ItemType Directory -Path $shardStageRoot -Force | Out-Null
+        $shardBuilt = 0; $shardReused = 0; $shardFiles = 0; $shardPkgs = 0; $shardMs = 0
+        for ($si = 0; $si -lt $shardCount; $si++) {
+          $items = @($buckets[$si])
+          if ($items.Count -eq 0) { continue }
+          $slotName = ('shard-{0:d2}' -f $si)
+          $stageDir = Join-Path $shardStageRoot $slotName
+          New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
+          foreach ($it in $items) {
+            $dst = Join-Path $stageDir $it.Rel
+            $dstDir = Split-Path -Parent $dst
+            if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+            $linked = $false
+            try { New-Item -ItemType HardLink -Path $dst -Target $it.Full -Force -ErrorAction Stop | Out-Null; $linked = $true } catch { $linked = $false }
+            if (-not $linked) {
+              try { Copy-Item -LiteralPath $it.Full -Destination $dst -Force -ErrorAction Stop }
+              catch { Warn ('  会话分片硬链接/复制失败，跳过：' + $it.Rel) }
+            }
+          }
+          # 复用 Sync-BundleSlot 的指纹缓存与打包逻辑；指纹未变时 Cached=true 且零 tar。
+          $cbm = Sync-BundleSlot $RepoRoot $slotName $stageDir $DshHome $T 'active' '' 'conversations'
           if ($cbm) {
-            Say ('  已打包会话归一化目录 conversations:main：{0} 个包 / {1} 个文件（缓存命中 {2}，{3}ms）' -f @($cbm.Packages).Count, ($cbm.ReusedFiles + $cbm.ChangedFiles), $cbm.ReusedFiles, $cbm.ElapsedMs)
-            $changed.Add(('workspace/bundles/conversations:main（conversations bundle，{0} 个）' -f @($cbm.Packages).Count)) | Out-Null
+            $shardBuilt++
+            if ($cbm.Cached) { $shardReused++ } else {
+              $changed.Add(('workspace/bundles/conversations:{0}（conversations shard，{1} 个）' -f $slotName, @($cbm.Packages).Count)) | Out-Null
+            }
+            $shardFiles += [int]($cbm.ReusedFiles + $cbm.ChangedFiles)
+            $shardPkgs += @($cbm.Packages).Count
+            $shardMs += [int]$cbm.ElapsedMs
           }
         }
+        Say ('  会话归一化目录 conversations 分片：{0}/{1} 槽命中缓存 / {2} 槽、{3} 个包、{4} 个文件（指纹 {5}ms）' -f $shardReused, $shardCount, $shardBuilt, $shardPkgs, $shardFiles, $shardMs)
       } catch {
-        Warn ('会话目录 conversations:main 分包失败，本槽保留逐文件同步：' + $_.Exception.Message)
+        Warn ('  会话目录 conversations 分包失败，本槽保留逐文件同步：' + $_.Exception.Message)
+      } finally {
+        if (Test-Path -LiteralPath $shardStageRoot) { Remove-Item -LiteralPath $shardStageRoot -Recurse -Force -ErrorAction SilentlyContinue }
       }
     }
   }
@@ -1395,39 +1436,25 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
     $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
+    # 0.4.106 单次读取：整文件一次 ReadAllBytes，前 64KB 二进制探测直接复用同一 buffer，
+    # 消除「OpenRead 64KB 探测 + ReadAllBytes 整读」的两次磁盘读与临时数组拷贝。
+    $bytes = [IO.File]::ReadAllBytes($src)
     if (-not $bin) {
-      # 0.4.105：只读前 64KB 探测，NUL 或非法 UTF-8 字节序列都判二进制；
+      # 0.4.105：NUL 或非法 UTF-8 字节序列都判二进制；
       # zstd 等压缩流可能没有 0x00，旧兜底会把每个非法字节写成 EF BF BD。
-      $probe = New-Object byte[] 65536
-      try {
-        $fs = [IO.File]::OpenRead($src)
-        try {
-          $n = 0
-          while ($n -lt $probe.Length) {
-            $got = $fs.Read($probe, $n, $probe.Length - $n)
-            if ($got -le 0) { break }
-            $n += $got
-          }
-        } finally { $fs.Dispose() }
-        if ($n -gt 0) {
-          $checkLen = $n
-          if ($checkLen -ge $probe.Length) { $checkLen = $checkLen - 3 }
-          if ($checkLen -gt 0) {
-            $check = New-Object byte[] $checkLen
-            [Array]::Copy($probe, $check, $checkLen)
-            if ($check -contains 0) { $bin = $true }
-            if (-not $bin) {
-              try {
-                $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
-                [void]$strictUtf8.GetString($check, 0, $check.Length)
-              } catch [System.Text.DecoderFallbackException] { $bin = $true }
-            }
-          }
+      $checkLen = [Math]::Min($bytes.Length, 65536)
+      if ($checkLen -ge 65536) { $checkLen = $checkLen - 3 }
+      if ($checkLen -gt 0) {
+        if ([Array]::IndexOf($bytes, [byte]0, 0, $checkLen) -ge 0) { $bin = $true }
+        if (-not $bin) {
+          try {
+            $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+            [void]$strictUtf8.GetString($bytes, 0, $checkLen)
+          } catch [System.Text.DecoderFallbackException] { $bin = $true }
         }
-      } catch { }
+      }
     }
     if ($bin) { CopyTracked $src $dst $label; return }
-    $bytes = [IO.File]::ReadAllBytes($src)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     try {
       $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
@@ -1440,7 +1467,9 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
     $text = $text -replace "`r`n", "`n"
     $text = ConvertTo-TokenText $text $roots
     if (Test-Path -LiteralPath $dst) {
-      if ((Get-RepoText $dst) -ceq $text) { Say ("  =  " + $label + "（无变化）"); return }
+      # 0.4.106 日志降噪：无变化文件占推送日志 80%+ 行，逐行 Say 会同步写盘拖慢 capture；
+      # 内容一致直接静默 return，有变化仍走 Ok("更新 ...")。
+      if ((Get-RepoText $dst) -ceq $text) { return }
     }
     [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
     $changed.Add($label) | Out-Null
@@ -1572,39 +1601,25 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
     $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
+    # 0.4.106 单次读取：整文件一次 ReadAllBytes，前 64KB 二进制探测直接复用同一 buffer，
+    # 消除「OpenRead 64KB 探测 + ReadAllBytes 整读」的两次磁盘读与临时数组拷贝。
+    $bytes = [IO.File]::ReadAllBytes($src)
     if (-not $bin) {
-      # 0.4.105：只读前 64KB 探测，NUL 或非法 UTF-8 字节序列都判二进制；
+      # 0.4.105：NUL 或非法 UTF-8 字节序列都判二进制；
       # zstd 等压缩流可能没有 0x00，旧兜底会把每个非法字节写成 EF BF BD。
-      $probe = New-Object byte[] 65536
-      try {
-        $fs = [IO.File]::OpenRead($src)
-        try {
-          $n = 0
-          while ($n -lt $probe.Length) {
-            $got = $fs.Read($probe, $n, $probe.Length - $n)
-            if ($got -le 0) { break }
-            $n += $got
-          }
-        } finally { $fs.Dispose() }
-        if ($n -gt 0) {
-          $checkLen = $n
-          if ($checkLen -ge $probe.Length) { $checkLen = $checkLen - 3 }
-          if ($checkLen -gt 0) {
-            $check = New-Object byte[] $checkLen
-            [Array]::Copy($probe, $check, $checkLen)
-            if ($check -contains 0) { $bin = $true }
-            if (-not $bin) {
-              try {
-                $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
-                [void]$strictUtf8.GetString($check, 0, $check.Length)
-              } catch [System.Text.DecoderFallbackException] { $bin = $true }
-            }
-          }
+      $checkLen = [Math]::Min($bytes.Length, 65536)
+      if ($checkLen -ge 65536) { $checkLen = $checkLen - 3 }
+      if ($checkLen -gt 0) {
+        if ([Array]::IndexOf($bytes, [byte]0, 0, $checkLen) -ge 0) { $bin = $true }
+        if (-not $bin) {
+          try {
+            $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+            [void]$strictUtf8.GetString($bytes, 0, $checkLen)
+          } catch [System.Text.DecoderFallbackException] { $bin = $true }
         }
-      } catch { }
+      }
     }
     if ($bin) { CopyTracked $src $dst $label; return }
-    $bytes = [IO.File]::ReadAllBytes($src)
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     try {
       $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
@@ -1617,7 +1632,9 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
     $text = $text -replace "`r`n", "`n"
     $text = ConvertTo-TokenText $text $roots
     if (Test-Path -LiteralPath $dst) {
-      if ((Get-RepoText $dst) -ceq $text) { Say ("  =  " + $label + "（无变化）"); return }
+      # 0.4.106 日志降噪：无变化文件占推送日志 80%+ 行，逐行 Say 会同步写盘拖慢 capture；
+      # 内容一致直接静默 return，有变化仍走 Ok("更新 ...")。
+      if ((Get-RepoText $dst) -ceq $text) { return }
     }
     [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
     $changed.Add($label) | Out-Null
@@ -1904,5 +1921,18 @@ if ($changed.Count -eq 0) {
 # 0.4.28（issue #3）：把本轮因「路径过长 / 枚举失败」跳过的目录写成 skipped notice，
 # 面板与退出小结里能看见，而不是让它们静默地没同步。放在最后：所有枚举都跑完了。
 Write-SyncLongPathSkips $DshHome '抓取'
+
+# 0.4.106 阻断式一致性门禁 A：commit/push 之前核对本机↔仓库数据完整性。
+# 任何坏档、跳号、清单损坏、bundle 缺失/SHA 不符、护栏未启用都直接 Die，阻止带病推送。
+if (-not $SkipWorkspace) {
+  $gate = Invoke-ConsistencyGate -Mode capture -RepoRoot $RepoRoot -AppRoot $AppRoot -ScriptRoot $PSScriptRoot -Guard $script:LastSessionLogGuard
+  if ($gate.Skipped) {
+    Warn ("阻断式一致性门禁跳过（{0}）" -f $gate.Reason)
+  } elseif (-not $gate.Ok) {
+    Die ("阻断式一致性门禁未通过，已停止（未提交/未推送）：{0}；报告：{1}" -f $gate.Reason, $gate.ReportPath)
+  } else {
+    Ok ("阻断式一致性门禁通过：会话日志/清单/bundle 完整，报告 {0}" -f $gate.ReportPath)
+  }
+}
 
 exit 0

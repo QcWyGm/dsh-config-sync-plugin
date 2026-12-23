@@ -165,7 +165,7 @@ function cmdExport(sessionId, outFile, allBlocks, full) {
       format: FORMAT,
       kind: 'billion-context-compaction-state',
       sessionId,
-      exportedAt: Date.now(),
+      exportedAt: 0,
       schemaUserVersion: db.prepare('PRAGMA user_version').get().user_version,
       sessionColumns: sessCols,
       session: row,
@@ -394,15 +394,19 @@ function cmdSync(specFile, outFile) {
           const getC = db.prepare('SELECT bytes FROM content WHERE hash = ?')
           for (const h of wanted) { const c = getC.get(h); if (c) content[h] = Buffer.from(c.bytes).toString('utf8') }
           const dump = {
-            format: FORMAT, kind: 'billion-context-compaction-state', sessionId: sid, exportedAt: Date.now(),
+            format: FORMAT, kind: 'billion-context-compaction-state', sessionId: sid, exportedAt: 0,
             schemaUserVersion: db.prepare('PRAGMA user_version').get().user_version,
             sessionColumns: sessInfo.map((c) => c.name), blockColumns: blocksInfo.map((c) => c.name),
             session: row, blocks, refs, deadRefs, ccrEntries: ccr, sessionExt: ext, checkpoints, content,
             omitted: ['messages', 'message_media', 'checkpoint.state_hash'],
           }
           const out = path.join(repoDir, sid + '.json')
-          writeFileSync(out, JSON.stringify(dump), 'utf8')
-          result.exported.push({ sessionId: sid, blocks: blocks.length, refs: refs.length, content: Object.keys(content).length, bytes: statSync(out).size })
+          const text = JSON.stringify(dump)
+          // 导出内容确定性 + 未变化时跳过写入：避免每轮抓取重写上千个 JSON 的 mtime，
+          // 导致 conversations 的 16 个稳定分片指纹全变、18 个 tgz 包重复重打。
+          const unchanged = existsSync(out) && readFileSync(out, 'utf8') === text
+          if (!unchanged) writeFileSync(out, text, 'utf8')
+          result.exported.push({ sessionId: sid, blocks: blocks.length, refs: refs.length, content: Object.keys(content).length, bytes: statSync(out).size, unchanged })
         } catch (err) {
           result.failed.push({ sessionId: sid, error: String(err && err.message ? err.message : err) })
         }

@@ -1995,8 +1995,8 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       capDefs.length === 2 && capDefs.every((d) => d.includes("'.zstd', '.zst'")), 'capture.ps1')
     check('ZSTD 0.4.105 两处按 64KB 探测 NUL + 非法 UTF-8 字节序列',
       capDefs.length === 2 && capDefs.every((d) =>
-        d.includes('New-Object byte[] 65536')
-        && d.includes('$check -contains 0')
+        d.includes('65536')
+        && (d.includes('$check -contains 0') || d.includes('[Array]::IndexOf($bytes, [byte]0, 0, $checkLen) -ge 0'))
         && d.includes('System.Text.UTF8Encoding -ArgumentList $false, $false')
         && d.includes('catch [System.Text.DecoderFallbackException]')), 'capture.ps1')
     check('ZSTD 0.4.105 整文件严格 UTF-8 解码失败也走字节保真',

@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  loadLog, restAfterHeader, compareRaw, compareSeqs, findGaps, seqTailOf, mergeLogs,
+  loadLog, parseBuf, restAfterHeader, compareRaw, compareSeqs, findGaps, seqTailOf, mergeLogs,
 } from './session-log-lib.mjs';
 
 /** 中间产物一律落在临时目录，绝不写进会话目录（DSH 会扫那个目录） */
@@ -68,24 +68,84 @@ export function decide(srcFile, dstFile) {
 
   const sSize = fs.statSync(srcFile).size;
   const dSize = fs.statSync(dstFile).size;
-  if (sSize === dSize) {
-    const a = fs.readFileSync(srcFile);
-    const b = fs.readFileSync(dstFile);
-    if (a.equals(b)) {
+  // 两侧各读一次；后面所有分支复用这两个 Buffer，避免同一文件被读两遍。
+  const A = fs.readFileSync(srcFile);
+  const B = fs.readFileSync(dstFile);
+  if (A.equals(B)) {
+    out.ok = true;
+    out.action = 'keep_dst';
+    out.relation = 'identical';
+    out.detail = '两边字节完全相同';
+    out.srcInfo = { bytes: sSize };
+    out.dstInfo = { bytes: dSize };
+    out.fastPath = 'byte_identical';
+    return out;
+  }
+
+  // 字节快路径：append-only 多帧 zstd 的同源关系由「去掉首帧后的字节前缀」唯一决定，
+  // 无需解压全部事件即可判定 identical / 前缀关系。
+  //   - identical / a_is_prefix_of_b：不写目标，零解压；坏档由阻断式门禁
+  //     (sync-consistency-gate.mjs) 的全量 parseLog + findGaps 兜底拦截。
+  //   - b_is_prefix_of_a：只需解析源一次确认自身 seq 连续，再安全覆盖。
+  //   - fork / 首帧切不出：回退完整两侧解析与 seq 并集逻辑。
+  let S = null;
+  let D = null;
+  let cmp = null;
+  const restS = restAfterHeader(A);
+  const restD = restAfterHeader(B);
+  if (restS && restD) {
+    cmp = compareRaw(restS, restD);
+    out.byteRelation = cmp.relation;
+    if (cmp.relation === 'identical') {
       out.ok = true;
       out.action = 'keep_dst';
       out.relation = 'identical';
-      out.detail = '两边字节完全相同';
+      out.detail = '去掉首帧后字节一致，同源且同步';
       out.srcInfo = { bytes: sSize };
       out.dstInfo = { bytes: dSize };
+      out.fastPath = 'byte_identical_rest';
+      return out;
+    }
+    if (cmp.relation === 'a_is_prefix_of_b') {
+      out.ok = true;
+      out.action = 'keep_dst';
+      out.relation = 'src_prefix_of_dst';
+      out.detail = '源是目标的字节前缀，保留目标（不回退）';
+      out.srcInfo = { bytes: sSize };
+      out.dstInfo = { bytes: dSize };
+      out.fastPath = 'byte_prefix';
+      return out;
+    }
+    if (cmp.relation === 'b_is_prefix_of_a') {
+      try {
+        S = parseBuf(A, srcFile);
+      } catch (e) {
+        out.ok = false;
+        out.action = 'keep_dst';
+        out.relation = 'src_unreadable';
+        out.detail = `源无法解析（${e.message}），保留目标不动`;
+        return out;
+      }
+      out.srcInfo = summarize(S);
+      out.dstInfo = { bytes: dSize };
+      if (out.srcInfo.gaps > 0) {
+        out.ok = false;
+        out.action = 'keep_dst';
+        out.relation = 'src_corrupt';
+        out.detail = `源自身有 ${out.srcInfo.gaps} 处 seq 跳号（已坏），拒绝覆盖目标`;
+        return out;
+      }
+      out.ok = true;
+      out.action = 'take_src';
+      out.relation = 'dst_prefix_of_src';
+      out.detail = '目标是源的字节前缀且源 seq 连续，安全覆盖';
+      out.fastPath = 'byte_prefix';
       return out;
     }
   }
 
-  let S;
-  let D;
   try {
-    S = loadLog(srcFile);
+    S = S || parseBuf(A, srcFile);
   } catch (e) {
     out.ok = false;
     out.action = 'keep_dst';
@@ -94,7 +154,7 @@ export function decide(srcFile, dstFile) {
     return out;
   }
   try {
-    D = loadLog(dstFile);
+    D = parseBuf(B, dstFile);
   } catch (e) {
     out.ok = true;
     out.action = 'take_src';
@@ -165,32 +225,11 @@ export function decide(srcFile, dstFile) {
     return out;
   }
 
-  // 两边都自洽：先做字节前缀判定（最快最严），再做 seq 集合判定
-  const restS = restAfterHeader(S.buf);
-  const restD = restAfterHeader(D.buf);
-  const cmp = restS && restD ? compareRaw(restS, restD) : { relation: 'fork' };
-  out.byteRelation = cmp.relation;
-
-  if (cmp.relation === 'identical') {
-    out.ok = true;
-    out.action = 'keep_dst';
-    out.relation = 'identical';
-    out.detail = '去掉首帧后字节一致，同源且同步';
-    return out;
-  }
-  if (cmp.relation === 'b_is_prefix_of_a') {
-    out.ok = true;
-    out.action = 'take_src';
-    out.relation = 'dst_prefix_of_src';
-    out.detail = `目标落后 ${out.srcInfo.rows - out.dstInfo.rows} 个事件且是其字节前缀，安全覆盖`;
-    return out;
-  }
-  if (cmp.relation === 'a_is_prefix_of_b') {
-    out.ok = true;
-    out.action = 'keep_dst';
-    out.relation = 'src_prefix_of_dst';
-    out.detail = `源落后 ${out.dstInfo.rows - out.srcInfo.rows} 个事件，保留目标（不回退）`;
-    return out;
+  if (!out.byteRelation) {
+    const rs = restAfterHeader(S.buf);
+    const rd = restAfterHeader(D.buf);
+    cmp = rs && rd ? compareRaw(rs, rd) : { relation: 'fork' };
+    out.byteRelation = cmp.relation;
   }
 
   // 字节不是前缀关系：可能是「同一批事件被重新压过帧」，也可能是真分叉。用 seq 集合判定。
