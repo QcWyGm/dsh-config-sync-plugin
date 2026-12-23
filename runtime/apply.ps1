@@ -67,14 +67,14 @@ if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 $bundlePs1 = Join-Path $PSScriptRoot 'dsh-bundle.ps1'
 $bundleOk = $false
 if (Test-Path -LiteralPath $bundlePs1) {
-  try { $bundleOk = [bool](Select-String -LiteralPath $bundlePs1 -Pattern 'function Expand-BundlePartition' -Quiet) } catch { $bundleOk = $false }
+  try { $bundleOk = [bool](Select-String -LiteralPath $bundlePs1 -Pattern 'function Expand-BundlePartition' -Quiet) -and [bool](Select-String -LiteralPath $bundlePs1 -Pattern 'function Test-BundleDefenderBlock' -Quiet) } catch { $bundleOk = $false }
 }
 if (-not $bundleOk) {
   $pluginRuntimeDir = Join-Path $DshHome ('profiles\' + $ProfileName + '\node_modules\dsh-config-sync-plugin\runtime')
   $pluginBundle = Join-Path $pluginRuntimeDir 'dsh-bundle.ps1'
   $pluginHas = $false
   if (Test-Path -LiteralPath $pluginBundle) {
-    try { $pluginHas = [bool](Select-String -LiteralPath $pluginBundle -Pattern 'function Expand-BundlePartition' -Quiet) } catch { $pluginHas = $false }
+    try { $pluginHas = [bool](Select-String -LiteralPath $pluginBundle -Pattern 'function Expand-BundlePartition' -Quiet) -and [bool](Select-String -LiteralPath $pluginBundle -Pattern 'function Test-BundleDefenderBlock' -Quiet) } catch { $pluginHas = $false }
   }
   if ($pluginHas) {
     Copy-Item -LiteralPath $pluginBundle -Destination $bundlePs1 -Force
@@ -84,6 +84,8 @@ if (-not $bundleOk) {
   }
 }
 . $bundlePs1
+# 0.4.107：单次进程内多次点源时清空 Defender 跳过台账，避免把上一轮记录算进本轮门禁。
+$script:BundleApplySkipped = New-Object System.Collections.ArrayList
 
 # ---------- 高级开关（0.4.28） ----------
 $T = Get-SyncToggles $DshHome
@@ -316,10 +318,22 @@ function Sync-WorkspaceApply {
           $bd = Join-Path (Join-Path $BackupDir ("workspace\" + $e.Slot)) $rel
           $bdd = Split-Path -Parent $bd
           if (-not (Test-Path -LiteralPath $bdd)) { New-Item -ItemType Directory -Path $bdd -Force | Out-Null }
-          Copy-Item -LiteralPath $d -Destination $bd -Force
+          try { Copy-Item -LiteralPath $d -Destination $bd -Force -ErrorAction Stop }
+          catch {
+            if (-not (Test-BundleDefenderBlock $_)) { throw }
+            Warn ('Windows Defender 拦截备份跳过：' + $rel + '（' + $_.Exception.Message + '）')
+          }
           $nBk++
         }
-        Copy-Item -LiteralPath $s -Destination $d -Force; $nAdd++
+        try {
+          Copy-Item -LiteralPath $s -Destination $d -Force -ErrorAction Stop; $nAdd++
+        } catch {
+          if (-not (Test-BundleDefenderBlock $_)) { throw }
+          Add-SyncNotice -Kind 'skipped' -Path $rel -Reason ('Windows Defender 拦截，工作区文件未落地：' + $_.Exception.Message)
+          Warn ('Windows Defender 拦截单个文件，已跳过：' + $rel)
+          [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $e.LocalPath; Rel = $rel; Reason = [string]$_.Exception.Message })
+          continue
+        }
       }
     }
     # 本机多出的文件：默认不动只提示，加 -PruneWorkspace 才删
@@ -1667,7 +1681,15 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
         continue
       }
     }
-    Copy-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Destination (Get-LongPathSafe $dstFile) -Force
+    try {
+      Copy-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Destination (Get-LongPathSafe $dstFile) -Force -ErrorAction Stop
+    } catch {
+      if (-not (Test-BundleDefenderBlock $_)) { throw }
+      Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason ('Windows Defender 拦截，记忆文件未落地：' + $_.Exception.Message)
+      Warn ('Windows Defender 拦截单个记忆文件，已跳过：mnemon\' + $rel)
+      [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $mnemonDst; Rel = ("mnemon\" + $rel); Reason = [string]$_.Exception.Message })
+      continue
+    }
     # 记忆库里存着 holographic store 的绝对路径（D:\\DeepSeekHarness\\mnemon\\...），必须换成本机路径。
     # 只对本次实际还原的文件做，避免改动关闭分区的本机文件。
     if ($mf.Extension.ToLower() -in $mnTextExt) { Expand-AppRootFile (Get-LongPathSafe $dstFile) $appRootFwd | Out-Null }
@@ -1792,10 +1814,12 @@ foreach ($pd in $pluginDataDirsApply) {
 # 万一拉错了还能从 $BackupDir 里捞回来。
 function Expand-TokenTree([string]$dir, $roots) {
   if (-not (Test-Path -LiteralPath $dir)) { return }
-  $binExt = @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf')
+  $binExt = @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zst', '.zstd', '.pyc', '.enc', '.pak')
   foreach ($fi in @(Get-TreeFiles -Root $dir -Quiet)) {
     if ($fi.Extension.ToLower() -in $binExt) { continue }
     $safe = Get-LongPathSafe $fi.FullName
+    # 0.4.107：无扩展名/魔数二进制绝不进文本展开与回写（原 corruption 根因）
+    if (Test-SyncBinaryBytes ([IO.File]::ReadAllBytes($safe))) { continue }
     $raw = Read-TextPreserveBom $safe
     if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
       $raw = Protect-LiteralTokens $raw
@@ -1921,7 +1945,9 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
         }
         Copy-Item -LiteralPath $itemSrc -Destination $dst -Force
         # 只展开这一个文件（整目录展开会改到用户同目录下的其他文件）
-        if (([IO.Path]::GetExtension([string]$dst)).ToLower() -notin @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm', '.pdf')) {
+        if (([IO.Path]::GetExtension([string]$dst)).ToLower() -notin @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zst', '.zstd', '.pyc', '.enc', '.pak')) {
+          # 0.4.107：二进制字节级门控，防 U+FFFD 回写
+          if (Test-SyncBinaryBytes ([IO.File]::ReadAllBytes($dst))) { continue }
           $raw = Read-TextPreserveBom $dst
           if ($raw -match '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') {
             $raw = Protect-LiteralTokens $raw
@@ -2229,6 +2255,21 @@ if (Test-SyncGroupEnabled $Scope 'profile') {
     if ($bm -eq 0) { Ok '插件备份无需清理' }
   }
 }
+# 0.4.107：判断「仓库文本含 {{APP_ROOT}} 等占位符、落地文本已展开为本机路径」
+# 是否属于设计内差异。两边统一经 Expand-TokenText → ConvertTo-TokenText 归一到
+# 占位符空间（并统一 LF）再比；非文本、过大或仓库端不含占位符时返回 $false。
+function Test-SyncTokenNormalizedEqual([string]$repoFile, [string]$localFile, $roots) {
+  try {
+    if ((Get-Item -LiteralPath $repoFile -Force).Length -gt 10485760) { return $false }
+    if ((Get-Item -LiteralPath $localFile -Force).Length -gt 10485760) { return $false }
+    $repoRaw = [IO.File]::ReadAllText($repoFile)
+    if ($repoRaw -notmatch '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') { return $false }
+    $localRaw = [IO.File]::ReadAllText($localFile)
+    $repoNorm = (ConvertTo-TokenText (Expand-TokenText $repoRaw $roots) $roots) -replace "`r`n", "`n"
+    $localNorm = (ConvertTo-TokenText $localRaw $roots) -replace "`r`n", "`n"
+    return ($repoNorm -eq $localNorm)
+  } catch { return $false }
+}
 function Invoke-PullContentVerify {
   # 0.4.28：逐文件核对「仓库 → 本机」的内容一致性。
   # 0.4.27 的落地检查只有结构判据，没有一条能发现「文件没落地 / 落地了但内容不同」。
@@ -2254,6 +2295,7 @@ function Invoke-PullContentVerify {
     @{ Repo = 'mnemon';        Dst = (Join-Path $AppRoot 'mnemon');          Label = 'mnemon'; Direct = $true; MissingOnly = $true }
   )
   $maxReport = 12
+  $cvIssueOmitted = 0
   $verifyRoots = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
   foreach ($p in $pairs) {
     $srcRoot = Join-Path $RepoRoot $p.Repo
@@ -2286,6 +2328,7 @@ function Invoke-PullContentVerify {
           if (-not (Test-Path -LiteralPath $target)) {
             $stat.missing++
             if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('missing:' + $p.Label + '/' + $it.id + '/' + $rel)) | Out-Null }
+            else { $cvIssueOmitted++ }
             continue
           }
           $stat.checked++
@@ -2312,6 +2355,7 @@ function Invoke-PullContentVerify {
       if (-not (Test-Path -LiteralPath $dst)) {
         $stat.missing++
         if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('missing:' + $p.Label + '/' + $rel)) | Out-Null }
+        else { $cvIssueOmitted++ }
         continue
       }
       $stat.checked++
@@ -2322,13 +2366,19 @@ function Invoke-PullContentVerify {
       # 0.4.55：size 不同必为内容不同，先比长度，省掉双端全量哈希。
       $dstItem = Get-Item -LiteralPath $dst -Force
       if ($f.Length -ne [long]$dstItem.Length) {
+        # 0.4.107：仓库侧含 {{APP_ROOT}} 等占位符、落地侧已展开为本机路径时，
+        # 统一归一到占位符空间再比，避免把设计内展开误报成 diff。
+        if (Test-SyncTokenNormalizedEqual $f.FullName $dst $verifyRoots) { continue }
         $stat.diff++
         if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
+        else { $cvIssueOmitted++ }
         continue
       }
       if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
+        if (Test-SyncTokenNormalizedEqual $f.FullName $dst $verifyRoots) { continue }
         $stat.diff++
         if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
+        else { $cvIssueOmitted++ }
       }
     }
   }
@@ -2469,6 +2519,12 @@ function Invoke-PullContentVerify {
           $localN = @(Get-TreeFiles -Root $localPath -Quiet | Where-Object { -not (Test-WorkspaceIgnored (Get-RelPath $localPath $_.FullName)) }).Count
         }
         $counts[('workspace/' + $slot)] = [ordered]@{ repo = $repoN; local = $localN; delta = ($repoN - $localN) }
+        # 0.4.107：limits.defaultWorkspaceFiles=false 时 apply 主动跳过该槽内容还原
+        # （见 Sync-WorkspaceApply 同开关分支），落地核对不能再报 count-short。
+        if ($slot -ieq 'default-workspace' -and -not (Test-SyncToggle $T 'limits.defaultWorkspaceFiles')) {
+          $stat.skipped++
+          continue
+        }
         if ($repoN -gt $localN) {
           $stat.issues.Add(('count-short:workspace/' + $slot)) | Out-Null
           Add-SyncNotice -Kind 'landing' -Path ('count/workspace/' + $slot) -Reason ('仓库 {0} 个文件，本机只有 {1} 个（差 {2} 个）' -f $repoN, $localN, ($repoN - $localN))
@@ -2477,6 +2533,8 @@ function Invoke-PullContentVerify {
     }
   }
   $stat['counts'] = $counts
+  $stat['issuesTruncated'] = [bool]($cvIssueOmitted -gt 0)
+  $stat['issuesOmitted'] = [int]$cvIssueOmitted
   $cvSw.Stop()
   $stat['degraded'] = [ordered]@{
     workspaceHash = [bool]$cvWsHash
@@ -2582,6 +2640,11 @@ function Test-PullLanding {
   foreach ($ub in @($unresolved)) {
     Add-SyncNotice -Kind 'landing' -Path $ub -Reason 'bundle 本机不可解析，工作区/会话已落地但相关功能不可用。'
   }
+  # 6.5) 0.4.107：汇总 Defender 拦截跳过台账，使一致性门禁感知「有文件未落地」
+  foreach ($sk in @($script:BundleApplySkipped)) {
+    $issues += ('defender-skipped:' + $sk.Rel)
+    Add-SyncNotice -Kind 'landing' -Path $sk.Rel -Reason ('Windows Defender 拦截，文件未落地：' + $sk.Reason)
+  }
   # 7) 本机 profile 若仍用 link: 指向 AppRoot 下的本地源码目录，那目录必须存在。
   #    0.4.19：不再写死两个插件名——遍历 profile\package.json 全部 link: 依赖，leaf 缺目录就报。
   $localProfilePkg = Join-Path $ProfileDir 'package.json'
@@ -2629,12 +2692,15 @@ function Test-PullLanding {
     }
     if ($verifyStat.Contains('counts')) { $out['verify']['counts'] = $verifyStat.counts }
     if ($verifyStat.Contains('degraded')) { $out['verify']['degraded'] = $verifyStat.degraded }
+    $out['verify']['issuesTruncated'] = [bool]$verifyStat.issuesTruncated
+    $out['verify']['issuesOmitted'] = [int]$verifyStat.issuesOmitted
   }
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'pull-landing-check.json'), ($out | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
   } catch { Warn ('写 pull-landing-check.json 失败：' + $_.Exception.Message) }
   if ($issues.Count -gt 0) {
-    Warn ("落地后验证未通过：" + ($issues -join '、') + "（详见 " + $DshHome + "\pull-landing-check.json）")
+    $omitHint = if ($verifyStat -and $verifyStat.issuesTruncated) { "（另省略 $($verifyStat.issuesOmitted) 条同类明细，verify.issuesTruncated=true）" } else { '' }
+    Warn ("落地后验证未通过：" + ($issues -join '、') + $omitHint + "（详见 " + $DshHome + "\pull-landing-check.json）")
     if (Test-SyncToggle $T 'landing.blockOnFail') {
       Die ("落地后验证未通过，已按 landing.blockOnFail 中止（备份点仍在 " + $BackupDir + "）：" + ($issues -join '、'))
     }

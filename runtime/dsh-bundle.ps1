@@ -504,6 +504,37 @@ function Test-BundlePackage([string]$PkgPath, [string]$ExpectSha256) {
 }
 
 # 8) 解包 + 路径安全校验 + mtime 还原（apply 侧）
+# 0.4.107：Windows Defender 实时保护可能在落盘单个文件时抛 ERROR_VIRUS_INFECTED(225 / 0x800700E1)；
+# 只把这类反病毒拦截降级为 warn + notice + 跳过台账，其余权限/占用/磁盘满等 IO 错误照旧抛出。
+if (-not (Get-Variable -Name BundleApplySkipped -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+  $script:BundleApplySkipped = New-Object System.Collections.ArrayList
+}
+function Test-BundleDefenderBlock($err) {
+  $cur = $err
+  while ($null -ne $cur) {
+    $ex = if ($cur -is [System.Management.Automation.ErrorRecord]) { $cur.Exception } else { $cur }
+    if ($ex) {
+      $hr = [uint32]($ex.HResult -band 0xFFFFFFFFL)
+      # ERROR_VIRUS_INFECTED=225(0x800700E1 / Int32 -2147024671), ERROR_VIRUS_DELETED=226(0x800700E2 / Int32 -2147024670)
+      # PowerShell 的 0x800700E1 字面量是负 Int32，需先 & 0xFFFFFFFFL 转无符号再比较
+      if ($hr -eq [uint32](0x800700E1 -band 0xFFFFFFFFL) -or $hr -eq [uint32](0x800700E2 -band 0xFFFFFFFFL)) { return $true }
+      if ($ex -is [System.ComponentModel.Win32Exception] -and ($ex.NativeErrorCode -eq 225 -or $ex.NativeErrorCode -eq 226)) { return $true }
+      $msg = [string]$ex.Message
+      if ($msg -match '病毒|潜在的垃圾软件|contains a virus|potentially unwanted|Windows Defender[^\r\n]*(阻止|拦截|blocked|detected|found)|Antimalware') { return $true }
+      if ($ex.InnerException) { $cur = $ex.InnerException; continue }
+    }
+    break
+  }
+  return $false
+}
+function Add-BundleApplySkip([string]$Rel, [string]$Target, [string]$Why) {
+  $msg = 'Windows Defender 拦截单个文件，已跳过并继续：' + $Rel + '（' + $Why + '）'
+  if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn $msg } else { Write-Host ('  [!]  ' + $msg) -ForegroundColor Yellow }
+  if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
+    Add-SyncNotice -Kind 'skipped' -Path $Rel -Reason ('Windows Defender 拦截，文件未落地：' + $Why)
+  }
+  [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $Target; Rel = $Rel; Reason = $Why })
+}
 function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$T = @{}) {
   $ErrorActionPreference = 'Stop'
   if (-not (Test-Path -LiteralPath $PkgPath)) { return 0 }
@@ -553,7 +584,14 @@ function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$
       if (-not $dst) { throw ('拒绝越界解包目标：' + $rel) }
       $dstDir = Split-Path -Parent $dst
       if (-not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
-      Copy-Item -LiteralPath $f -Destination $dst -Force
+      try {
+        Copy-Item -LiteralPath $f -Destination $dst -Force -ErrorAction Stop
+      } catch {
+        # 0.4.107：只降级 Defender 拦截；权限/占用/磁盘满等真实 IO 错误继续抛出。
+        if (-not (Test-BundleDefenderBlock $_)) { throw }
+        Add-BundleApplySkip $rel $TargetDir ([string]$_.Exception.Message)
+        continue
+      }
       if ($mtimeMap) {
         $prop = $mtimeMap.PSObject.Properties[$rel]
         if ($prop) { try { Set-BundleUtcTicks $dst ([long]$prop.Value) } catch { } }

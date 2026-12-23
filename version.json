@@ -1,11 +1,11 @@
 {
-  "version": "0.4.106-beta.1",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.106-beta.1/dsh-config-sync-plugin-0.4.106-beta.1.tgz",
+  "version": "0.4.107",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.107/dsh-config-sync-plugin-0.4.107.tgz",
   "releasedAt": "2026-12-23",
-  "prerelease": true,
-  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.106-beta.1：配置同步推送提速第一刀——会话日志护栏改字节快路径；conversations 按 sha256 稳定分 16 片并按槽独立缓存；billion-context 导出确定性化（去掉 Date.now + 内容未变跳过写入），消除 1132 个 JSON 每轮重写导致的 16 分片全量重打包；CopyTrackedTokens 单次读取 + 日志降噪；新增阻断式一致性门禁。真实抓取从 206.86s 降至 136.9s，分片缓存命中 16/16，门禁与 selftest/clientcheck 全通过。",
-  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.106-beta.1: first speedup pass for config sync push — byte fast path in session log guard; 16 stable sha256 conversation shards with per-slot fingerprint cache; deterministic billion-context export (remove Date.now, skip rewrite on identical content) eliminating 1132 JSON rewrites per capture that invalidated all shards; single-read CopyTrackedTokens and quieter logs; blocking consistency gate. Real capture dropped from 206.86s to 136.9s with 16/16 shard cache hits; gate, selftest and clientcheck all pass.",
+  "prerelease": false,
+  "notes": "0.4.107：隔离拉取测试缺陷修复——capture 侧引入魔数 + 严格 UTF-8 字节保真，修复无扩展名 content-addressable 二进制文件被文本回退写成 U+FFFD（附件 PNG 74833B 损毁）与 CRLF 被改 LF；apply 侧 Expand-TokenTree / extra 单文件增加二进制字节级门禁与严格 UTF-8 解码；fix-session-cwd.mjs 移除 65536 硬阈值改为精确首帧边界解压与 header.cwd 校验（329 个会话 cwd 修正失败归零）；Windows Defender 单文件拦截降级为 warn + notice + 跳过台账并纳入一致性门禁，不再整轮中止；skills 占位符文本归一对比、default-workspace 误报消除、issues 截断显式标注。selftest 全通过。",
+  "notesEn": "0.4.107: isolated pull test fixes — capture adds magic-byte + strict UTF-8 byte-preserving copies so extensionless content-addressable binaries are no longer corrupted into U+FFFD and CRLF is preserved; apply adds byte-level binary gating and strict UTF-8 decoding before token expansion; fix-session-cwd.mjs removes the 65536 hard cap in favor of exact first-frame zstd boundary decompression and header.cwd validation (329 session cwd fix failures -> 0); Windows Defender single-file blocks degrade to warn + notice + skip ledger integrated into the landing gate instead of aborting the whole pull; normalized placeholder comparison for skills, default-workspace false positive suppression, and explicit issues truncation flags. Full selftest passes.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 836313,
-  "sha256": "93f3bcdf39ce05c1dc9c4a072e37da94eaa4b70d9b7867d287e056b6595fdfc5"
+  "tgzBytes": 840697,
+  "sha256": "d59b5d4629f8905c69c0e755e5380787a46d730cd03edb434eb1b12f4fbffa74"
 }

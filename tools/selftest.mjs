@@ -990,14 +990,37 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
       && helperSrc.includes('emit(result)')
       && applySrc.includes('$resultPath'),
     'fix-session-cwd.mjs')
-  // 0.4.79：跨机会话头部修正——FHD 保留位判帧头 + 首帧边界合理性守卫，删掉「重写后变小」误判守卫
+  // 0.4.79：FHD 保留位判帧头；0.4.107：删除 65536 硬阈值，改为精确首帧边界解压 + header.cwd 校验
   check('会话头部修正用 FHD 保留位校验帧头（跨 Node/Electron 一致，不靠解压行为）',
     helperSrc.includes('((b[i + 4] >> 3) & 0x3) === 0'),
     'fix-session-cwd.mjs')
-  check('会话头部修正删除「重写后变小」守卫，改用首帧边界合理性守卫',
-    helperSrc.includes('end > 65536')
-      && !helperSrc.includes('rebuilt.length + 64'),
+  check('会话头部修正删除 65536 硬阈值，改用精确首帧边界 zstd 解压与 cwd 校验',
+    !helperSrc.includes('end > 65536')
+      && helperSrc.includes('zstdDecompressSync(buf.subarray(0, end))')
+      && helperSrc.includes('typeof boundaryHeader.cwd !== \'string\''),
     'fix-session-cwd.mjs')
+  // 0.4.107：二进制字节保真 + Defender 单文件降级 + 落地门禁感知跳过台账
+  check('0.4.107 capture 魔数与严格 UTF-8 门控保护无扩展名二进制',
+    captureSrc.includes('function Test-TrackedBinaryMagic')
+      && captureSrc.includes('function CopyTrackedBytes')
+      && captureSrc.includes('CopyTrackedBytes $src $dst $label; return'),
+    'capture.ps1')
+  check('0.4.107 apply 展开占位符前做二进制字节级门控',
+    applySrc.includes('function Expand-TokenTree')
+      && applySrc.includes('if (Test-SyncBinaryBytes ([IO.File]::ReadAllBytes($safe))) { continue }')
+      && commonSrc.includes('function Test-SyncBinaryBytes'),
+    'apply.ps1 / dsh-sync-common.ps1')
+  check('0.4.107 Defender 单文件拦截降级并纳入一致性门禁',
+    bundleSrc.includes('function Test-BundleDefenderBlock')
+      && bundleSrc.includes('0x800700E1 -band 0xFFFFFFFFL')
+      && applySrc.includes('defender-skipped:')
+      && applySrc.includes('if (-not (Test-BundleDefenderBlock $_)) { throw }'),
+    'dsh-bundle.ps1 / apply.ps1')
+  check('0.4.107 占位符文本归一对比与 issues 截断标注',
+    applySrc.includes('function Test-SyncTokenNormalizedEqual')
+      && applySrc.includes('issuesTruncated')
+      && applySrc.includes('issuesOmitted'),
+    'apply.ps1')
   check('面板有「同步内容」卡：逐组勾选 + 展开明细 + deleteCloud 开关',
     clientSrc.includes('function ScopeCard') && clientSrc.includes('callScope(')
     && clientSrc.includes('同步内容') && clientSrc.includes('Sync content')

@@ -507,9 +507,34 @@ function Convert-AppRootText([string]$text, [string]$appRoot, [string]$replaceme
 }
 
 # ---------- 文本读写（保 BOM） ----------
+# 0.4.107：魔数 + NUL + 严格 UTF-8 三连判据。还原侧展开占位符前必须先过这一关，
+# 否则无扩展名的 content-addressable 二进制文件会经宽松 UTF8.GetString 变成 U+FFFD 并回写损坏。
+function Test-SyncBinaryBytes([byte[]]$bytes) {
+  if ($null -eq $bytes -or $bytes.Length -eq 0) { return $false }
+  if ([Array]::IndexOf($bytes, [byte]0, 0, [Math]::Min($bytes.Length, 65536)) -ge 0) { return $true }
+  $magic = @(
+    @(0x89,0x50,0x4E,0x47), @(0xFF,0xD8), @(0x47,0x49,0x46,0x38),
+    @(0x50,0x4B,0x03,0x04), @(0x28,0xB5,0x2F,0xFD), @(0x25,0x50,0x44,0x46),
+    @(0x7F,0x45,0x4C,0x46), @(0x1F,0x8B), @(0x4D,0x5A)
+  )
+  foreach ($m in $magic) {
+    if ($bytes.Length -lt $m.Length) { continue }
+    $hit = $true
+    for ($i = 0; $i -lt $m.Length; $i++) { if ($bytes[$i] -ne [byte]$m[$i]) { $hit = $false; break } }
+    if ($hit) { return $true }
+  }
+  try {
+    $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+    [void]$strictUtf8.GetString($bytes)
+  } catch [System.Text.DecoderFallbackException] { return $true }
+  return $false
+}
+
 function Read-TextPreserveBom([string]$path) {
   $bytes = [IO.File]::ReadAllBytes($path)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
+  # 0.4.107：严格 UTF-8 解码；非法字节序列直接抛错，绝不静默替换为 U+FFFD 后回写。
+  $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+  $text = $strictUtf8.GetString($bytes)
   if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
   return $text
 }

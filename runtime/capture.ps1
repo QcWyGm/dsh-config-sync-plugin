@@ -97,7 +97,10 @@ function Get-NormalizedHash($path) {
     return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
   }
   $bytes = [IO.File]::ReadAllBytes($path)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
+  # 0.4.107：严格 UTF-8 解码，非法字节一律按原始字节哈希，避免 U+FFFD 替换造成哈希碰撞
+  $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+  try { $text = $strictUtf8.GetString($bytes) }
+  catch [System.Text.DecoderFallbackException] { return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash }
   # 字面 Replace 代替正则 -replace：\r\n→\n 是固定串替换，语义逐字节等价、哈希值不变，省掉正则引擎。
   $norm = $text.Replace("`r`n", "`n")
   return [BitConverter]::ToString($script:NormalizedHashSha.ComputeHash([Text.Encoding]::UTF8.GetBytes($norm)))
@@ -900,69 +903,103 @@ if ($WorkspaceOnly) {
   }
   return
 }
-function CopyNormalized($src, $dst) {
-  # 二进制原样拷贝；文本统一写成 LF（与 .gitattributes 的 eol=lf 对齐），并保留原文件的 UTF-8 BOM
-  $ext = [IO.Path]::GetExtension($src).ToLower()
-  if ($ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm')) {
-    Copy-Item -LiteralPath $src -Destination $dst -Force
-    return
+function CopyTrackedBytes($src, $dst, $label) {
+  # 0.4.107：字节保真唯一出口。原始字节 SHA-256 比对 + Copy-Item，
+  # 绝不经过 UTF-8 解码、U+FFFD 替换、CRLF→LF 或占位符替换。
+  if (Test-Path -LiteralPath $dst) {
+    if ((Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash) {
+      Say ("  =  " + $label + "（无变化）")
+      return
+    }
   }
-  $bytes = [IO.File]::ReadAllBytes($src)
-  $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
-  if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-  $text = $text -replace "`r`n", "`n"
-  $enc = New-Object Text.UTF8Encoding($hasBom, $false)
-  [IO.File]::WriteAllText($dst, $text, $enc)
+  Copy-Item -LiteralPath $src -Destination $dst -Force
+  $changed.Add($label) | Out-Null
+  Ok ("更新 " + $label)
+}
+function Test-TrackedBinaryMagic([byte[]]$bytes) {
+  # 0.4.107：无扩展名内容寻址文件（如 attachments/v1/objects/<sha256>）按魔数判二进制，
+  # 不能依赖扩展名白名单；PNG 首字节 0x89 同时也是非法 UTF-8 首字节。
+  if ($null -eq $bytes -or $bytes.Length -lt 4) { return $false }
+  return (
+    ($bytes[0] -eq 0x89 -and $bytes[1] -eq 0x50 -and $bytes[2] -eq 0x4E -and $bytes[3] -eq 0x47) -or  # PNG
+    ($bytes[0] -eq 0xFF -and $bytes[1] -eq 0xD8) -or                                                     # JPEG
+    ($bytes[0] -eq 0x47 -and $bytes[1] -eq 0x49 -and $bytes[2] -eq 0x46 -and $bytes[3] -eq 0x38) -or  # GIF
+    ($bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B -and $bytes[2] -eq 0x03 -and $bytes[3] -eq 0x04) -or  # ZIP
+    ($bytes[0] -eq 0x28 -and $bytes[1] -eq 0xB5 -and $bytes[2] -eq 0x2F -and $bytes[3] -eq 0xFD) -or  # zstd
+    ($bytes[0] -eq 0x25 -and $bytes[1] -eq 0x50 -and $bytes[2] -eq 0x44 -and $bytes[3] -eq 0x46) -or  # PDF
+    ($bytes[0] -eq 0x7F -and $bytes[1] -eq 0x45 -and $bytes[2] -eq 0x4C -and $bytes[3] -eq 0x46) -or  # ELF
+    ($bytes[0] -eq 0x1F -and $bytes[1] -eq 0x8B) -or                                                     # gzip
+    ($bytes[0] -eq 0x4D -and $bytes[1] -eq 0x5A -and $bytes[2] -eq 0x90 -and $bytes[3] -eq 0x00)      # PE
+  )
+}
+function CopyNormalized($src, $dst) {
+  # 0.4.107：保留向后兼容入口，统一走字节保真（含文本原行尾），不再做 CRLF→LF
+  CopyTrackedBytes $src $dst (Split-Path -Leaf $dst)
 }
 function Get-RepoText([string]$path) {
-  # 仓库里文件的现有文本：只去 BOM、统一 LF，不做占位符替换（用来判断是否真的需要重写）
+  # 仓库里文件的现有文本：严格 UTF-8 解码、只去 BOM、不做换行归一/占位符替换（用来判断是否真的需要重写）
   $bytes = [IO.File]::ReadAllBytes($path)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
+  $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+  $text = $strictUtf8.GetString($bytes)
   if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-  return ($text -replace "`r`n", "`n")
+  return $text
 }
 function Get-TrackedText([string]$path) {
-  # 取「用于写进仓库的规范文本」：去掉 BOM、CRLF→LF、客户端安装目录→{{APP_ROOT}}
+  # 取「用于写进仓库的文本」：严格 UTF-8 解码（非法字节抛 DecoderFallbackException，调用方按二进制字节保真）、
+  # 去 BOM、保留原行尾、客户端安装目录→{{APP_ROOT}}
   $bytes = [IO.File]::ReadAllBytes($path)
   $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
+  $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+  $text = $strictUtf8.GetString($bytes)
   if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-  $text = $text -replace "`r`n", "`n"
   return @{ Text = (Set-AppRootToken $text); Bom = $hasBom }
 }
 function NormalizeTree($dir) {
-  # 目录镜像后调用：把文本文件统一成 LF，并把客户端安装目录换成占位符，避免 git 因换行/盘符判成"有改动"
+  # 目录镜像后调用：文本仅做占位符化（保留原行尾，绝不 CRLF→LF），二进制直接跳过
   if (-not (Test-Path -LiteralPath $dir)) { return }
   # 0.4.28：逐目录枚举，超长路径不再打死整轮（这里遍历的是仓库副本，通常不长，但同一份函数也会被别处调）
   foreach ($fi in @(Get-TreeFiles -Root $dir -Quiet)) {
     $ext = $fi.Extension.ToLower()
     if ($ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm')) { continue }
     $safePath = Get-LongPathSafe $fi.FullName
-    $norm = Get-TrackedText $safePath
-    $raw = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($safePath))
-    if ($raw -ceq $norm.Text) { continue }
-    [IO.File]::WriteAllText($safePath, $norm.Text, (New-Object Text.UTF8Encoding($norm.Bom, $false)))
+    $bytes = [IO.File]::ReadAllBytes($safePath)
+    if (Test-TrackedBinaryMagic $bytes) { continue }
+    $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+    try { $raw = $strictUtf8.GetString($bytes) }
+    catch [System.Text.DecoderFallbackException] { continue }
+    $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+    if ($hasBom -and $raw.Length -gt 0 -and $raw[0] -eq [char]0xFEFF) { $raw = $raw.Substring(1) }
+    $norm = Set-AppRootToken $raw
+    if ($raw -ceq $norm) { continue }
+    [IO.File]::WriteAllText($safePath, $norm, (New-Object Text.UTF8Encoding($hasBom, $false)))
   }
 }
-function CopyTracked($src, $dst, $label) {
+function CopyTracked($src, $dst, $label, [switch]$ForceBinary) {
   $ext = [IO.Path]::GetExtension($src).ToLower()
-  if ($ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm')) {
-    $isNew = -not (Test-Path -LiteralPath $dst)
-    if (-not $isNew -and (Get-NormalizedHash $src) -eq (Get-NormalizedHash $dst)) {
-      Say ("  =  " + $label + "（无变化）")
-      return
-    }
-    CopyNormalized $src $dst
-    $changed.Add($label) | Out-Null
-    Ok ("更新 " + $label)
+  if ($ForceBinary -or $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.exe', '.dll', '.wasm')) {
+    CopyTrackedBytes $src $dst $label
+    return
+  }
+  # 0.4.107：严格 UTF-8 解码；非法字节/二进制魔数一律视为二进制走字节复制，
+  # 文本也保留原行尾（CRLF/LF 不改写），杜绝 EF BF BD 替换与 ~1.79x 膨胀。
+  $bytes = [IO.File]::ReadAllBytes($src)
+  $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+  try {
+    if (Test-TrackedBinaryMagic $bytes) { CopyTrackedBytes $src $dst $label; return }
+    $mine = Get-TrackedText $src
+  } catch [System.Text.DecoderFallbackException] {
+    CopyTrackedBytes $src $dst $label
     return
   }
   # 文本：和仓库里「原样文本」比较（不能把仓库文本也先做占位符替换，否则盘符残留会被判成"无变化"）
-  $mine = Get-TrackedText $src
   if (Test-Path -LiteralPath $dst) {
-    if ((Get-RepoText $dst) -ceq $mine.Text) {
-      Say ("  =  " + $label + "（无变化）")
+    try {
+      if ((Get-RepoText $dst) -ceq $mine.Text) {
+        Say ("  =  " + $label + "（无变化）")
+        return
+      }
+    } catch [System.Text.DecoderFallbackException] {
+      CopyTrackedBytes $src $dst $label
       return
     }
   }
@@ -1433,12 +1470,15 @@ if (Test-Path -LiteralPath $mnemonSrc) {
 # CopyTrackedTokens 原定义在下方 6.5 段，PowerShell 函数必须先定义再调用；这里提前定义一次
 # （下方同名定义幂等，重复定义不会出错），避免「CommandNotFoundException」打断整个 capture。
 function CopyTrackedTokens($src, $dst, $label, $roots) {
+  # 文本：占位符化（{{APP_ROOT}} / {{DSH_HOME}} / {{WORKSPACE_HOME}}）+ 保留原行尾；二进制：字节保真
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
     $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
     # 0.4.106 单次读取：整文件一次 ReadAllBytes，前 64KB 二进制探测直接复用同一 buffer，
     # 消除「OpenRead 64KB 探测 + ReadAllBytes 整读」的两次磁盘读与临时数组拷贝。
     $bytes = [IO.File]::ReadAllBytes($src)
+    if (-not $bin -and (Test-TrackedBinaryMagic $bytes)) { $bin = $true }
+    if ($bin) { CopyTrackedBytes $src $dst $label; return }
     if (-not $bin) {
       # 0.4.105：NUL 或非法 UTF-8 字节序列都判二进制；
       # zstd 等压缩流可能没有 0x00，旧兜底会把每个非法字节写成 EF BF BD。
@@ -1454,7 +1494,6 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
         }
       }
     }
-    if ($bin) { CopyTracked $src $dst $label; return }
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     try {
       $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
@@ -1464,12 +1503,12 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
       CopyTracked $src $dst $label; return
     }
     if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-    $text = $text -replace "`r`n", "`n"
     $text = ConvertTo-TokenText $text $roots
     if (Test-Path -LiteralPath $dst) {
       # 0.4.106 日志降噪：无变化文件占推送日志 80%+ 行，逐行 Say 会同步写盘拖慢 capture；
       # 内容一致直接静默 return，有变化仍走 Ok("更新 ...")。
-      if ((Get-RepoText $dst) -ceq $text) { return }
+      try { if ((Get-RepoText $dst) -ceq $text) { return } }
+      catch [System.Text.DecoderFallbackException] { CopyTrackedBytes $src $dst $label; return }
     }
     [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
     $changed.Add($label) | Out-Null
@@ -1597,13 +1636,15 @@ if ($PackLocalPlugins) {
 #     规则（排除名单、单文件上限）来自 <DshHome>\config-sync-extra.json，可在面板里改。
 #     已经被「插件设置与工作流」「记忆数据」覆盖的文件不重复收，避免仓库里出现两份。
 function CopyTrackedTokens($src, $dst, $label, $roots) {
-  # 文本：占位符化（{{APP_ROOT}} / {{DSH_HOME}} / {{WORKSPACE_HOME}}）+ LF；二进制：字节保真
+  # 文本：占位符化（{{APP_ROOT}} / {{DSH_HOME}} / {{WORKSPACE_HOME}}）+ 保留原行尾；二进制：字节保真
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
     $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
     # 0.4.106 单次读取：整文件一次 ReadAllBytes，前 64KB 二进制探测直接复用同一 buffer，
     # 消除「OpenRead 64KB 探测 + ReadAllBytes 整读」的两次磁盘读与临时数组拷贝。
     $bytes = [IO.File]::ReadAllBytes($src)
+    if (-not $bin -and (Test-TrackedBinaryMagic $bytes)) { $bin = $true }
+    if ($bin) { CopyTrackedBytes $src $dst $label; return }
     if (-not $bin) {
       # 0.4.105：NUL 或非法 UTF-8 字节序列都判二进制；
       # zstd 等压缩流可能没有 0x00，旧兜底会把每个非法字节写成 EF BF BD。
@@ -1619,7 +1660,6 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
         }
       }
     }
-    if ($bin) { CopyTracked $src $dst $label; return }
     $hasBom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     try {
       $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
@@ -1629,12 +1669,12 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
       CopyTracked $src $dst $label; return
     }
     if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
-    $text = $text -replace "`r`n", "`n"
     $text = ConvertTo-TokenText $text $roots
     if (Test-Path -LiteralPath $dst) {
       # 0.4.106 日志降噪：无变化文件占推送日志 80%+ 行，逐行 Say 会同步写盘拖慢 capture；
       # 内容一致直接静默 return，有变化仍走 Ok("更新 ...")。
-      if ((Get-RepoText $dst) -ceq $text) { return }
+      try { if ((Get-RepoText $dst) -ceq $text) { return } }
+      catch [System.Text.DecoderFallbackException] { CopyTrackedBytes $src $dst $label; return }
     }
     [IO.File]::WriteAllText($dst, $text, (New-Object Text.UTF8Encoding($hasBom, $false)))
     $changed.Add($label) | Out-Null

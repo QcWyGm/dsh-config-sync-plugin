@@ -151,11 +151,23 @@ for (const [dirName, cwd] of Object.entries(dirs)) {
       const newText = text.replace(/"cwd"\s*:\s*("(?:[^"\\]|\\.)*")/, `"cwd":${JSON.stringify(cwd)}`);
       const newFrame = zlib.zstdCompressSync(Buffer.from(newText, 'utf8'));
       let end = firstFrameEnd(buf, first);
-      // 首帧通常只有 header 一行、压缩后几百字节。旧二分法曾把 end 算到文件中部
-      // （实测 198844）导致正文整段丢失；扫描真帧头已从根上避免，这里再做一次
-      // 合理性兜底。绝不能用「文件大小不能变小」当守卫——那是误判根源（见下）。
-      if (end > 65536) {
-        throw new Error(`第一帧边界异常（${end} 字节），疑似算错帧边界，已跳过以免丢正文`);
+      // 首帧边界不再设 65536 硬上限：会话首帧可能合法地包含 header + 一批事件
+      // （实测合法首帧 267443 字节、全文件 66 帧），旧守卫把 329 个有效会话误判
+      // 「第一帧边界异常」而跳过 cwd 修正，导致目标机留下 {{APP_ROOT}} 占位符。
+      // 现在以 isFrameMagic 精确帧边界 + 该边界解压出的首帧 JSON 可解析 +
+      // 后续帧头自检为准；绝不能用「文件大小不能变小」当守卫——那是误判根源（见下）。
+      if (end <= 0 || end > buf.length) {
+        throw new Error(`第一帧边界异常（${end} 字节），超出文件范围，已跳过以免丢正文`);
+      }
+      let boundaryText;
+      try {
+        boundaryText = zlib.zstdDecompressSync(buf.subarray(0, end)).toString('utf8');
+        const boundaryHeader = JSON.parse(boundaryText.slice(0, boundaryText.indexOf('\n')));
+        if (!boundaryHeader || typeof boundaryHeader.cwd !== 'string') {
+          throw new Error('首帧缺少 header.cwd');
+        }
+      } catch (e) {
+        throw new Error(`第一帧边界（${end} 字节）解压或 header 解析失败：${e.message}，已跳过以免丢正文`);
       }
       // 历史写坏的文件里，第一帧边界之后还残留着 4 字节旧 checksum，
       // 真正可用的下一帧在后面的帧头处——顺手把这段残缺尾巴丢掉（自愈）。
