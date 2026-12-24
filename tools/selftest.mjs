@@ -10,7 +10,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import zlib from 'node:zlib'
@@ -1016,6 +1016,68 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
       && applySrc.includes('defender-skipped:')
       && applySrc.includes('if (-not (Test-BundleDefenderBlock $_)) { throw }'),
     'dsh-bundle.ps1 / apply.ps1')
+  // --- 0.4.108：Defender 全链路降级 + 二进制字节保真 + 会话日志首帧硬不变量 ---
+  const sll108 = pickTool('session-log-lib.mjs') ? readFileSync(pickTool('session-log-lib.mjs'), 'utf8') : ''
+  const slg108 = pickTool('session-log-guard.mjs') ? readFileSync(pickTool('session-log-guard.mjs'), 'utf8') : ''
+  const gate108 = pickTool('sync-consistency-gate.mjs') ? readFileSync(pickTool('sync-consistency-gate.mjs'), 'utf8') : ''
+  const repair108 = pickTool('repair-session-frame0.mjs') ? readFileSync(pickTool('repair-session-frame0.mjs'), 'utf8') : ''
+  const hashFn108 = (bundleSrc.match(/function Get-BundleNormalizedHash[\s\S]*?\r?\n\}/) || [''])[0]
+  const binBranch108 = (hashFn108.match(/if \([^\r\n]*(?:binaryExts -contains|Test-SyncBinaryBytes)[^\r\n]*\)\s*\{[\s\S]*?\r?\n\s*\}/) || [''])[0]
+  const copyFn108 = (commonSrc.match(/function Copy-FileSafe[\s\S]*?\r?\n\}/) || [''])[0]
+  const mergeFn108 = (commonSrc.match(/function CopyMerge[\s\S]*?\r?\n\}/) || [''])[0]
+  const verifyFn108 = (applySrc.match(/function Invoke-PullContentVerify[\s\S]*?\r?\n\}/) || [''])[0]
+  const capDefs108 = [...captureSrc.matchAll(/function CopyTrackedTokens\([\s\S]*?\r?\n\}/g)].map((m) => m[0])
+  const binExts108 = (commonSrc.match(/'compare\.binaryExts'\s*=\s*@\(([^)]*)\)/) || ['', ''])[1]
+  const newBinExts108 = ['.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py']
+  check('0.4.108 BundleCodecVersion 标记 binary-faithful 且槽位校验 codecVersion',
+    bundleSrc.includes("$script:BundleCodecVersion = '0.4.108-binary-faithful'")
+    && (bundleSrc.match(/codecVersion/g) || []).length >= 3
+    && /function Test-BundleSlotCaptured[\s\S]*?\r?\n\}/.test(bundleSrc)
+    && /function Sync-BundleSlot[\s\S]*?\r?\n\}/.test(bundleSrc), 'dsh-bundle.ps1')
+  check('0.4.108 Get-BundleNormalizedHash 二进制分支字节保真（无 UTF8 解码/CRLF 归一）',
+    hashFn108.includes('Test-SyncBinaryBytes') && binBranch108.length > 0
+    && !/\[Text\.Encoding\]::UTF8\.GetString|`r`n|\\r\\n/.test(binBranch108), 'dsh-bundle.ps1')
+  check('0.4.108 Add-BundleApplySkip 按 Rel|Target 去重并保留 Defender HRESULT 判定',
+    /function Add-BundleApplySkip[\s\S]*?\r?\n\}/.test(bundleSrc)
+    && /function Add-BundleApplySkip[\s\S]*?BundleApplySkipKeys[\s\S]*?\r?\n\}/.test(bundleSrc)
+    && /\$dedupeKey/.test(bundleSrc)
+    && bundleSrc.includes('0x800700E1 -band 0xFFFFFFFFL')
+    && bundleSrc.includes('function Test-BundleDefenderBlock'), 'dsh-bundle.ps1')
+  check('0.4.108 Copy-FileSafe try/catch 接 Defender 降级并支持 -BackupRole',
+    copyFn108.includes('$BackupRole') && copyFn108.includes('try {') && copyFn108.includes('catch')
+    && copyFn108.includes('Test-BundleDefenderBlock') && copyFn108.includes('Add-BundleApplySkip')
+    && copyFn108.includes('Get-Command'), 'dsh-sync-common.ps1')
+  check('0.4.108 CopyMerge 复用 Copy-FileSafe 逐文件降级',
+    mergeFn108.includes('Copy-FileSafe'), 'dsh-sync-common.ps1')
+  check('0.4.108 compare.binaryExts 补齐 7 类二进制扩展名',
+    newBinExts108.every((e) => binExts108.includes("'" + e + "'")), 'dsh-sync-common.ps1')
+  check('0.4.108 capture 快路径要求 codecVersion/Changed 一致且两处 CopyTrackedTokens $bin 补扩展名',
+    captureSrc.includes('codecVersion')
+    && /Changed[\s\S]{0,400}codecVersion|codecVersion[\s\S]{0,400}Changed/.test(captureSrc)
+    && capDefs108.length === 2
+    && capDefs108.every((d) => d.includes('$bin') && newBinExts108.every((e) => d.includes("'" + e + "'"))),
+    'capture.ps1')
+  check('0.4.108 apply Defender 接驳收敛 Add-BundleApplySkip 并导出 defender-skipped.json',
+    (applySrc.match(/Add-BundleApplySkip/g) || []).length >= 4
+    && applySrc.includes('defender-skipped.json')
+    && applySrc.includes('defender-skipped:'), 'apply.ps1')
+  check('0.4.108 Invoke-PullContentVerify 抽样字节比对 + conversations 语义/抽样核对',
+    verifyFn108.includes('byteSampled') && verifyFn108.includes('byteDiff')
+    && /plugin-data/.test(verifyFn108) && /extra/.test(verifyFn108)
+    && verifyFn108.includes('conversations'), 'apply.ps1')
+  check('0.4.108 session-log-lib 首帧单行硬不变量 frame0HasBody + 重复 seq 检测',
+    sll108.includes('frame0HasBody') && /duplicate|重复\s*seq/.test(sll108), 'runtime/tools/session-log-lib.mjs')
+  check('0.4.108 session-log-guard 快路径不信任污染首帧',
+    slg108.includes('frame0HasBody') && (slg108.includes('readCleanHeader') || slg108.includes('frame0Lines')),
+    'runtime/tools/session-log-guard.mjs')
+  check('0.4.108 sync-consistency-gate 校验首帧污染',
+    gate108.includes('frame0HasBody') && gate108.includes('parseBuf'),
+    'runtime/tools/sync-consistency-gate.mjs')
+  check('0.4.108 repair-session-frame0.mjs 提供 dry-run / --apply 幂等重建',
+    repair108.includes("'dry-run'") && repair108.includes('--apply')
+    && repair108.includes('repaired')
+    && (repair108.includes('frame0HasBody') || repair108.includes('readCleanHeader')),
+    'tools/repair-session-frame0.mjs')
   check('0.4.107 占位符文本归一对比与 issues 截断标注',
     applySrc.includes('function Test-SyncTokenNormalizedEqual')
       && applySrc.includes('issuesTruncated')
@@ -2026,6 +2088,180 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       capDefs.length === 2 && capDefs.every((d) =>
         d.includes('$strictUtf8.GetString($bytes, 0, $bytes.Length)')
         && /catch \[System\.Text\.DecoderFallbackException\][\s\S]{0,200}?CopyTracked \$src \$dst \$label; return/.test(d)), 'capture.ps1')
+  }
+
+  // --- 0.4.108 运行时夹具：会话日志首帧污染 + Defender 单文件降级 ---
+  const node24Path = 'G:\\DeepSeekHarness\\resources\\runtime\\primary-runtime\\dependencies\\node\\bin\\node.exe'
+  const node24 = existsSync(node24Path) ? node24Path : process.execPath
+  if (typeof zlib.zstdCompressSync !== 'function') {
+    check('0.4.108 运行时夹具：Node 支持 zstd', false, `当前 ${process.version} 无 zstdCompressSync`)
+  } else {
+    const fx108 = mkdtempSync(join(tmpdir(), 'cfg-sync-04108-'))
+    try {
+      const frame108 = (text) => zlib.zstdCompressSync(Buffer.from(text + '\n', 'utf8'))
+      const headerLine = JSON.stringify({ type: 'header', cwd: 'G:\\dsh-workspace', ts: 1 })
+      const rows108 = Array.from({ length: 5 }, (_, i) =>
+        JSON.stringify({ seq: i, type: 'event', role: 'user', text: 'evt-' + i }))
+      const rest108 = Buffer.concat(rows108.map((l) => frame108(l)))
+      // A：干净多帧（首帧仅 header 一行，后续 5 帧 seq 0..4）
+      const cleanA = Buffer.concat([frame108(headerLine), rest108])
+      // B：手工污染（首帧压入 header + 全部事件行，再拼回原 rest → 首帧多行 + seq 重复）
+      const pollutedB = Buffer.concat([frame108([headerLine, ...rows108].join('\n')), rest108])
+      const srcA = join(fx108, 'a.zstd')
+      const srcB = join(fx108, 'b.zstd')
+      writeFileSync(srcA, cleanA)
+      writeFileSync(srcB, pollutedB)
+      const lib108Path = join(hereSelf2(), '..', 'runtime', 'tools', 'session-log-lib.mjs')
+      const guard108Path = join(hereSelf2(), '..', 'runtime', 'tools', 'session-log-guard.mjs')
+      const gate108Path = join(hereSelf2(), '..', 'runtime', 'tools', 'sync-consistency-gate.mjs')
+      const repair108Path = join(hereSelf2(), '..', 'tools', 'repair-session-frame0.mjs')
+      const lib108 = await import(pathToFileURL(lib108Path).href)
+      const guard108 = await import(pathToFileURL(guard108Path).href)
+      let decision108 = null
+      try { decision108 = guard108.decide(srcA, srcB) } catch (e) { decision108 = { action: 'ERROR:' + e.message } }
+      check('0.4.108 guard decide(干净 A, 污染 B) 不返回 keep_dst',
+        decision108 && decision108.action !== 'keep_dst', JSON.stringify(decision108))
+
+      // 门禁夹具：最小仓库骨架，确保错误只来自会话日志首帧污染
+      const repo108 = join(fx108, 'repo')
+      const sess108 = join(repo108, 'conversations', 'sessions', 'seg')
+      mkdirSync(sess108, { recursive: true })
+      mkdirSync(join(repo108, 'workspace'), { recursive: true })
+      writeFileSync(join(repo108, 'conversations', 'session-index.json'), '{}', 'utf8')
+      writeFileSync(join(repo108, 'workspace', 'workspace-registry.json'), '{}', 'utf8')
+      const log108 = join(sess108, 'session.v4.jsonl.zstd')
+      const gateIn108 = join(fx108, 'gate-in.json')
+      const gateOut108 = join(fx108, 'gate-out.json')
+      writeFileSync(gateIn108, JSON.stringify({
+        repoDir: repo108,
+        guard: { Ok: true, Failed: 0, Skipped: false, Total: 1, Take: 0, Merge: 0, Keep: 1 },
+      }), 'utf8')
+      writeFileSync(log108, pollutedB)
+      const gateB = spawnSync(node24, [gate108Path, 'capture', gateIn108, gateOut108], { encoding: 'utf8' })
+      let gateBReport = {}
+      try { gateBReport = JSON.parse(readFileSync(gateOut108, 'utf8')) } catch { }
+      check('0.4.108 sync-consistency-gate 对污染 B 报错（EXIT=1）',
+        gateB.status === 1 && gateBReport.errors.some((e) => e.includes('会话日志')),
+        `${gateB.status} ${(gateBReport.errors || []).slice(0, 2).join(' | ')}`)
+
+      if (!existsSync(repair108Path)) {
+        check('0.4.108 tools/repair-session-frame0.mjs 存在', false, repair108Path)
+      } else {
+        const dry = spawnSync(node24, [repair108Path, repo108, '--json'], { encoding: 'utf8' })
+        let dryObj = {}
+        try { dryObj = JSON.parse(dry.stdout || '{}') } catch { }
+        check('0.4.108 repair-session-frame0 dry-run 只读且识别污染',
+          dry.status === 0 && dryObj.mode === 'dry-run' && Number(dryObj.polluted) >= 1
+          && readFileSync(log108).equals(pollutedB),
+          `${dry.status} ${dry.stdout.trim().slice(0, 180)} ${dry.stderr.trim().slice(0, 120)}`)
+        const fix1 = spawnSync(node24, [repair108Path, repo108, '--apply', '--json'], { encoding: 'utf8' })
+        let fix1Obj = {}
+        try { fix1Obj = JSON.parse(fix1.stdout || '{}') } catch { }
+        const after1 = readFileSync(log108)
+        const parsedA = lib108.parseBuf(cleanA, 'A')
+        const parsed1 = lib108.parseBuf(after1, 'after1')
+        check('0.4.108 repair --apply 重建与 A 等价（首帧仅 header + seq 0..4 连续）',
+          fix1.status === 0 && Number(fix1Obj.repaired) >= 1 && !parsed1.frame0HasBody
+          && JSON.stringify(parsedA.header) === JSON.stringify(parsed1.header)
+          && parsedA.rows.map((r) => r.text).join('\n') === parsed1.rows.map((r) => r.text).join('\n'),
+          `${fix1.status} ${fix1.stdout.trim().slice(0, 180)} ${fix1.stderr.trim().slice(0, 120)}`)
+        const gateA = spawnSync(node24, [gate108Path, 'capture', gateIn108, gateOut108], { encoding: 'utf8' })
+        let gateAReport = {}
+        try { gateAReport = JSON.parse(readFileSync(gateOut108, 'utf8')) } catch { }
+        check('0.4.108 重建后 sync-consistency-gate 通过（EXIT=0）',
+          gateA.status === 0, `${gateA.status} ${(gateAReport.errors || []).slice(0, 2).join(' | ')}`)
+        const fix2 = spawnSync(node24, [repair108Path, repo108, '--apply', '--json'], { encoding: 'utf8' })
+        let fix2Obj = {}
+        try { fix2Obj = JSON.parse(fix2.stdout || '{}') } catch { }
+        check('0.4.108 repair 二次运行幂等（repaired=0 且字节不变）',
+          fix2.status === 0 && Number(fix2Obj.repaired) === 0 && readFileSync(log108).equals(after1),
+          `${fix2.status} ${fix2.stdout.trim().slice(0, 180)}`)
+      }
+
+      // Defender 夹具：PS5.1 必须用 UTF-8 BOM 落盘，否则中文报错正则按 GBK 读会失配
+      const defDir = join(fx108, 'defender')
+      mkdirSync(defDir, { recursive: true })
+      const defResult = join(defDir, 'result.json')
+      const psScript = [
+        "$ErrorActionPreference = 'Stop'",
+        '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
+        ". '__COMMON__'",
+        ". '__BUNDLE__'",
+        '$script:Notices = New-Object System.Collections.ArrayList',
+        "function Warn($m) { [void]$script:Notices.Add('warn:' + $m) }",
+        'function Add-SyncNotice {',
+        '  param([string]$Kind, [string]$Path, [string]$Reason)',
+        "  [void]$script:Notices.Add(($Kind + ':' + $Path + ':' + $Reason))",
+        '}',
+        'function Copy-Item {',
+        '  param(',
+        '    [Parameter(Position=0)][string]$Path,',
+        '    [Parameter(Position=1)][string]$Destination,',
+        '    [string]$LiteralPath,',
+        '    [switch]$Force,',
+        '    [switch]$Recurse,',
+        '    [Parameter(ValueFromRemainingArguments=$true)][object[]]$Rest',
+        '  )',
+        '  $s = if ($LiteralPath) { $LiteralPath } else { $Path }',
+        "  if ($s -like '*__VIRUS__*') { throw (New-Object System.IO.IOException('无法成功完成操作，因为文件包含病毒或潜在的垃圾软件。', -2147024671)) }",
+        "  if ($s -like '*__IOERR__*') { throw (New-Object System.IO.IOException('磁盘空间不足。', -2147024882)) }",
+        '  if ($s -and (Test-Path -LiteralPath $s -PathType Leaf) -and $Destination) {',
+        '    $d = $Destination',
+        '    if (Test-Path -LiteralPath $d -PathType Container) { $d = Join-Path $d (Split-Path -Leaf $s) }',
+        '    $p = Split-Path -Parent $d',
+        '    if ($p -and -not (Test-Path -LiteralPath $p)) { New-Item -ItemType Directory -Path $p -Force | Out-Null }',
+        '    [System.IO.File]::Copy($s, $d, $true)',
+        '  }',
+        '}',
+        '$res = [ordered]@{ defenderSkipped = $false; defenderNoticed = $false; ioThrown = $false; mergeGood = $false; backupNoGateItem = $false; skippedCount = 0; error = "" }',
+        'try {',
+        "  $fx = '__FXDIR__'",
+        '  $srcDir = Join-Path $fx "src"',
+        '  $dstDir = Join-Path $fx "dst"',
+        '  New-Item -ItemType Directory -Path $srcDir -Force | Out-Null',
+        '  New-Item -ItemType Directory -Path $dstDir -Force | Out-Null',
+        '  $enc = New-Object System.Text.UTF8Encoding($false)',
+        '  $virus = Join-Path $srcDir "__VIRUS__.sh"',
+        '  $ioerr = Join-Path $fx "__IOERR__.txt"',
+        '  $good  = Join-Path $srcDir "good.txt"',
+        '  [System.IO.File]::WriteAllText($virus, "fixture", $enc)',
+        '  [System.IO.File]::WriteAllText($ioerr, "fixture", $enc)',
+        '  [System.IO.File]::WriteAllText($good, "fixture", $enc)',
+        '  $script:BundleApplySkipped = New-Object System.Collections.ArrayList',
+        '  Copy-FileSafe $virus (Join-Path $dstDir "__VIRUS__.sh")',
+        '  $res.skippedCount = $script:BundleApplySkipped.Count',
+        '  $res.defenderSkipped = ($script:BundleApplySkipped.Count -eq 1)',
+        "  $res.defenderNoticed = (($script:Notices | Where-Object { $_ -like 'skipped:*' }).Count -ge 1)",
+        '  try { Copy-FileSafe $ioerr (Join-Path $dstDir "__IOERR__.txt") } catch { $res.ioThrown = $true }',
+        '  $mDst = Join-Path $fx "merged"',
+        '  CopyMerge $srcDir $mDst',
+        '  $res.mergeGood = (Test-Path -LiteralPath (Join-Path $mDst "good.txt"))',
+        '  $before = $script:BundleApplySkipped.Count',
+        '  Copy-FileSafe $virus (Join-Path (Join-Path $fx "backup") "__VIRUS__.sh") -BackupRole',
+        '  $res.backupNoGateItem = ($script:BundleApplySkipped.Count -eq $before)',
+        '} catch { $res.error = $_.Exception.Message }',
+        '[System.IO.File]::WriteAllText("__RESULT__", ($res | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))',
+      ].join('\n')
+        .replace('__COMMON__', join(hereSelf2(), '..', 'runtime', 'dsh-sync-common.ps1'))
+        .replace('__BUNDLE__', join(hereSelf2(), '..', 'runtime', 'dsh-bundle.ps1'))
+        .replace('__FXDIR__', defDir)
+        .replace('__RESULT__', defResult)
+      const psFile = join(defDir, 'probe.ps1')
+      writeFileSync(psFile, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(psScript, 'utf8')]))
+      const ps5 = 'C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'
+      const defRun = existsSync(ps5)
+        ? spawnSync(ps5, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', psFile], { encoding: 'utf8' })
+        : { status: -1, stderr: 'PS5.1 not found' }
+      let defObj = {}
+      try { defObj = JSON.parse(readFileSync(defResult, 'utf8')) } catch { }
+      check('0.4.108 Defender 夹具：Copy-FileSafe 降级跳过并记账、非 Defender 错误仍抛出',
+        defRun.status === 0 && defObj.defenderSkipped === true && defObj.defenderNoticed === true
+        && defObj.ioThrown === true && !defObj.error,
+        `${defRun.status} ${JSON.stringify(defObj)} ${(defRun.stderr || '').trim().slice(0, 160)}`)
+      check('0.4.108 Defender 夹具：CopyMerge 跳过继续、-BackupRole 不写门禁项',
+        defObj.mergeGood === true && defObj.backupNoGateItem === true,
+        JSON.stringify(defObj))
+    } finally { rmSync(fx108, { recursive: true, force: true }) }
   }
 
   // --- B5：node --check 四项 + clientcheck ---

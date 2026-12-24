@@ -334,7 +334,8 @@ function Sync-WorkspaceCapture {
     # 0.4.40：静态大目录分包快路径。已被 bundle 接管且目录指纹未变 → 整槽跳过逐文件比对，
     # 只算一次缓存索引（size+mtime 全命中时 0 次深哈希），把 5 万文件扫描从分钟级降到秒级。
     $bundleState = Test-BundleSlotCaptured $RepoRoot $e.Slot $srcRoot $DshHome $T
-    if ($bundleState.IsBundle -and -not $bundleState.Changed) {
+    # 0.4.108：除指纹外还须 codecVersion 一致，旧编解码时代的损坏 bundle 必须重抓重建。
+    if ($bundleState.IsBundle -and -not $bundleState.Changed -and ($bundleState.CodecVersion -eq $script:BundleCodecVersion)) {
       Say ('  工作区「{0}」走 bundle 包（指纹未变，{1} 个文件跳过逐文件比对）' -f $e.Title, $bundleState.Packages.Count)
       continue
     }
@@ -1473,7 +1474,7 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
   # 文本：占位符化（{{APP_ROOT}} / {{DSH_HOME}} / {{WORKSPACE_HOME}}）+ 保留原行尾；二进制：字节保真
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
-    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
+    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py')
     # 0.4.106 单次读取：整文件一次 ReadAllBytes，前 64KB 二进制探测直接复用同一 buffer，
     # 消除「OpenRead 64KB 探测 + ReadAllBytes 整读」的两次磁盘读与临时数组拷贝。
     $bytes = [IO.File]::ReadAllBytes($src)
@@ -1639,7 +1640,7 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
   # 文本：占位符化（{{APP_ROOT}} / {{DSH_HOME}} / {{WORKSPACE_HOME}}）+ 保留原行尾；二进制：字节保真
   try {
     $ext = [IO.Path]::GetExtension($src).ToLower()
-    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst')
+    $bin = $ext -in @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zstd', '.zst', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py')
     # 0.4.106 单次读取：整文件一次 ReadAllBytes，前 64KB 二进制探测直接复用同一 buffer，
     # 消除「OpenRead 64KB 探测 + ReadAllBytes 整读」的两次磁盘读与临时数组拷贝。
     $bytes = [IO.File]::ReadAllBytes($src)
@@ -1707,7 +1708,8 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
     # 0.4.46 快路径：指纹基于「本机源目录」计算（autoRelease 删掉仓库逐文件副本后源目录仍在）。
     # 指纹未变 → 整槽跳过逐文件枚举/拷贝/占位符化，避免写回再删的空转。
     $bundleState = Test-BundleSlotCaptured $RepoRoot $slot.id $slot.src $DshHome $T 'plugin-data'
-    if ($bundleState.IsBundle -and -not $bundleState.Changed) {
+    # 0.4.108：除指纹外还须 codecVersion 一致，旧编解码时代的损坏 bundle 必须重抓重建。
+    if ($bundleState.IsBundle -and -not $bundleState.Changed -and ($bundleState.CodecVersion -eq $script:BundleCodecVersion)) {
       Say ('  插件数据「{0}」走 bundle 包（指纹未变，{1} 个文件跳过逐文件同步）' -f $slot.id, $bundleState.Packages.Count)
       [void]$pdSlots.Add([ordered]@{
         id    = $slot.id

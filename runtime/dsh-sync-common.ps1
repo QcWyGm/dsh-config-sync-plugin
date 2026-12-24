@@ -367,8 +367,34 @@ function Get-TreeDirs {
 }
 
 # 复制单文件，源/目标任一侧超长时自动加 \\?\ 前缀（Copy-Item 实测支持带前缀的 -LiteralPath）。
-function Copy-FileSafe([string]$src, [string]$dst) {
-  Copy-Item -LiteralPath (Get-LongPathSafe $src) -Destination (Get-LongPathSafe $dst) -Force
+# 0.4.108：Defender 拦截降级下沉到公共层（唯一判据仍是 dsh-bundle.ps1 的 Test-BundleDefenderBlock，
+# 唯一跳过台账仍是 Add-BundleApplySkip）；独立点源 common 时用 Get-Command 保护，不依赖 bundle 脚本。
+function Copy-FileSafe([string]$src, [string]$dst, [switch]$BackupRole) {
+  $err = $null
+  try {
+    Copy-Item -LiteralPath (Get-LongPathSafe $src) -Destination (Get-LongPathSafe $dst) -Force -ErrorAction Stop
+  } catch {
+    $err = $_
+    $defenderCmd = Get-Command -Name Test-BundleDefenderBlock -ErrorAction SilentlyContinue
+    $blocked = $false
+    if ($defenderCmd) { try { $blocked = [bool](Test-BundleDefenderBlock $err) } catch { $blocked = $false } }
+    if (-not $blocked) { throw }
+    $rel = [string]$src
+    $why = [string]$err.Exception.Message
+    $skipCmd = Get-Command -Name Add-BundleApplySkip -ErrorAction SilentlyContinue
+    if (-not $BackupRole -and $skipCmd) {
+      # 正常落地角色：统一写 $script:BundleApplySkipped 与 Add-SyncNotice -Kind 'skipped'（内部自带去重）
+      Add-BundleApplySkip $rel ([string]$dst) $why
+      return
+    }
+    # 备份角色或 bundle 脚本未加载：只告警 + notice，不写 BundleApplySkipped 门禁项
+    $msg = 'Windows Defender 拦截单个文件，已跳过并继续：' + $rel + '（' + $why + '）'
+    if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn $msg } else { Write-Host ('  [!]  ' + $msg) -ForegroundColor Yellow }
+    if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
+      Add-SyncNotice -Kind 'skipped' -Path $rel -Reason ('Windows Defender 拦截，文件未落地：' + $why)
+    }
+    return
+  }
 }
 
 # 把 $srcDir 的内容合并进 $dstDir：目标已存在同名子目录时不能再用 Copy-Item -Recurse（会套娃成 x\x）
@@ -377,7 +403,7 @@ function CopyMerge($srcDir, $dstDir) {
   Get-ChildItem -LiteralPath $srcDir -Force | ForEach-Object {
     $d = Join-Path $dstDir $_.Name
     if ($_.PSIsContainer) { CopyMerge $_.FullName $d }
-    else { Copy-Item -LiteralPath $_.FullName -Destination $d -Force }
+    else { Copy-FileSafe $_.FullName $d }
   }
 }
 
@@ -424,14 +450,14 @@ function Remove-SyncTrackedWithBackup([string]$target, [string]$backupRoot, [str
       $bk = Join-Path $backupRoot $rel
       $bkDir = Split-Path -Parent $bk
       if ($bkDir -and -not (Test-Path -LiteralPath $bkDir)) { New-Item -ItemType Directory -Path $bkDir -Force | Out-Null }
-      Copy-FileSafe $fi.FullName $bk
+      Copy-FileSafe $fi.FullName $bk -BackupRole
       Add-SyncNotice -Kind 'pruned' -Path $fi.FullName -Reason $reason
       $n++
     }
     Remove-Item -LiteralPath (Get-LongPathSafe $target) -Recurse -Force
   } else {
     if (-not (Test-Path -LiteralPath $backupRoot)) { New-Item -ItemType Directory -Path $backupRoot -Force | Out-Null }
-    Copy-FileSafe $target (Join-Path $backupRoot (Split-Path -Leaf $target))
+    Copy-FileSafe $target (Join-Path $backupRoot (Split-Path -Leaf $target)) -BackupRole
     Add-SyncNotice -Kind 'pruned' -Path $target -Reason $reason
     Remove-Item -LiteralPath (Get-LongPathSafe $target) -Force
     $n = 1
@@ -1287,7 +1313,7 @@ $SyncToggleDefaults = [ordered]@{
   'compare.deepVerify'            = $true
   'compare.fastPath'              = $false
   'compare.binaryRawHash'         = $true
-  'compare.binaryExts'            = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db')
+  'compare.binaryExts'            = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py')
   # 0.4.32：混合快筛——低风险大文件按 mtime 快筛提速，关键文本仍全量哈希保准确
   'compare.hybridMode'            = $true
   'compare.fastPathExts'          = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db')

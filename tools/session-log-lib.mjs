@@ -146,29 +146,36 @@ function frameText(frame) {
 
 /**
  * 解析整份日志。
- * 返回 { header, rows:[{ seq, text, frameIndex }], frames }
+ * 返回 { header, rows:[{ seq, text, frameIndex }], frames, headerText,
+ *        frame0Lines, frame0HasBody, frame0BodyLines }
  *   rows[].text 是该事件的原始 JSON 行文本（merge 时逐行复用，保证内容不变）
+ *   frame0HasBody=true 表示首帧不止一行 header（历史版 fix-session-cwd 整文件重压首帧
+ *   留下的污染：首帧含全部事件正文、后续帧又拼接同一批事件 → 仓库事件重复两遍）。
+ *   首帧第 2 行起一律纳入 rows，供 guard / gate 识别重复 seq 并按 seq 去重重建。
  */
 export function parseLog(buf) {
   const frames = splitFrames(buf);
-  if (frames.length === 0) return { header: null, rows: [], frames };
+  if (frames.length === 0) {
+    return { header: null, rows: [], frames, headerText: null, frame0Lines: 0, frame0HasBody: false, frame0BodyLines: 0 };
+  }
 
   let header = null;
-  let rowStart = 0;
+  let frame0Lines = 0;
+  let frame0HasBody = false;
   try {
     const first = frameText(frames[0]);
-    const line = first.split('\n').find((l) => l.trim() !== '');
-    if (line) {
-      header = JSON.parse(line);
-      rowStart = 1;
+    const lines = first.split('\n').filter((l) => l.trim() !== '');
+    frame0Lines = lines.length;
+    if (lines.length) {
+      header = JSON.parse(lines[0]);
+      frame0HasBody = lines.length > 1;
     }
   } catch {
     header = null;
-    rowStart = 0;
   }
 
   const rows = [];
-  for (let i = rowStart; i < frames.length; i++) {
+  for (let i = 0; i < frames.length; i++) {
     let text = null;
     try {
       text = frameText(frames[i]);
@@ -179,7 +186,11 @@ export function parseLog(buf) {
       rows.push({ seq: null, text: null, frameIndex: i });
       continue;
     }
-    for (const line of text.split('\n')) {
+    const lines = text.split('\n');
+    for (let li = 0; li < lines.length; li++) {
+      // 仅跳过首帧的第一行 header；首帧其余行按事件纳入 rows
+      if (i === 0 && li === 0 && header) continue;
+      const line = lines[li];
       if (!line.trim()) continue;
       let seq = null;
       try {
@@ -191,7 +202,15 @@ export function parseLog(buf) {
       rows.push({ seq, text: line, frameIndex: i });
     }
   }
-  return { header, rows, frames, headerText: header ? JSON.stringify(header) : null };
+  return {
+    header,
+    rows,
+    frames,
+    headerText: header ? JSON.stringify(header) : null,
+    frame0Lines,
+    frame0HasBody,
+    frame0BodyLines: frame0HasBody ? frame0Lines - 1 : 0,
+  };
 }
 
 export function parseBuf(buf, filePath) {
@@ -206,22 +225,77 @@ export function loadLog(path) {
   return parseBuf(fs.readFileSync(path), path);
 }
 
-/** 去掉首帧后的字节（跨机同源字节前缀判定用）。切不出首帧时返回 null。 */
+/**
+ * 只读检查首帧（header 帧）是否干净，不做全量解压。
+ * 返回 { ok, header, headerText, frame0Lines, frame0HasBody, frame0End }。
+ * 供 guard 快路径在 O(首帧) 成本下拒绝「首帧含正文」的污染档。
+ */
+export function inspectFrame0(buf) {
+  const bad = { ok: false, header: null, headerText: null, frame0Lines: 0, frame0HasBody: false, frame0End: -1 };
+  if (!Buffer.isBuffer(buf) || !isFrameMagic(buf, 0)) return bad;
+  let end = firstFrameEnd(buf);
+  let text;
+  if (end > 0) {
+    try {
+      text = zlib.zstdDecompressSync(buf.subarray(0, end)).toString('utf8');
+    } catch {
+      return bad;
+    }
+  } else {
+    // 单帧文件或边界异常：整缓冲解压；若同时含多帧会被判 frame0HasBody，交给慢路径兜底
+    end = buf.length;
+    try {
+      text = zlib.zstdDecompressSync(buf).toString('utf8');
+    } catch {
+      return bad;
+    }
+  }
+  const lines = text.split('\n').filter((l) => l.trim() !== '');
+  let header = null;
+  let headerText = null;
+  if (lines.length) {
+    try {
+      header = JSON.parse(lines[0]);
+      headerText = lines[0];
+    } catch {
+      header = null;
+      headerText = null;
+    }
+  }
+  return {
+    ok: !!header,
+    header,
+    headerText,
+    frame0Lines: lines.length,
+    frame0HasBody: lines.length > 1,
+    frame0End: end,
+  };
+}
+
+/** 去掉首帧后的字节（跨机同源字节前缀判定用）。切不出首帧或首帧含正文时返回 null。 */
 export function restAfterHeader(buf) {
-  const e = firstFrameEnd(buf);
-  if (e <= 0) return null;
-  if (e >= buf.length) return Buffer.alloc(0);
+  const info = inspectFrame0(buf);
+  if (!info.ok || info.frame0HasBody) return null;
+  const e = info.frame0End;
+  if (e <= 0 || e >= buf.length) return Buffer.alloc(0);
   return buf.subarray(e);
 }
 
 export function findGaps(rows) {
   const gaps = [];
+  const duplicates = [];
   const seqs = [];
-  for (const r of rows) if (typeof r.seq === 'number') seqs.push(r.seq);
+  const seen = new Set();
+  for (const r of rows) {
+    if (typeof r.seq !== 'number') continue;
+    seqs.push(r.seq);
+    if (seen.has(r.seq)) duplicates.push({ at: seqs.length - 1, seq: r.seq });
+    else seen.add(r.seq);
+  }
   for (let i = 1; i < seqs.length; i++) {
     if (seqs[i] !== seqs[i - 1] + 1) gaps.push({ at: i, expected: seqs[i - 1] + 1, got: seqs[i] });
   }
-  return { gaps, seqs, first: seqs.length ? seqs[0] : null, tail: seqs.length ? seqs[seqs.length - 1] : null };
+  return { gaps, duplicates, seqs, first: seqs.length ? seqs[0] : null, tail: seqs.length ? seqs[seqs.length - 1] : null };
 }
 
 export function seqTailOf(log) {

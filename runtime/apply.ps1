@@ -321,7 +321,7 @@ function Sync-WorkspaceApply {
           try { Copy-Item -LiteralPath $d -Destination $bd -Force -ErrorAction Stop }
           catch {
             if (-not (Test-BundleDefenderBlock $_)) { throw }
-            Warn ('Windows Defender 拦截备份跳过：' + $rel + '（' + $_.Exception.Message + '）')
+            Add-BundleApplySkip -Rel $rel -Target $e.LocalPath -Why ('备份：' + [string]$_.Exception.Message)
           }
           $nBk++
         }
@@ -329,9 +329,7 @@ function Sync-WorkspaceApply {
           Copy-Item -LiteralPath $s -Destination $d -Force -ErrorAction Stop; $nAdd++
         } catch {
           if (-not (Test-BundleDefenderBlock $_)) { throw }
-          Add-SyncNotice -Kind 'skipped' -Path $rel -Reason ('Windows Defender 拦截，工作区文件未落地：' + $_.Exception.Message)
-          Warn ('Windows Defender 拦截单个文件，已跳过：' + $rel)
-          [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $e.LocalPath; Rel = $rel; Reason = [string]$_.Exception.Message })
+          Add-BundleApplySkip -Rel $rel -Target $e.LocalPath -Why ([string]$_.Exception.Message)
           continue
         }
       }
@@ -1685,9 +1683,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
       Copy-Item -LiteralPath (Get-LongPathSafe $mf.FullName) -Destination (Get-LongPathSafe $dstFile) -Force -ErrorAction Stop
     } catch {
       if (-not (Test-BundleDefenderBlock $_)) { throw }
-      Add-SyncNotice -Kind 'skipped' -Path ("mnemon\" + $rel) -Reason ('Windows Defender 拦截，记忆文件未落地：' + $_.Exception.Message)
-      Warn ('Windows Defender 拦截单个记忆文件，已跳过：mnemon\' + $rel)
-      [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $mnemonDst; Rel = ("mnemon\" + $rel); Reason = [string]$_.Exception.Message })
+      Add-BundleApplySkip -Rel ("mnemon\" + $rel) -Target $mnemonDst -Why ([string]$_.Exception.Message)
       continue
     }
     # 记忆库里存着 holographic store 的绝对路径（D:\\DeepSeekHarness\\mnemon\\...），必须换成本机路径。
@@ -1814,7 +1810,7 @@ foreach ($pd in $pluginDataDirsApply) {
 # 万一拉错了还能从 $BackupDir 里捞回来。
 function Expand-TokenTree([string]$dir, $roots) {
   if (-not (Test-Path -LiteralPath $dir)) { return }
-  $binExt = @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zst', '.zstd', '.pyc', '.enc', '.pak')
+  $binExt = @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zst', '.zstd', '.pyc', '.enc', '.pak', '.pyd', '.msg', '.tcl', '.pyi', '.h', '.py')
   foreach ($fi in @(Get-TreeFiles -Root $dir -Quiet)) {
     if ($fi.Extension.ToLower() -in $binExt) { continue }
     $safe = Get-LongPathSafe $fi.FullName
@@ -1945,7 +1941,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
         }
         Copy-Item -LiteralPath $itemSrc -Destination $dst -Force
         # 只展开这一个文件（整目录展开会改到用户同目录下的其他文件）
-        if (([IO.Path]::GetExtension([string]$dst)).ToLower() -notin @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zst', '.zstd', '.pyc', '.enc', '.pak')) {
+        if (([IO.Path]::GetExtension([string]$dst)).ToLower() -notin @('.tgz', '.zip', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.zst', '.zstd', '.pyc', '.enc', '.pak', '.pyd', '.msg', '.tcl', '.pyi', '.h', '.py')) {
           # 0.4.107：二进制字节级门控，防 U+FFFD 回写
           if (Test-SyncBinaryBytes ([IO.File]::ReadAllBytes($dst))) { continue }
           $raw = Read-TextPreserveBom $dst
@@ -2276,7 +2272,7 @@ function Invoke-PullContentVerify {
   # 这里对四个数据区（settings / skills / presets / plugin-data / extra / workspace / conversations）
   # 枚举仓库侧文件，逐个确认本机存在且哈希相同；并做总量比对。
   # 只读：不修、不删、不覆盖，结果进 pull-landing-check.json。
-  $stat = [ordered]@{ checked = 0; missing = 0; diff = 0; skipped = 0; issues = [System.Collections.Generic.List[string]]::new() }
+  $stat = [ordered]@{ checked = 0; missing = 0; diff = 0; skipped = 0; byteSampled = 0; byteSampleSkipped = 0; byteDiff = 0; conversationSampled = 0; conversationPolluted = 0; issues = [System.Collections.Generic.List[string]]::new() }
   # 0.4.55：pull 落地核对性能。阈值/工作区哈希开关来自 config-sync-toggles（随仓库跨机同步）。
   $cvMaxFiles = Get-SyncToggleNum $T 'landing.contentVerifyMaxFiles'
   $cvWsHash   = Test-SyncToggle $T 'landing.contentVerifyWorkspace'
@@ -2304,7 +2300,8 @@ function Invoke-PullContentVerify {
     if ($p.Label -eq 'settings') { continue }
     $missingOnly = [bool]$p.MissingOnly
     if ($p.Label -eq 'plugin-data' -or $p.Label -eq 'extra') {
-      # manifest 决定本机落点；token 展开导致内容天然不同，只查「仓库有、本机缺」。
+      # manifest 决定本机落点；0.4.108 起除「仓库有、本机缺」外再做长度/哈希/抽样字节核对，
+      # 设计内 token 展开先由 Test-SyncTokenNormalizedEqual 归一豁免，归一后仍不同才计 diff。
       $mf = Join-Path $srcRoot 'manifest.json'
       if (-not (Test-Path -LiteralPath $mf)) { continue }
       try { $mfObj = Get-Content -LiteralPath $mf -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $mfObj = $null }
@@ -2332,6 +2329,26 @@ function Invoke-PullContentVerify {
             continue
           }
           $stat.checked++
+          try {
+            $srcLen = [long]$f.Length
+            $dstLen = [long](Get-Item -LiteralPath $target -Force).Length
+            $isDiff = $false
+            if ($srcLen -ne $dstLen) {
+              if (-not (Test-SyncTokenNormalizedEqual $f.FullName $target $verifyRoots)) { $isDiff = $true }
+            } elseif ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $target)) {
+              if (-not (Test-SyncTokenNormalizedEqual $f.FullName $target $verifyRoots)) { $isDiff = $true }
+            }
+            if ($isDiff) {
+              $stat.byteDiff++
+              $stat.diff++
+              if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $it.id + '/' + $rel)) | Out-Null }
+              else { $cvIssueOmitted++ }
+            } else {
+              $stat.byteSampled++
+            }
+          } catch {
+            $stat.byteSampleSkipped++
+          }
         }
       }
       continue
@@ -2441,6 +2458,60 @@ function Invoke-PullContentVerify {
         if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
           $stat.diff++
           if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null }
+        }
+      }
+    }
+  }
+  # 0.4.108：conversations 语义抽样核对（防止「整文件字节一致但会话事件重复两遍」被落地核对掩盖）。
+  # 用 session-log-guard.mjs check 解码首帧与全部事件行，检测 frame0HasBody / 重复 seq /
+  # 仓库与本机 seq 集合差异；首帧含正文即 0.4.106 历史污染的标志。
+  $cvConvSample = Get-SyncToggleNum $T 'landing.contentVerifyConversationSample'
+  if ($cvConvSample -le 0) { $cvConvSample = 12 }
+  $convRoot = Join-Path $RepoRoot 'conversations\sessions'
+  $guardMjs = Join-Path $PSScriptRoot 'tools\session-log-guard.mjs'
+  $convNode = Join-Path $AppRoot 'resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
+  if (-not (Test-Path -LiteralPath $guardMjs)) { $guardMjs = Join-Path $PSScriptRoot '..\tools\session-log-guard.mjs' }
+  if (-not (Test-Path -LiteralPath $convNode)) { $nd = Get-Command node -ErrorAction SilentlyContinue; if ($nd) { $convNode = $nd.Source } }
+  if ((Test-Path -LiteralPath $convRoot) -and (Test-Path -LiteralPath $guardMjs) -and (Test-Path -LiteralPath $convNode)) {
+    $convFiles = @(Get-TreeFiles -Root $convRoot -Quiet | Where-Object { $_.Name -eq 'session.v4.jsonl.zstd' })
+    $convN = $convFiles.Count
+    if ($convN -gt 0) {
+      $step = [math]::Max(1, [int][math]::Floor($convN / $cvConvSample))
+      $picked = @()
+      for ($i = 0; $i -lt $convN -and $picked.Count -lt $cvConvSample; $i += $step) { $picked += $convFiles[$i] }
+      foreach ($cf in $picked) {
+        $cvProcessed++
+        $rel = Get-RelPath $convRoot $cf.FullName
+        $stat.conversationSampled++
+        try {
+          $sid = Split-Path -Leaf (Split-Path -Parent $cf.FullName)
+          $sessionsLocal = Join-Path $DshHome 'sessions'
+          $localConv = $null
+          if (Test-Path -LiteralPath $sessionsLocal) {
+            $localConv = @(Get-ChildItem -LiteralPath $sessionsLocal -Directory -Filter ('*' + $sid + '*') -ErrorAction SilentlyContinue |
+              ForEach-Object { Join-Path $_.FullName 'session.v4.jsonl.zstd' } |
+              Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1)
+          }
+          $argsGuard = @($guardMjs, 'check', $cf.FullName)
+          if ($localConv) { $argsGuard += ([string]$localConv) }
+          $gOut = (& $convNode @argsGuard 2>$null) -join "`n"
+          $gObj = $gOut | ConvertFrom-Json
+          $self = $gObj.self
+          $bad = (-not [bool]$self.ok) -or [bool]$self.frame0HasBody -or ([int]$self.duplicates -gt 0)
+          if (-not $bad -and $gObj.other) {
+            $bad = (-not [bool]$gObj.other.ok) -or ($gObj.compare.seqs.relation -ne 'equal')
+          }
+          if ($bad) {
+            $stat.conversationPolluted++
+            $stat.byteDiff++
+            $stat.diff++
+            if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:conversations/' + $rel + '(frame0HasBody/duplicateSeq/seqMismatch)')) | Out-Null }
+            else { $cvIssueOmitted++ }
+          } else {
+            $stat.byteSampled++
+          }
+        } catch {
+          $stat.byteSampleSkipped++
         }
       }
     }
@@ -2690,6 +2761,11 @@ function Test-PullLanding {
       skipped  = $verifyStat.skipped
       ok       = ($verifyStat.issues.Count -eq 0)
     }
+    $out['verify']['byteSampled'] = [int]$verifyStat.byteSampled
+    $out['verify']['byteSampleSkipped'] = [int]$verifyStat.byteSampleSkipped
+    $out['verify']['byteDiff'] = [int]$verifyStat.byteDiff
+    $out['verify']['conversationSampled'] = [int]$verifyStat.conversationSampled
+    $out['verify']['conversationPolluted'] = [int]$verifyStat.conversationPolluted
     if ($verifyStat.Contains('counts')) { $out['verify']['counts'] = $verifyStat.counts }
     if ($verifyStat.Contains('degraded')) { $out['verify']['degraded'] = $verifyStat.degraded }
     $out['verify']['issuesTruncated'] = [bool]$verifyStat.issuesTruncated
@@ -2698,6 +2774,23 @@ function Test-PullLanding {
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'pull-landing-check.json'), ($out | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
   } catch { Warn ('写 pull-landing-check.json 失败：' + $_.Exception.Message) }
+  # 0.4.108：导出 Defender 拦截清单，供 6.5 门禁与取证使用（与 Add-BundleApplySkip 去重口径一致）
+  $defenderSkipped = @($script:BundleApplySkipped | ForEach-Object {
+    $relS = [string]$_.Rel
+    $tgtS = [string]$_.Target
+    $stage = 'config'
+    if ($relS -like 'mnemon\*' -or $tgtS -ieq [string]$mnemonDst) { $stage = 'mnemon' }
+    elseif ($relS -like 'workspace\*' -or $tgtS -like (Join-Path $WorkspaceHome '*')) { $stage = 'workspace' }
+    elseif ($relS -like 'plugin-data\*' -or $relS -like 'extra\*') { $stage = 'plugin-data' }
+    elseif ($tgtS -like (Join-Path $AppRoot '*')) { $stage = 'app-root' }
+    [pscustomobject]@{ Rel = $relS; Target = $tgtS; Reason = [string]$_.Reason; Stage = $stage }
+  })
+  try {
+    [IO.File]::WriteAllText((Join-Path $DshHome 'defender-skipped.json'), (ConvertTo-Json -InputObject $defenderSkipped -Depth 4 -Compress), (New-Object Text.UTF8Encoding($false)))
+  } catch { Warn ('写 defender-skipped.json 失败：' + $_.Exception.Message) }
+  if ($defenderSkipped.Count -gt 0) {
+    Warn ("defender-skipped: " + $defenderSkipped.Count + " 个文件被 Windows Defender 拦截跳过（清单：" + $DshHome + "\defender-skipped.json）")
+  }
   if ($issues.Count -gt 0) {
     $omitHint = if ($verifyStat -and $verifyStat.issuesTruncated) { "（另省略 $($verifyStat.issuesOmitted) 条同类明细，verify.issuesTruncated=true）" } else { '' }
     Warn ("落地后验证未通过：" + ($issues -join '、') + $omitHint + "（详见 " + $DshHome + "\pull-landing-check.json）")

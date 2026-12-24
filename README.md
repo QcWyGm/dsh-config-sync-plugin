@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.105（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.108（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.105 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ⚠️ 0.4.108 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,14 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.108 拉取复测缺陷根治（会话重复 / 二进制缓存 / Defender 降级 / 落地核对）
+
+- **会话事件重复写入根治**：首帧仅 1 行 header 硬不变量（`frame0HasBody`）+ 重复 seq 检测；`session-log-guard.mjs` 快路径不信任污染首帧；`sync-consistency-gate.mjs` 拒绝带病入库；新增 `tools/repair-session-frame0.mjs`（默认 `--dry-run` 只读，`--apply` 原子替换并备份到仓库外），真实污染样本由 250 行 / 644756B 重建为 125 行 / 434116B 且二次运行幂等。
+- **bundle 编解码版本失效与字节保真指纹**：`codecVersion = '0.4.108-binary-faithful'`，旧缓存一律重算；二进制直接按原始字节 SHA256，不再宽松 UTF8 / CRLF→LF；size+mtime 缓存带 codecVersion，修复 12/18 槽位复用旧损坏 tgz。
+- **Defender 单文件拦截降级下沉**：`Copy-FileSafe` / `CopyMerge` 内建降级与记账，`apply.ps1` 三处接驳收敛并导出 `defender-skipped.json`，备份角色不写门禁项；非 Defender 错误仍原样抛出。
+- **落地核对加严**：`plugin-data` / `extra` 增加长度/抽样字节比对（`byteSampled` / `byteDiff`），`conversations` 纳入语义/抽样核对；白名单补齐 `.pyd/.msg/.enc/.tcl/.pyi/.h/.py`。
+- **运行时排除约定**：`dsh-runtimes` 中 exe/dll/pyc/node_modules 约 146.1MB 维持有意排除（Gitee 单文件 100MB / 总量 1GB 配额）；新机拉取后执行运行时自检/重装（设置 → 配置同步 → 运行时诊断，或 `runtime\restore.ps1`）补齐 `node.exe`、Python `*.pyd` 与依赖缓存；确认 `bundle-manifest.json` 中 `plugin-data:dsh-runtimes` 的 codecVersion 为 `0.4.108-binary-faithful`。
 
 ### 0.4.105 zstd 会话字节保真修复
 1. **根因**：`runtime/capture.ps1` 两处 `CopyTrackedTokens` 的二进制扩展名白名单漏掉 `.zstd`/`.zst`；旧兜底 `$probe -contains 0` 在 zstd 压缩流没有 0x00 字节时误判为文本，`UTF8.GetString` 把每个非法字节写成 `EF BF BD`，体积膨胀约 1.96×，其中 2 个文件膨胀到 109.6MB/126.0MB 触发 Gitee 单文件配额拒收。

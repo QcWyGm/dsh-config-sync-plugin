@@ -1,11 +1,11 @@
 {
-  "version": "0.4.107",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.107/dsh-config-sync-plugin-0.4.107.tgz",
-  "releasedAt": "2026-12-23",
+  "version": "0.4.108",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.108/dsh-config-sync-plugin-0.4.108.tgz",
+  "releasedAt": "2026-12-24",
   "prerelease": true,
-  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.107：隔离拉取测试缺陷修复——capture 侧引入魔数 + 严格 UTF-8 字节保真，修复无扩展名 content-addressable 二进制文件被文本回退写成 U+FFFD（附件 PNG 74833B 损毁）与 CRLF 被改 LF；apply 侧 Expand-TokenTree / extra 单文件增加二进制字节级门禁与严格 UTF-8 解码；fix-session-cwd.mjs 移除 65536 硬阈值改为精确首帧边界解压与 header.cwd 校验（329 个会话 cwd 修正失败归零）；Windows Defender 单文件拦截降级为 warn + notice + 跳过台账并纳入一致性门禁，不再整轮中止；skills 占位符文本归一对比、default-workspace 误报消除、issues 截断显式标注。selftest 全通过。",
-  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.107: isolated pull test fixes — capture adds magic-byte + strict UTF-8 byte-preserving copies so extensionless content-addressable binaries are no longer corrupted into U+FFFD and CRLF is preserved; apply adds byte-level binary gating and strict UTF-8 decoding before token expansion; fix-session-cwd.mjs removes the 65536 hard cap in favor of exact first-frame zstd boundary decompression and header.cwd validation (329 session cwd fix failures -> 0); Windows Defender single-file blocks degrade to warn + notice + skip ledger integrated into the landing gate instead of aborting the whole pull; normalized placeholder comparison for skills, default-workspace false positive suppression, and explicit issues truncation flags. Full selftest passes.",
+  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.108（测试版本）：拉取复测缺陷根治——会话首帧仅 1 行 header 硬不变量（frame0HasBody）+ 重复 seq 检测，guard 快路径不再锁死历史污染首帧，sync-consistency-gate 对污染会话报错，新增 tools/repair-session-frame0.mjs 幂等重建存量污染仓库（真实样本 250→125 行、644756→434116B）；bundle 引入 codecVersion=0.4.108-binary-faithful 缓存失效与原始字节 SHA256 指纹，修复 12/18 旧损坏 tgz 复用；Defender 拦截降级下沉 Copy-FileSafe/CopyMerge、apply 三处收敛并导出 defender-skipped.json；落地核对增加 plugin-data/extra 抽样字节比对（byteSampled/byteDiff）与 conversations 语义核对；白名单补齐 .pyd/.msg/.enc/.tcl/.pyi/.h/.py；dsh-runtimes 维持有意排除并明确换机运行时自检约定。selftest/clientcheck/BOM/Parser 全绿。",
+  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.108 (Beta): fixes found in pull retest — enforces the single-header-line frame0 invariant (frame0HasBody) and duplicate seq detection; guard fast path no longer locks historically polluted frame0; sync-consistency-gate rejects polluted session logs; adds tools/repair-session-frame0.mjs for idempotent offline repair of existing polluted repositories (real sample 250->125 rows, 644756->434116B); bundle cache now invalidates on codecVersion=0.4.108-binary-faithful and hashes binary files by raw bytes, fixing reuse of 12/18 corrupted cached tgz; Defender single-file block degradation moves into Copy-FileSafe/CopyMerge, apply call sites converge and export defender-skipped.json; landing verification adds sampled byte comparison for plugin-data/extra (byteSampled/byteDiff) and semantic conversation checks; binary whitelist extended with .pyd/.msg/.enc/.tcl/.pyi/.h/.py; dsh-runtimes remains intentionally excluded with documented fresh-machine runtime self-check. Full selftest/clientcheck/BOM/Parser checks pass.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 840697,
-  "sha256": "d59b5d4629f8905c69c0e755e5380787a46d730cd03edb434eb1b12f4fbffa74"
+  "tgzBytes": 769133,
+  "sha256": "ea067abfc5bacaa2450ab06a3a61e8a313d41f5abfc229c7711854d14d92a776"
 }

@@ -26,7 +26,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  loadLog, parseBuf, restAfterHeader, compareRaw, compareSeqs, findGaps, seqTailOf, mergeLogs,
+  loadLog, parseBuf, inspectFrame0, restAfterHeader, compareRaw, compareSeqs, findGaps, seqTailOf, mergeLogs,
 } from './session-log-lib.mjs';
 
 /** 中间产物一律落在临时目录，绝不写进会话目录（DSH 会扫那个目录） */
@@ -44,6 +44,11 @@ export function summarize(log) {
     seqTail: g.tail,
     gaps: g.gaps.length,
     gapSample: g.gaps.slice(0, 3),
+    duplicates: g.duplicates.length,
+    duplicateSample: g.duplicates.slice(0, 3),
+    frame0Lines: log.frame0Lines,
+    frame0HasBody: log.frame0HasBody,
+    frame0BodyLines: log.frame0BodyLines,
     cwd: log.header && log.header.cwd,
   };
 }
@@ -71,7 +76,21 @@ export function decide(srcFile, dstFile) {
   // 两侧各读一次；后面所有分支复用这两个 Buffer，避免同一文件被读两遍。
   const A = fs.readFileSync(srcFile);
   const B = fs.readFileSync(dstFile);
-  if (A.equals(B)) {
+  // P0-1 硬不变量：首帧只允许 1 行 header。
+  // 0.4.106 历史版 fix-session-cwd 把整份正文重压进首帧、后续帧又拼同一批事件，
+  // 造成「事件序列平铺两遍」；其 restAfterHeader 与本机逐字节相同，
+  // 若仍走 byte_identical / byte_identical_rest 快路径就会 keep_dst 把污染锁死。
+  // 因此先只读检查首帧，任何一侧污染即禁用全部字节快路径，强制全量解析并按 seq 去重重建。
+  const f0A = inspectFrame0(A);
+  const f0B = inspectFrame0(B);
+  const frame0Dirty = f0A.frame0HasBody || f0B.frame0HasBody;
+  out.frame0 = {
+    srcLines: f0A.frame0Lines,
+    dstLines: f0B.frame0Lines,
+    srcHasBody: f0A.frame0HasBody,
+    dstHasBody: f0B.frame0HasBody,
+  };
+  if (!frame0Dirty && A.equals(B)) {
     out.ok = true;
     out.action = 'keep_dst';
     out.relation = 'identical';
@@ -91,9 +110,10 @@ export function decide(srcFile, dstFile) {
   let S = null;
   let D = null;
   let cmp = null;
-  const restS = restAfterHeader(A);
-  const restD = restAfterHeader(B);
-  if (restS && restD) {
+  if (!frame0Dirty) {
+    const restS = restAfterHeader(A);
+    const restD = restAfterHeader(B);
+    if (restS && restD) {
     cmp = compareRaw(restS, restD);
     out.byteRelation = cmp.relation;
     if (cmp.relation === 'identical') {
@@ -142,6 +162,11 @@ export function decide(srcFile, dstFile) {
       out.fastPath = 'byte_prefix';
       return out;
     }
+    } else {
+      out.byteRelation = 'no_first_frame';
+    }
+  } else {
+    out.byteRelation = 'frame0_dirty';
   }
 
   try {
@@ -166,6 +191,41 @@ export function decide(srcFile, dstFile) {
 
   out.srcInfo = summarize(S);
   out.dstInfo = summarize(D);
+
+  if (frame0Dirty) {
+    // 污染首帧修复：parseLog 已把首帧第 2 行起纳入 rows，findGaps 会检出重复 seq，
+    // 按 seq 去重重建为「首帧仅 1 行 header + 每事件一帧」。
+    // 优先保留目标侧已占位符化的 header.cwd（若存在），否则用源侧 header。
+    const prefHeader = f0B.ok && typeof f0B.header.cwd === 'string' && f0B.header.cwd.includes('{{')
+      ? f0B.headerText
+      : (f0A.ok && typeof f0A.header.cwd === 'string' ? f0A.headerText : null);
+    const repaired = mergeLogs(S, D, prefHeader);
+    out.seqRelation = cmp ? cmp.relation : 'frame0_dirty';
+    out.forkDetail = { src: out.srcInfo, dst: out.dstInfo, holes: repaired.holes.slice(0, 8) };
+    if (repaired.holes.length > 0 || (!prefHeader && !S.header && !D.header)) {
+      out.ok = false;
+      out.action = 'keep_dst';
+      out.relation = 'frame0_corrupt_unrepairable';
+      out.detail = `首帧含正文（源 ${f0A.frame0Lines} 行 / 目标 ${f0B.frame0Lines} 行），按 seq 去重后仍有空洞或首帧无 header，拒绝自动修复`;
+      return out;
+    }
+    const repairedPath = tmpPath('frame0-repaired');
+    fs.writeFileSync(repairedPath, repaired.buffer);
+    out.ok = true;
+    out.action = 'merge';
+    out.relation = 'frame0_body_repaired';
+    out.mergedFile = repairedPath;
+    out.mergedInfo = {
+      bytes: repaired.buffer.length,
+      frames: prefHeader ? 1 + repaired.rows : repaired.rows,
+      rows: repaired.rows,
+      seqFirst: repaired.seqFirst,
+      seqTail: repaired.seqTail,
+      duplicatesRemoved: out.srcInfo.duplicates + out.dstInfo.duplicates,
+    };
+    out.detail = `首帧含正文（源 ${f0A.frame0Lines} 行 / 目标 ${f0B.frame0Lines} 行），禁字节快路径并按 seq 去重重建为 ${repaired.rows} 个事件（首帧仅 header）`;
+    return out;
+  }
 
   // 自身已坏的档不能用来覆盖，也不能当合并基底
   if (out.srcInfo.gaps > 0) {
@@ -344,6 +404,7 @@ export function runBatch(jobFile, outFile) {
       r.action = d.action;
       r.relation = d.relation;
       r.detail = d.detail;
+      if (d.frame0) r.frame0 = d.frame0;
       if (d.forkDetail) r.forkDetail = d.forkDetail;
       if (d.mergedInfo) r.mergedInfo = d.mergedInfo;
       // 目标不存在时 decide 直接给 take_src，此时没有 dst 可备份
@@ -434,12 +495,12 @@ if (invokedDirectly) {
     try {
       const A = loadLog(a);
       const gapsA = findGaps(A.rows);
-      const out = { self: { file: a, ok: gapsA.gaps.length === 0, ...summarize(A) } };
+      const out = { self: { file: a, ok: gapsA.gaps.length === 0 && gapsA.duplicates.length === 0 && !A.frame0HasBody, ...summarize(A) } };
       let rc = out.self.ok ? 0 : 1;
       if (b) {
         const B = loadLog(b);
         const gapsB = findGaps(B.rows);
-        out.other = { file: b, ok: gapsB.gaps.length === 0, ...summarize(B) };
+        out.other = { file: b, ok: gapsB.gaps.length === 0 && gapsB.duplicates.length === 0 && !B.frame0HasBody, ...summarize(B) };
         out.compare = {
           bytes: (() => {
             const ra = restAfterHeader(A.buf);

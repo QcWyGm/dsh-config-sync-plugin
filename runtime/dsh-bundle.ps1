@@ -34,13 +34,16 @@ if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
 }
 
 $script:DshBundleSha = [Security.Cryptography.SHA256]::Create()
+# 0.4.108：bundle 编解码/指纹版本。历史缓存包是旧代码用宽松 UTF8 + CRLF 归一生成的，
+# 内容已损坏（EF BF BD / 丢 CRLF）却与本机源指纹"一致"，必须靠版本字段强制失效重建。
+$script:BundleCodecVersion = '0.4.108-binary-faithful'
 $script:DshBundleDefaultBinaryExts = @(
   '.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.tar',
   '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp',
   '.exe', '.dll', '.node', '.wasm', '.pdb', '.so', '.dylib',
   '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf',
   '.asar', '.pak', '.bin', '.sqlite', '.db', '.db-wal', '.db-shm',
-  '.pyc', '.class', '.jar', '.o', '.a', '.lib', '.obj'
+  '.pyc', '.class', '.jar', '.o', '.a', '.lib', '.obj', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py'
 )
 
 function Get-BundleUtcTicks([string]$path) {
@@ -108,13 +111,25 @@ function Get-BundleNormalizedHash([string]$path, [string[]]$binaryExts) {
   # ReadAllBytes 都会往错误流写一条 "文件正由另一进程使用"，在 EAP=Stop 下就是终止错误。
   # 先探测可读性：读不到直接给固定哨兵值，既不出噪声，又保证「锁住→解锁」会改变指纹。
   if (-not (Test-BundleFileReadable $path)) { return 'unreadable' }
-  # 文本 CRLF→LF 用字面 Replace；二进制按原始字节（复用同一个 SHA256 实例）。
+  # 0.4.108：扩展名只作快路径，内容判定优先。复用 dsh-sync-common.ps1 的
+  # Test-SyncBinaryBytes（魔数 + NUL + 严格 UTF-8），拦住 .pyd/.msg/.enc/.tcl/.pyi/.h/.py
+  # 以及无扩展名 tzdata 等未知二进制；二进制一律按原始字节 SHA256，绝不经过 UTF8.GetString/CRLF 归一。
   $ext = ([IO.Path]::GetExtension($path)).ToLowerInvariant()
-  if ($binaryExts -contains $ext) {
+  $bytes = [IO.File]::ReadAllBytes($path)
+  $isBinary = ($binaryExts -contains $ext)
+  if (-not $isBinary -and (Get-Command Test-SyncBinaryBytes -ErrorAction SilentlyContinue)) {
+    $isBinary = [bool](Test-SyncBinaryBytes $bytes)
+  }
+  if ($isBinary) {
     return ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)
   }
-  $bytes = [IO.File]::ReadAllBytes($path)
-  $text = [Text.Encoding]::UTF8.GetString($bytes)
+  # 文本才做占位符/行尾归一，且用严格 UTF-8；超出 64KB 仍有非法字节时回退原始字节哈希。
+  try {
+    $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+    $text = $strictUtf8.GetString($bytes)
+  } catch [System.Text.DecoderFallbackException] {
+    return ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)
+  }
   $norm = $text.Replace("`r`n", "`n")
   return (Get-BundleSha256Text $norm)
 }
@@ -227,7 +242,10 @@ function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T, [s
   $cachedFiles = $null
   if ($cache.PSObject.Properties[$slotKey]) {
     $cachedEntry = $cache.PSObject.Properties[$slotKey].Value
-    if ($cachedEntry -and $cachedEntry.files) { $cachedFiles = $cachedEntry.files }
+    # 0.4.108：旧缓存条目的 sha 由宽松 UTF8+CRLF 归一算出，一律作废重算。
+    if ($cachedEntry -and $cachedEntry.files -and ([string]$cachedEntry.codecVersion -eq $script:BundleCodecVersion)) {
+      $cachedFiles = $cachedEntry.files
+    }
   }
 
   $newFiles = [ordered]@{}
@@ -271,7 +289,7 @@ function Get-DirFingerprint([string]$Root, [string]$CachePath, [hashtable]$T, [s
   $fingerprint = Get-BundleSha256Text ([string]::Join("`n", $parts))
 
   if ($CachePath) {
-    $cacheEntry = [ordered]@{ files = $newFiles; fingerprint = $fingerprint }
+    $cacheEntry = [ordered]@{ files = $newFiles; fingerprint = $fingerprint; codecVersion = $script:BundleCodecVersion }
     $cache | Add-Member -NotePropertyName $slotKey -NotePropertyValue $cacheEntry -Force
     Write-BundleJsonAtomic $CachePath (($cache | ConvertTo-Json -Depth 12 -Compress))
   }
@@ -454,7 +472,7 @@ function New-BundlePackages([string]$SrcRoot, [string]$OutDir, [string]$Slot, [s
 }
 
 # 5) 维护 bundle-manifest.json（保留其它 slot）
-function Write-BundleManifest([string]$OutDir, [string]$Slot, [string]$Fingerprint, [array]$Packages, [string]$Status = 'active', [string]$RollbackRef = '') {
+function Write-BundleManifest([string]$OutDir, [string]$Slot, [string]$Fingerprint, [array]$Packages, [string]$Status = 'active', [string]$RollbackRef = '', [string]$CodecVersion = '') {
   if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
   $path = Join-Path $OutDir 'bundle-manifest.json'
   $bundles = [ordered]@{}
@@ -476,9 +494,14 @@ function Write-BundleManifest([string]$OutDir, [string]$Slot, [string]$Fingerpri
       files = [int]$p.Files
     }
   }
+  # 缺省沿用旧条目的 codecVersion（Set-BundleSlotActive 只切换状态，不得把旧包冒充为新编解码）。
+  if (-not $CodecVersion -and $bundles[$Slot] -and $bundles[$Slot].codecVersion) {
+    $CodecVersion = [string]$bundles[$Slot].codecVersion
+  }
   $bundles[$Slot] = [ordered]@{
     status = $Status
     fingerprint = $Fingerprint
+    codecVersion = [string]$CodecVersion
     migratedAt = ([DateTimeOffset]::UtcNow.ToString('o'))
     rollbackRef = $RollbackRef
     packages = @($pkgs)
@@ -528,6 +551,13 @@ function Test-BundleDefenderBlock($err) {
   return $false
 }
 function Add-BundleApplySkip([string]$Rel, [string]$Target, [string]$Why) {
+  # 0.4.108：按 Rel|Target 去重，避免同一文件在 Expand-BundlePackage 与 Copy-FileSafe 两处重复记账。
+  if (-not (Get-Variable -Name BundleApplySkipKeys -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+    $script:BundleApplySkipKeys = @{}
+  }
+  $dedupeKey = ([string]$Rel) + '|' + ([string]$Target)
+  if ($script:BundleApplySkipKeys.ContainsKey($dedupeKey)) { return }
+  $script:BundleApplySkipKeys[$dedupeKey] = $true
   $msg = 'Windows Defender 拦截单个文件，已跳过并继续：' + $Rel + '（' + $Why + '）'
   if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn $msg } else { Write-Host ('  [!]  ' + $msg) -ForegroundColor Yellow }
   if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
@@ -673,7 +703,7 @@ function Get-BundleOutDir([string]$RepoRoot, [string]$BundleRoot = '') {
 }
 
 function Test-BundleSlotCaptured([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [string]$DshHome, [hashtable]$T, [string]$Partition = 'workspace') {
-  $result = [pscustomobject]@{ IsBundle = $false; Fingerprint = ''; Changed = $true; Packages = @(); Status = ''; Files = 0; Bytes = [long]0 }
+  $result = [pscustomobject]@{ IsBundle = $false; Fingerprint = ''; Changed = $true; Packages = @(); Status = ''; CodecVersion = ''; Files = 0; Bytes = [long]0 }
   if (-not (Test-BundleEnabled $T)) { return $result }
   $key = Get-BundleManifestKey $Partition $Slot
   # 手动黑名单：排除的槽永不走 bundle（0.4.46：支持带分区前缀 key 与最后一段名匹配）
@@ -689,11 +719,11 @@ function Test-BundleSlotCaptured([string]$RepoRoot, [string]$Slot, [string]$Loca
   if (-not $entry) { return $result }
   $result.IsBundle = $true
   $result.Status = [string]$entry.status
-  # 只要 manifest 里有该槽且源目录当前指纹与之一致，就说明目录没变 → 可整槽跳过逐文件比对。
-  # 这跟 status 无关：migrating（双写）与 active（只留包）都享受提速；status 只决定是否删逐文件副本。
+  $result.CodecVersion = [string]$entry.codecVersion
+  # 0.4.108：指纹一致仍须检查 codecVersion；旧包是宽松 UTF8/CRLF 归一时代的损坏产物，必须重抓重建。
   $fp = Get-DirFingerprint $LocalPath (Get-BundleSlotCachePath $DshHome $key) $T $key
   $result.Fingerprint = $fp.Fingerprint
-  $result.Changed = ([string]$entry.fingerprint -ne $fp.Fingerprint)
+  $result.Changed = (([string]$entry.fingerprint -ne $fp.Fingerprint) -or ($result.CodecVersion -ne $script:BundleCodecVersion))
   $result.Packages = @($entry.packages)
   $result.Files = $fp.Files
   $result.Bytes = $fp.Bytes
@@ -771,12 +801,12 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
   $mfNow = Read-BundleManifest $outDir
   if ($mfNow.bundles -and $mfNow.bundles.PSObject.Properties[$key]) {
     $prev = $mfNow.bundles.PSObject.Properties[$key].Value
-    if ($prev -and $prev.packages -and ([string]$prev.fingerprint -eq $fp.Fingerprint)) {
+    if ($prev -and $prev.packages -and ([string]$prev.fingerprint -eq $fp.Fingerprint) -and ([string]$prev.codecVersion -eq $script:BundleCodecVersion)) {
       # 0.4.81：缓存命中也要保证白名单在（升级前漏加过的组，重跑一次即可自愈）
       Ensure-BundlePackageTracked $RepoRoot @($prev.packages | ForEach-Object { [string]$_.name }) | Out-Null
       # 0.4.82: 清理历史遗留 stale 包（指纹变化后旧包不自动删，实测累积 901MB 撑爆 Gitee 配额）
       Remove-StaleBundles $outDir '' | Out-Null
-      return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($prev.packages); ChangedFiles = 0; ReusedFiles = $fp.Files; ElapsedMs = $fp.ElapsedMs; Cached = $true }
+      return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($prev.packages); ChangedFiles = 0; ReusedFiles = $fp.Files; ElapsedMs = $fp.ElapsedMs; Cached = $true; CodecVersion = $script:BundleCodecVersion }
     }
   }
   # 0.4.61（issue #4）：单包失败不再打死整次 push。sync.ps1 的 bundle 段是"能打就打，
@@ -790,7 +820,7 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
     return $null
   }
   if ($pkgs.Count -eq 0) { return $null }
-  Write-BundleManifest $outDir $key $fp.Fingerprint $pkgs $Status $RollbackRef | Out-Null
+  Write-BundleManifest $outDir $key $fp.Fingerprint $pkgs $Status $RollbackRef $script:BundleCodecVersion | Out-Null
   # 0.4.81：新包落盘后立即放行 .gitignore，确保 git add -A 能把它们收进索引并 push。
   # 0.4.82: 新包落盘后清理旧指纹包，避免每次指纹变化累积一份完整副本（撑爆 Gitee 1GB 配额）
   $staleRemoved = Remove-StaleBundles $outDir ''
@@ -801,7 +831,7 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
   if ($allowed -gt 0 -and (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue)) {
     Add-SyncNotice -Kind 'skipped' -Path $Slot -Reason ('已自动放行 {0} 个 bundle 包的 .gitignore 白名单' -f $allowed)
   }
-  return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($pkgs); ChangedFiles = $fp.ChangedFiles; ReusedFiles = $fp.ReusedFiles; ElapsedMs = $fp.ElapsedMs; Cached = $false }
+  return [pscustomobject]@{ Slot = $Slot; Key = $key; Partition = $Partition; Fingerprint = $fp.Fingerprint; Packages = @($pkgs); ChangedFiles = $fp.ChangedFiles; ReusedFiles = $fp.ReusedFiles; ElapsedMs = $fp.ElapsedMs; Cached = $false; CodecVersion = $script:BundleCodecVersion }
 }
 
 # 13) apply 侧通用解包：按分区把某槽的所有 bundle 包还原到 $TargetDir。

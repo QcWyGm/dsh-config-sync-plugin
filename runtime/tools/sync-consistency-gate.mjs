@@ -80,7 +80,7 @@ function captureGate(inputFile, reportPath) {
     repoDir,
     checks: {},
     errors: [],
-    stats: { repoDir, sessionLogs: 0, sessionEvents: 0, manifests: [], bundles: 0, bundleBytes: 0 },
+    stats: { repoDir, sessionLogs: 0, sessionEvents: 0, frame0BodyLogs: 0, duplicateSeqLogs: 0, manifests: [], bundles: 0, bundleBytes: 0 },
   };
   if (!repoDir || !fs.existsSync(repoDir)) {
     report.errors.push(`仓库目录不存在：${repoDir}`);
@@ -101,6 +101,9 @@ function captureGate(inputFile, reportPath) {
   }
 
   // 2) 仓库内全部会话日志全量 parseLog + findGaps（护栏字节快路径的坏档兜底）
+  //    P0-1 硬不变量：首帧只允许 1 行 header，且 seq 严格单调不可重复；
+  //    历史版 fix-session-cwd 把整份正文压进首帧后再拼同一批事件，会让
+  //    restAfterHeader 字节一致掩盖 2 倍重复，这里显式拦截带病入库。
   const logDir = path.join(repoDir, 'conversations', 'sessions');
   const logs = walk(logDir, '.zstd');
   let badLogs = 0;
@@ -108,6 +111,16 @@ function captureGate(inputFile, reportPath) {
     try {
       const log = parseBuf(fs.readFileSync(f), f);
       const g = findGaps(log.rows);
+      if (log.frame0HasBody) {
+        badLogs++;
+        report.stats.frame0BodyLogs++;
+        if (report.errors.length < 30) report.errors.push(`会话日志首帧含正文（应为单独一行 header）：${path.relative(repoDir, f)} 首帧 ${log.frame0Lines} 行，正文 ${log.frame0BodyLines} 行`);
+      }
+      if (g.duplicates.length > 0) {
+        badLogs++;
+        report.stats.duplicateSeqLogs++;
+        if (report.errors.length < 30) report.errors.push(`会话日志 seq 重复：${path.relative(repoDir, f)} 共 ${g.duplicates.length} 处，样例 ${JSON.stringify(g.duplicates[0])}`);
+      }
       if (g.gaps.length > 0) {
         badLogs++;
         if (report.errors.length < 30) report.errors.push(`会话日志 seq 跳号：${path.relative(repoDir, f)} 共 ${g.gaps.length} 处，样例 ${JSON.stringify(g.gaps[0])}`);

@@ -1,5 +1,14 @@
 # dsh-config-sync-plugin
 
+### 0.4.108 Pull-retest defect fixes (session duplication / binary cache / Defender / landing check)
+
+- **Session event duplication**: single-header-line frame0 invariant (`frame0HasBody`) plus duplicate seq detection; guard fast path never trusts polluted frame0; `sync-consistency-gate.mjs` rejects polluted logs; new `tools/repair-session-frame0.mjs` (dry-run by default, `--apply` atomically rebuilds with out-of-repo backups) turns a real 250-row / 644756B polluted sample into 125 rows / 434116B and is idempotent.
+- **Bundle codec invalidation + byte-faithful hash**: `codecVersion = '0.4.108-binary-faithful'` invalidates all old slots; binaries are hashed by raw bytes rather than permissive UTF8 / CRLF normalization; size+mtime cache is keyed by codecVersion, fixing reuse of 12/18 corrupted cached tgz.
+- **Defender degradation moved down**: `Copy-FileSafe` / `CopyMerge` degrade and record single-file blocks; three `apply.ps1` call sites converge and export `defender-skipped.json`; backup roles do not add gate entries; non-Defender errors still throw.
+- **Stricter landing verification**: sampled byte comparison for `plugin-data` / `extra` (`byteSampled` / `byteDiff`) and semantic/sampled conversation checks; binary whitelist extended with `.pyd/.msg/.enc/.tcl/.pyi/.h/.py`.
+- **Runtime exclusion policy**: `dsh-runtimes` exe/dll/pyc/node_modules (~146.1MB) stays intentionally excluded (Gitee 100MB single-file / 1GB repo quota); on a fresh machine run the runtime self-check / reinstall (Settings -> Config Sync -> Runtime Diagnostics, or `runtime\restore.ps1`) to restore `node.exe`, Python `*.pyd`, and dependency caches; confirm `plugin-data:dsh-runtimes` codecVersion is `0.4.108-binary-faithful`.
+
+
 [中文](README.md) | English
 
 **Current version: 0.4.105 (Test release / Beta)** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
