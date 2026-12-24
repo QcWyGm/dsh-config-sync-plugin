@@ -230,7 +230,7 @@ Pack large, rarely-changing small-file trees (dependencies, libraries) into cont
 | `bundle.probeEnabled` | bool | off | — | local only |
 | `bundle.minFiles` | number | 2000 | 100–100000 | **synced** |
 | `bundle.targetMB` | number | 80 | 10–90 | **synced** |
-| `bundle.hardMB` | number | 90 | 20–94 | **synced** |
+| `bundle.hardMB` | number | 94 | 20–94 | **synced** |
 | `bundle.autoDetect` | bool | on | — | **synced** |
 | `bundle.releaseHistory` | bool | off | — | local only |
 | `bundle.repoCapMB` | number | 950 | 100–1024 | local only |

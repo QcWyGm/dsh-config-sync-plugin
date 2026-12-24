@@ -230,7 +230,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 | `bundle.probeEnabled` | bool | 关 | — | 仅本机 |
 | `bundle.minFiles` | number | 2000 | 100–100000 | **随同步** |
 | `bundle.targetMB` | number | 80 | 10–90 | **随同步** |
-| `bundle.hardMB` | number | 90 | 20–94 | **随同步** |
+| `bundle.hardMB` | number | 94 | 20–94 | **随同步** |
 | `bundle.autoDetect` | bool | 开 | — | **随同步** |
 | `bundle.releaseHistory` | bool | 关 | — | 仅本机 |
 | `bundle.repoCapMB` | number | 950 | 100–1024 | 仅本机 |

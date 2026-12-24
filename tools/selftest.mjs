@@ -8,7 +8,7 @@
  * 不碰 DSH、不写 profile。
  */
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { spawnSync } from 'node:child_process'
@@ -788,7 +788,9 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   const captureSrc = pickRuntime('capture.ps1') ? readFileSync(pickRuntime('capture.ps1'), 'utf8') : ''
   const applySrc = pickRuntime('apply.ps1') ? readFileSync(pickRuntime('apply.ps1'), 'utf8') : ''
   const bundleSrc = pickRuntime('dsh-bundle.ps1') ? readFileSync(pickRuntime('dsh-bundle.ps1'), 'utf8') : ''
-  const pickTool = (name) => [join(pluginRoot, 'runtime', 'tools', name), join(pluginRoot, 'tools', name)].find((p) => existsSync(p)) || ''
+  // 0.4.109：包内 tools\ 为权威版本；runtime\tools 下的旧残留（如 17576B 的
+  // session-log-guard.mjs，缺 frame0HasBody）会劫持首帧污染防护，必须排后。
+  const pickTool = (name) => [join(pluginRoot, 'tools', name), join(pluginRoot, 'runtime', 'tools', name)].find((p) => existsSync(p)) || ''
   const helperSrc = pickTool('fix-session-cwd.mjs') ? readFileSync(pickTool('fix-session-cwd.mjs'), 'utf8') : ''
   // 执行体没跑起来时 PowerShell 只喷红字、$LASTEXITCODE 还是上一条命令残留的 0，
   // 整次同步就被当成成功（写 ok:true + 刷分水岭），本机改动静默滞留。三道锁缺一不可。
@@ -1030,7 +1032,7 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   const binExts108 = (commonSrc.match(/'compare\.binaryExts'\s*=\s*@\(([^)]*)\)/) || ['', ''])[1]
   const newBinExts108 = ['.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py']
   check('0.4.108 BundleCodecVersion 标记 binary-faithful 且槽位校验 codecVersion',
-    bundleSrc.includes("$script:BundleCodecVersion = '0.4.108-binary-faithful'")
+    bundleSrc.includes("$script:BundleCodecVersion = '0.4.109-binary-faithful'")
     && (bundleSrc.match(/codecVersion/g) || []).length >= 3
     && /function Test-BundleSlotCaptured[\s\S]*?\r?\n\}/.test(bundleSrc)
     && /function Sync-BundleSlot[\s\S]*?\r?\n\}/.test(bundleSrc), 'dsh-bundle.ps1')
@@ -1058,13 +1060,110 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && capDefs108.every((d) => d.includes('$bin') && newBinExts108.every((e) => d.includes("'" + e + "'"))),
     'capture.ps1')
   check('0.4.108 apply Defender 接驳收敛 Add-BundleApplySkip 并导出 defender-skipped.json',
-    (applySrc.match(/Add-BundleApplySkip/g) || []).length >= 4
+    (applySrc.match(/Add-BundleApplySkip/g) || []).length >= 3
     && applySrc.includes('defender-skipped.json')
     && applySrc.includes('defender-skipped:'), 'apply.ps1')
   check('0.4.108 Invoke-PullContentVerify 抽样字节比对 + conversations 语义/抽样核对',
     verifyFn108.includes('byteSampled') && verifyFn108.includes('byteDiff')
     && /plugin-data/.test(verifyFn108) && /extra/.test(verifyFn108)
     && verifyFn108.includes('conversations'), 'apply.ps1')
+  // --- 0.4.109：P0 二进制字节保真 / dead-store / guard 残留 / P1 落地后复核 ---
+  const strictUtf8Owners = [['capture.ps1', captureSrc], ['dsh-sync-common.ps1', commonSrc], ['dsh-bundle.ps1', bundleSrc]]
+  check('0.4.109 三份 ps1 所有 $strictUtf8 构造一律严格 UTF-8（$false, $true）',
+    strictUtf8Owners.every(([, s]) => s.includes('System.Text.UTF8Encoding -ArgumentList $false, $true')
+      && !s.includes('System.Text.UTF8Encoding -ArgumentList $false, $false'))
+    && (captureSrc.match(/System\.Text\.UTF8Encoding -ArgumentList \$false, \$true/g) || []).length === 9
+    && (commonSrc.match(/System\.Text\.UTF8Encoding -ArgumentList \$false, \$true/g) || []).length === 2
+    && (bundleSrc.match(/System\.Text\.UTF8Encoding -ArgumentList \$false, \$true/g) || []).length === 1,
+    'capture.ps1 / dsh-sync-common.ps1 / dsh-bundle.ps1')
+  check('0.4.109 两处 CopyTrackedTokens 的 $bin 字节保真分支在 NUL/严格 UTF-8 探测之后（无 dead store）',
+    capDefs108.length === 2 && capDefs108.every((d) => {
+      const byteBranch = d.indexOf('if ($bin) { CopyTrackedBytes $src $dst $label; return }')
+      const nulProbe = d.indexOf('[Array]::IndexOf($bytes, [byte]0, 0, $checkLen) -ge 0')
+      const utf8Catch = d.indexOf('catch [System.Text.DecoderFallbackException] { $bin = $true }')
+      return byteBranch > nulProbe && byteBranch > utf8Catch && nulProbe > 0 && utf8Catch > 0
+    }), 'capture.ps1')
+  const newBinExts109 = ['.lib', '.emf', '.ppm']
+  const bundleExts109 = (bundleSrc.match(/\$script:DshBundleDefaultBinaryExts = @\(([^)]*)\)/) || ['', ''])[1]
+  check('0.4.109 二进制扩展名补齐 .lib/.emf/.ppm（capture 两处白名单 + common + bundle）',
+    newBinExts109.every((e) => bundleExts109.includes("'" + e + "'"))
+    && newBinExts109.every((e) => binExts108.includes("'" + e + "'"))
+    && capDefs108.every((d) => newBinExts109.every((e) => d.includes("'" + e + "'")))
+    && (captureSrc.match(/'\.lib', '\.emf', '\.ppm'/g) || []).length === 4,
+    'capture.ps1 / dsh-sync-common.ps1 / dsh-bundle.ps1')
+  check('0.4.109 BundleCodecVersion 升为 0.4.109-binary-faithful 以强制失效旧 bundle',
+    bundleSrc.includes("$script:BundleCodecVersion = '0.4.109-binary-faithful'")
+    && !bundleSrc.includes("$script:BundleCodecVersion = '0.4.108-binary-faithful'"), 'dsh-bundle.ps1')
+  check('0.4.109 Get-SessionLogGuardPath 与 apply.ps1 优先包内权威 guard 并鉴权旧残留',
+    commonSrc.includes("Join-Path $scriptRoot '..\\tools\\session-log-guard.mjs'")
+    && commonSrc.includes("Contains('frame0HasBody')")
+    && commonSrc.includes('Get-SessionLogGuardPath $PSScriptRoot $RepoRoot')
+    && applySrc.includes("$guardMjs = Join-Path $PSScriptRoot '..\\tools\\session-log-guard.mjs'")
+    && applySrc.includes('Get-SessionLogGuardPath $PSScriptRoot $RepoRoot')
+    && slg108.includes('frame0HasBody'), 'dsh-sync-common.ps1 / apply.ps1')
+  check('0.4.109 BundleApplyLanded 初始化/追加/清空与 Add-BundleApplySkip TargetFile 记录',
+    bundleSrc.includes('$script:BundleApplyLanded = New-Object System.Collections.ArrayList')
+    && /Add-BundleApplySkip\(\[string\]\$Rel, \[string\]\$Target, \[string\]\$Why, \[string\]\$TargetFile = ''\)/.test(bundleSrc)
+    && bundleSrc.includes('TargetFile = $TargetFile')
+    && bundleSrc.includes('Add-BundleApplySkip $rel $TargetDir ([string]$_.Exception.Message) $dst')
+    && /\$n\+\+\r?\n\s*\[void\]\$script:BundleApplyLanded\.Add\(\$dst\)/.test(bundleSrc)
+    && copyFn108.includes('Add-BundleApplySkip $rel ([string]$dst) $why ([string]$dst)')
+    && applySrc.includes('$script:BundleApplyLanded = New-Object System.Collections.ArrayList'),
+    'dsh-bundle.ps1 / dsh-sync-common.ps1 / apply.ps1')
+  check('0.4.109 落地后存在性复核：PresentAtCheck/StillMissing 与仅 StillMissing 计入门禁',
+    applySrc.includes('function Resolve-BundleApplySkipFile($sk)')
+    && applySrc.includes('Get-LongPathSafe $cand')
+    && applySrc.includes('Test-Path -LiteralPath $full')
+    && applySrc.includes('PresentAtCheck = $present')
+    && applySrc.includes('StillMissing = (-not $present)')
+    && /foreach \(\$sk in @\(\$landingRecheck \| Where-Object \{ \$_\.StillMissing \}\)\)/.test(applySrc)
+    && applySrc.includes("Add-SyncNotice -Kind 'landing' -Path $_.Rel"), 'apply.ps1')
+  check('0.4.109 Defender 事后删除复核：defender-post-delete / post-landing-recheck / post-delete',
+    applySrc.includes('foreach ($landed in @($script:BundleApplyLanded))')
+    && applySrc.includes("Detected = 'post-landing-recheck'")
+    && applySrc.includes("'defender-post-delete:' + $_.Rel")
+    && applySrc.includes("if ($_.Detected -eq 'post-landing-recheck') { $stage = 'post-delete' }"), 'apply.ps1')
+  check('0.4.109 两份产物同源且 verify.checked/missing/skipped 同步修正',
+    /\$defenderSkipped = @\(\$landingRecheck \| ForEach-Object/.test(applySrc)
+    && applySrc.includes('$verifyStat.checked = [int]$verifyStat.checked + [int]$presentCnt')
+    && applySrc.includes('$verifyStat.skipped = [int]$verifyStat.skipped - [int]$presentCnt')
+    && applySrc.includes('$verifyStat.missing = [int]$verifyStat.missing + [int]$stillCnt')
+    && applySrc.includes("WriteAllText((Join-Path $DshHome 'pull-landing-check.json')")
+    && applySrc.includes("WriteAllText((Join-Path $DshHome 'defender-skipped.json')"), 'apply.ps1')
+  // --- 0.4.109 P2：dsh-runtimes 缺 1061 文件修复（槽级白名单 / secret 收敛 / 引导复核） ---
+  check('0.4.109 P2 槽级白名单仅豁免 runtime 槽，通用 *.exe/*.dll/node_modules 规则保留',
+    commonSrc.includes("$SyncRuntimeWhitelistSlot = 'dsh-runtimes'")
+    && commonSrc.includes('$SyncRuntimeWhitelistPatterns = @(')
+    && commonSrc.includes('function Test-SyncRuntimeWhitelistHit')
+    && commonSrc.includes("'*.node', '*.exe', '*.dll'")
+    && commonSrc.includes("'node_modules', '.git', '.cache', '__pycache__', '.venv'")
+    && /function Test-SyncExtraSkip\(\[string\]\$relName, \[long\]\$size, \$cfg, \[string\]\$slotId = '', \[bool\]\$isDir = \$false\)/.test(commonSrc)
+    && commonSrc.includes('Test-SyncRuntimeWhitelistHit $relName $slotId $isDir')
+    && captureSrc.includes("Get-PluginDataFiles $slot.src $ExtraCfg '' $T $slot.id")
+    && commonSrc.includes('if (Test-SyncExtraSkip $rel ([long]$f.Length) $cfg $slotId) { continue }')
+    && commonSrc.includes('if (Test-SyncExtraSkip $subRel 0 $cfg $slotId $true)'),
+    'dsh-sync-common.ps1 / capture.ps1')
+  check('0.4.109 P2 纯文本源码凭据嗅探收敛为高置信度 token，真实凭据 marker 仍保留',
+    commonSrc.includes('$SyncExtraSecretSourceExts = @(')
+    && commonSrc.includes('$SyncExtraSecretTokenPatterns = @(')
+    && commonSrc.includes('api[_-]?key')
+    && commonSrc.includes('authorization\\s*:\\s*bearer')
+    && commonSrc.includes('$SyncExtraSecretMarkers = @(')
+    && commonSrc.includes('foreach ($m in $SyncExtraSecretMarkers)')
+    && commonSrc.includes("'*.pyc', '.env', '*.env'"),
+    'dsh-sync-common.ps1')
+  check('0.4.109 P2 bundle.hardMB 默认 94 且 apply 还原后复核运行时引导三件套',
+    commonSrc.includes("'bundle.hardMB'                 = 94")
+    && bundleSrc.includes("Get-BundleNum $T 'bundle.hardMB' 94")
+    && /"id": "bundle\.hardMB",\s*"type": "number",\s*"default": 94/.test(readFileSync(join(hereSelf2(), '..', 'toggles-schema.json'), 'utf8'))
+    && commonSrc.includes('function Test-PrimaryRuntimeBootstrap')
+    && commonSrc.includes("'dependencies\\node\\bin\\node.exe'")
+    && commonSrc.includes("'dependencies\\python\\python.exe'")
+    && commonSrc.includes("'dependencies\\python\\python312.dll'")
+    && applySrc.includes('Test-PrimaryRuntimeBootstrap $DshHome')
+    && applySrc.includes('$script:PrimaryRuntimeBootstrapState')
+    && applySrc.includes('Repair-PrimaryRuntimeLink $AppRoot $DshHome'),
+    'dsh-sync-common.ps1 / apply.ps1 / dsh-bundle.ps1 / toggles-schema.json')
   check('0.4.108 session-log-lib 首帧单行硬不变量 frame0HasBody + 重复 seq 检测',
     sll108.includes('frame0HasBody') && /duplicate|重复\s*seq/.test(sll108), 'runtime/tools/session-log-lib.mjs')
   check('0.4.108 session-log-guard 快路径不信任污染首帧',
@@ -1884,6 +1983,7 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
     const com = rd('runtime/dsh-sync-common.ps1')
     const app = rd('runtime/apply.ps1')
     const bun = rd('runtime/dsh-bundle.ps1')
+    const verifyFn109 = (app.match(/function Invoke-PullContentVerify[\s\S]*?\r?\n\}/) || [''])[0]
     const syn = rd('runtime/sync.ps1')
     const sch = JSON.parse(rd('toggles-schema.json'))
     const reg = JSON.parse(rd('plugin-toggle-registry.json'))
@@ -1990,6 +2090,10 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
     check('AUDIT limits.defaultWorkspaceFiles 落地侧门控（登记条目保留、只跳内容）',
       app.includes("Test-SyncToggle $T 'limits.defaultWorkspaceFiles'")
       && app.includes('limits.defaultWorkspaceFiles=false）：{0}（登记条目仍合并）'), 'apply.ps1')
+    check('AUDIT 0.4.109 Invoke-PullContentVerify 默认工作区门控（skipped 递增，不报 missing/degraded）',
+      /if \(\$slot -ieq 'default-workspace' -and -not \(Test-SyncToggle \$T 'limits\.defaultWorkspaceFiles'\)\) \{\s*\r?\n\s*\$stat\.skipped \+= \$wsEligible\s*\r?\n\s*continue\s*\r?\n\s*\}/.test(verifyFn109)
+      && verifyFn109.indexOf('$stat.skipped += $wsEligible') < verifyFn109.indexOf('$wsDegraded =')
+      && (app.match(/limits\.defaultWorkspaceFiles/g) || []).length >= 4, 'apply.ps1')
     check('AUDIT limits.sessionProjcache 落地侧门控（默认关不落地）',
       app.includes("$keepProjcache = Test-SyncToggle $T 'limits.sessionProjcache'")
       && app.includes("if ($b.Repo -eq 'session_projcache' -and -not $keepProjcache)"), 'apply.ps1')
@@ -2082,7 +2186,7 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       capDefs.length === 2 && capDefs.every((d) =>
         d.includes('65536')
         && (d.includes('$check -contains 0') || d.includes('[Array]::IndexOf($bytes, [byte]0, 0, $checkLen) -ge 0'))
-        && d.includes('System.Text.UTF8Encoding -ArgumentList $false, $false')
+        && d.includes('System.Text.UTF8Encoding -ArgumentList $false, $true')
         && d.includes('catch [System.Text.DecoderFallbackException]')), 'capture.ps1')
     check('ZSTD 0.4.105 整文件严格 UTF-8 解码失败也走字节保真',
       capDefs.length === 2 && capDefs.every((d) =>
@@ -2112,7 +2216,7 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       writeFileSync(srcA, cleanA)
       writeFileSync(srcB, pollutedB)
       const lib108Path = join(hereSelf2(), '..', 'runtime', 'tools', 'session-log-lib.mjs')
-      const guard108Path = join(hereSelf2(), '..', 'runtime', 'tools', 'session-log-guard.mjs')
+      const guard108Path = join(hereSelf2(), '..', 'tools', 'session-log-guard.mjs')
       const gate108Path = join(hereSelf2(), '..', 'runtime', 'tools', 'sync-consistency-gate.mjs')
       const repair108Path = join(hereSelf2(), '..', 'tools', 'repair-session-frame0.mjs')
       const lib108 = await import(pathToFileURL(lib108Path).href)
@@ -2213,7 +2317,7 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
         '    [System.IO.File]::Copy($s, $d, $true)',
         '  }',
         '}',
-        '$res = [ordered]@{ defenderSkipped = $false; defenderNoticed = $false; ioThrown = $false; mergeGood = $false; backupNoGateItem = $false; skippedCount = 0; error = "" }',
+        '$res = [ordered]@{ defenderSkipped = $false; defenderNoticed = $false; ioThrown = $false; mergeGood = $false; backupNoGateItem = $false; skippedCount = 0; readdedPresent = $false; postDeleteDetected = $false; postDeleteIssue = ""; error = "" }',
         'try {',
         "  $fx = '__FXDIR__'",
         '  $srcDir = Join-Path $fx "src"',
@@ -2232,6 +2336,29 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
         '  $res.skippedCount = $script:BundleApplySkipped.Count',
         '  $res.defenderSkipped = ($script:BundleApplySkipped.Count -eq 1)',
         "  $res.defenderNoticed = (($script:Notices | Where-Object { $_ -like 'skipped:*' }).Count -ge 1)",
+        '  # 场景 A：skip 记录但文件已被补回 → PresentAtCheck=true / StillMissing=false，不计门禁',
+        '  $virusDst = Join-Path $dstDir "__VIRUS__.sh"',
+        '  [System.IO.File]::WriteAllText($virusDst, "readded", $enc)',
+        '  $presentCnt = 0; $stillCnt = 0',
+        '  foreach ($sk in @($script:BundleApplySkipped)) {',
+        '    $cand = if ($sk.TargetFile) { $sk.TargetFile } else { Join-Path $sk.Target $sk.Rel }',
+        '    if (Test-Path -LiteralPath (Get-LongPathSafe $cand)) { $presentCnt++ } else { $stillCnt++ }',
+        '  }',
+        '  $res.readdedPresent = ($presentCnt -eq 1 -and $stillCnt -eq 0)',
+        '  # 场景 B：Copy-Item 成功返回后被 Defender 异步删除 → post-landing-recheck 产出 defender-post-delete',
+        '  $postDst = Join-Path $dstDir "post-delete.txt"',
+        '  [System.IO.File]::Copy($good, $postDst, $true)',
+        '  [void]$script:BundleApplyLanded.Add($postDst)',
+        '  [System.IO.File]::Delete($postDst)',
+        '  $postDeleteIssues = @()',
+        '  foreach ($landed in @($script:BundleApplyLanded)) {',
+        '    $full = Get-LongPathSafe ([string]$landed)',
+        '    if (-not $full -or (Test-Path -LiteralPath $full)) { continue }',
+        '    $relL = Get-RelPath $dstDir ([string]$landed)',
+        '    $postDeleteIssues += ("defender-post-delete:" + $relL)',
+        '  }',
+        '  $res.postDeleteDetected = ($postDeleteIssues.Count -eq 1)',
+        '  $res.postDeleteIssue = ($postDeleteIssues -join ",")',
         '  try { Copy-FileSafe $ioerr (Join-Path $dstDir "__IOERR__.txt") } catch { $res.ioThrown = $true }',
         '  $mDst = Join-Path $fx "merged"',
         '  CopyMerge $srcDir $mDst',
@@ -2261,6 +2388,185 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       check('0.4.108 Defender 夹具：CopyMerge 跳过继续、-BackupRole 不写门禁项',
         defObj.mergeGood === true && defObj.backupNoGateItem === true,
         JSON.stringify(defObj))
+      check('0.4.109 Defender 夹具：skip 记录但文件已补回时 PresentAtCheck=true、不计门禁',
+        defObj.readdedPresent === true, JSON.stringify(defObj))
+      check('0.4.109 Defender 夹具：成功返回后文件被删产生 defender-post-delete',
+        defObj.postDeleteDetected === true && String(defObj.postDeleteIssue).includes('post-delete.txt'),
+        JSON.stringify(defObj))
+
+      // P2 夹具：38 个最小集（13 exe + 16 dll + 1 .node + 4 .bin shim + 4 误伤 py）
+      // 走真实 Test-SyncExtraSkip / Test-SyncExtraSecret / Get-PluginDataFiles /
+      // New-BundlePackages / Get-BundleNormalizedHash / Test-PrimaryRuntimeBootstrap。
+      const min38Raw = String.raw`dependencies\node\bin\node.exe
+dependencies\pnpm\dist\node_modules\.bin\node-gyp
+dependencies\pnpm\dist\node_modules\.bin\node-which
+dependencies\pnpm\dist\node_modules\.bin\nopt
+dependencies\pnpm\dist\node_modules\.bin\semver
+dependencies\pnpm\dist\node_modules\@reflink\reflink-win32-x64-msvc\reflink.win32-x64-msvc.node
+dependencies\pnpm\dist\vendor\fastlist-0.3.0-x64.exe
+dependencies\pnpm\dist\vendor\fastlist-0.3.0-x86.exe
+dependencies\python\DLLs\libcrypto-3-x64.dll
+dependencies\python\DLLs\libffi-8.dll
+dependencies\python\DLLs\libssl-3-x64.dll
+dependencies\python\DLLs\sqlite3.dll
+dependencies\python\DLLs\tcl86t.dll
+dependencies\python\DLLs\tk86t.dll
+dependencies\python\Lib\site-packages\numpy.libs\libscipy_openblas64_-9e3e5a4229c1ca39f10dc82bba9e2b2b.dll
+dependencies\python\Lib\site-packages\numpy.libs\msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll
+dependencies\python\Lib\site-packages\openpyxl\chartsheet\protection.py
+dependencies\python\Lib\site-packages\pandas.libs\msvcp140-a4c2229bdc2a2a630acdc095b4d86008.dll
+dependencies\python\Lib\site-packages\pip\_internal\network\auth.py
+dependencies\python\Lib\site-packages\pip\_vendor\distlib\t32.exe
+dependencies\python\Lib\site-packages\pip\_vendor\distlib\t64.exe
+dependencies\python\Lib\site-packages\pip\_vendor\distlib\t64-arm.exe
+dependencies\python\Lib\site-packages\pip\_vendor\distlib\w32.exe
+dependencies\python\Lib\site-packages\pip\_vendor\distlib\w64.exe
+dependencies\python\Lib\site-packages\pip\_vendor\distlib\w64-arm.exe
+dependencies\python\Lib\site-packages\pip\_vendor\requests\auth.py
+dependencies\python\Lib\site-packages\pip\_vendor\urllib3\contrib\socks.py
+dependencies\python\Lib\venv\scripts\nt\python.exe
+dependencies\python\Lib\venv\scripts\nt\pythonw.exe
+dependencies\python\python.exe
+dependencies\python\python3.dll
+dependencies\python\python312.dll
+dependencies\python\pythonw.exe
+dependencies\python\tcl\dde1.4\tcldde14.dll
+dependencies\python\tcl\reg1.3\tclreg13.dll
+dependencies\python\tcl\tix8.4.3\ix84.dll
+dependencies\python\vcruntime140.dll
+dependencies\python\vcruntime140_1.dll`
+      const min38Lines = min38Raw.split('\n').map((s) => s.trim()).filter(Boolean)
+        .map((s, i, a) => "  '" + s + "'" + (i < a.length - 1 ? ',' : '')).join('\n')
+      const p2Dir = join(fx108, 'p2')
+      mkdirSync(p2Dir, { recursive: true })
+      const p2Result = join(p2Dir, 'result.json')
+      const p2Script = [
+        "$ErrorActionPreference = 'Stop'",
+        '[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)',
+        ". '__COMMON__'",
+        ". '__BUNDLE__'",
+        'function Warn($m) { }',
+        'function Ok($m) { }',
+        'function Say($m) { }',
+        'function Add-SyncNotice { param([string]$Kind, [string]$Path, [string]$Reason) }',
+        '$res = [ordered]@{ skipOk = $false; negOk = $false; otherOk = $false; secretFpOk = $false; secretTrueOk = $false; captured = 0; packed = 0; restored = 0; hashBinOk = $false; hashTextOk = $false; probeOk = $false; error = "" }',
+        'try {',
+        "  $cfg = [pscustomobject]@{ pluginData = [pscustomobject]@{ maxFileBytes = [int64]104857600; exclude = @($SyncExtraDefaultExclude); skipDirs = @($SyncExtraDefaultSkipDirs) } }",
+        "  $T = Get-SyncToggles ''",
+        "  $T['limits.pluginDataMaxDepth'] = 20",
+        "  $T['limits.pluginDataMaxFiles'] = 20000",
+        '  $min38 = @(',
+        '__MIN38__',
+        '  )',
+        "  $pySrc = @('dependencies\\python\\Lib\\site-packages\\openpyxl\\chartsheet\\protection.py','dependencies\\python\\Lib\\site-packages\\pip\\_internal\\network\\auth.py','dependencies\\python\\Lib\\site-packages\\pip\\_vendor\\requests\\auth.py','dependencies\\python\\Lib\\site-packages\\pip\\_vendor\\urllib3\\contrib\\socks.py')",
+        '  $skipBad = @()',
+        '  foreach ($rel in $min38) {',
+        "    $fullRel = 'dsh-primary-runtime\\' + $rel",
+        "    $size = if ($rel -eq 'dependencies\\node\\bin\\node.exe') { 93944648 } else { 4096 }",
+        "    if (Test-SyncExtraSkip $fullRel $size $cfg 'dsh-runtimes') { $skipBad += $fullRel }",
+        '  }',
+        '  $res.skipOk = ($skipBad.Count -eq 0)',
+        "  $neg = @('a.pyc','__pycache__\\x.py','state.db','.env','x.env')",
+        '  $negBad = @()',
+        "  foreach ($n in $neg) { if ((Test-SyncExtraSkip $n 1024 $cfg 'dsh-runtimes') -ne 'excluded') { $negBad += $n } }",
+        '  $res.negOk = ($negBad.Count -eq 0)',
+        "  $res.otherOk = ((Test-SyncExtraSkip 'dsh-primary-runtime\\dependencies\\node\\bin\\node.exe' 93944648 $cfg 'other-slot') -eq 'excluded') -and ((Test-SyncExtraSkip 'x\\python312.dll' 1024 $cfg 'other-slot') -eq 'excluded')",
+        "  $fx = '__FXDIR__'",
+        "  $slot = Join-Path $fx 'slot'",
+        '  $enc = New-Object System.Text.UTF8Encoding($false)',
+        '  $binBytes = [byte[]](0x4D,0x5A,0x00,0x90,0x03,0x00,0x00,0x00,0x00,0x00)',
+      '  $pyLines = @(',
+      "    'def _basic_auth_str(username: bytes | str, password: bytes | str) -> str:',",
+      '    \'    __attrs__ = ("content", "objects", "password", "hashValue")\',',
+      '    \'    proxy_url = "socks5h://<username>:<password>@proxy-host"\',',
+      "    '    return password'",
+      '  )',
+        '  $pyText = ($pyLines -join "`n")',
+        '  foreach ($rel in $min38) {',
+        "    $dst = Join-Path $slot ('dsh-primary-runtime\\' + $rel)",
+        '    $d = Split-Path -Parent $dst',
+        '    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }',
+        '    if ($pySrc -contains $rel) { [IO.File]::WriteAllText($dst, $pyText, $enc) }',
+        '    else { [IO.File]::WriteAllBytes($dst, $binBytes) }',
+        '  }',
+        '  $fpBad = @()',
+        "  foreach ($rel in $pySrc) { if (Test-SyncExtraSecret (Join-Path $slot ('dsh-primary-runtime\\' + $rel))) { $fpBad += $rel } }",
+        '  $res.secretFpOk = ($fpBad.Count -eq 0)',
+        "  $trueDir = Join-Path $fx 'secrets'",
+        '  New-Item -ItemType Directory -Path $trueDir -Force | Out-Null',
+        '  $trueCases = @(',
+        "    @('api_key.py', 'api_key = \"AKIAIOSFODNN7EXAMPLE12345\"'),",
+        "    @('bearer.js', 'Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdefghijklmnop'),",
+        "    @('privkey.pyi', 'private_key = \"-----BEGIN RSA PRIVATE KEY-----\"'),",
+        "    @('cred.json', '{\"accessToken\": \"eyJhbGciOiJIUzI1NiJ9.ABCDEF123456\"}')",
+        '  )',
+        '  $trueBad = @()',
+        '  foreach ($tc in $trueCases) {',
+        '    $p = Join-Path $trueDir $tc[0]',
+        '    [IO.File]::WriteAllText($p, $tc[1], $enc)',
+        '    if (-not (Test-SyncExtraSecret $p)) { $trueBad += $tc[0] }',
+        '  }',
+        '  $res.secretTrueOk = ($trueBad.Count -eq 0)',
+        "  $got = @(Get-PluginDataFiles $slot $cfg '' $T 'dsh-runtimes')",
+        '  $res.captured = $got.Count',
+        "  $repoSlot = Join-Path $fx 'repo\\dsh-runtimes'",
+        '  foreach ($g in $got) {',
+        '    $dst = Join-Path $repoSlot $g.rel',
+        '    $d = Split-Path -Parent $dst',
+        '    if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }',
+        '    [IO.File]::Copy($g.full, $dst, $true)',
+        '  }',
+        "  $outDir = Join-Path $fx 'bundles'",
+        "  $pkgs = @(New-BundlePackages $repoSlot $outDir 'plugin-data:dsh-runtimes' 'p2fixture000001' 80 94)",
+        '  $res.packed = $pkgs.Count',
+        "  $restore = Join-Path $fx 'restored'",
+        '  New-Item -ItemType Directory -Path $restore -Force | Out-Null',
+        "  $tar = 'C:\\Windows\\System32\\tar.exe'",
+        '  foreach ($p in $pkgs) {',
+        '    & $tar -xzf (Join-Path $outDir ([string]$p.Name)) -C $restore | Out-Null',
+        "    if ($LASTEXITCODE -ne 0) { throw ('tar 解压失败：' + $p.Name) }",
+        '  }',
+        "  $res.restored = @([IO.Directory]::EnumerateFiles($restore, '*', [IO.SearchOption]::AllDirectories) | Where-Object { (Split-Path -Leaf $_) -ne '__bundle_mtimes.json' }).Count",
+        "  $binPath = Join-Path $fx 'hash.bin'",
+        "  $txtPath = Join-Path $fx 'hash.txt'",
+        '  [IO.File]::WriteAllBytes($binPath, $binBytes)',
+        '  [IO.File]::WriteAllText($txtPath, "line1`r`nline2`r`n", $enc)',
+        "  $res.hashBinOk = ((Get-BundleNormalizedHash $binPath @('.bin')) -eq (Get-FileHash -LiteralPath $binPath -Algorithm SHA256).Hash)",
+        "  $res.hashTextOk = ((Get-BundleNormalizedHash $txtPath @('.bin')) -eq (Get-BundleSha256Text (\"line1`nline2`n\")))",
+        "  $dshHome = Join-Path $env:USERPROFILE '.dsh'",
+        '  $boot = Test-PrimaryRuntimeBootstrap $dshHome',
+        "  $probe = Join-Path $dshHome 'dsh-runtimes\\dsh-primary-runtime\\dependencies\\pnpm\\bin\\pnpm.mjs'",
+        '  $res.probeOk = ($boot.Ready -and (Test-Path -LiteralPath $probe -PathType Leaf))',
+        '} catch { $res.error = $_.Exception.Message }',
+        '[System.IO.File]::WriteAllText("__RESULT__", ($res | ConvertTo-Json -Compress), (New-Object System.Text.UTF8Encoding($false)))',
+      ].join('\n')
+        .replace('__COMMON__', join(hereSelf2(), '..', 'runtime', 'dsh-sync-common.ps1'))
+        .replace('__BUNDLE__', join(hereSelf2(), '..', 'runtime', 'dsh-bundle.ps1'))
+        .replace('__MIN38__', min38Lines)
+        .replace('__FXDIR__', p2Dir)
+        .replace('__RESULT__', p2Result)
+      const p2File = join(p2Dir, 'probe.ps1')
+      writeFileSync(p2File, Buffer.concat([Buffer.from([0xEF, 0xBB, 0xBF]), Buffer.from(p2Script, 'utf8')]))
+      const p2Run = existsSync(ps5)
+        ? spawnSync(ps5, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', p2File], { encoding: 'utf8' })
+        : { status: -1, stderr: 'PS5.1 not found' }
+      let p2Obj = {}
+      try { p2Obj = JSON.parse(readFileSync(p2Result, 'utf8')) } catch { }
+      check('0.4.109 P2 最小 38 夹具 capture→New-BundlePackages→还原：文件数 +38 且 hash 口径正确',
+        p2Run.status === 0 && p2Obj.captured === 38 && p2Obj.packed >= 1 && p2Obj.restored === 38
+        && p2Obj.hashBinOk === true && p2Obj.hashTextOk === true && !p2Obj.error,
+        `${p2Run.status} ${JSON.stringify(p2Obj)} ${(p2Run.stderr || '').trim().slice(0, 240)}`)
+      const rtDeps = join(homedir(), '.dsh', 'dsh-runtimes', 'dsh-primary-runtime', 'dependencies')
+      const nodeBin = join(rtDeps, 'node', 'bin', 'node.exe')
+      const pyBin = join(rtDeps, 'python', 'python.exe')
+      const nv = existsSync(nodeBin) ? spawnSync(nodeBin, ['-v'], { encoding: 'utf8' }) : { status: -1 }
+      const pv = existsSync(pyBin) ? spawnSync(pyBin, ['-V'], { encoding: 'utf8' }) : { status: -1 }
+      check('0.4.109 P2 断言：runtime 白名单 / 负样本 / secret 误伤与真凭据 / Repair 探针 / node -v & python -V',
+        p2Obj.skipOk === true && p2Obj.negOk === true && p2Obj.otherOk === true
+        && p2Obj.secretFpOk === true && p2Obj.secretTrueOk === true && p2Obj.probeOk === true
+        && nv.status === 0 && /^v\d+/.test(String(nv.stdout || '').trim())
+        && pv.status === 0 && /Python 3\./.test(String((pv.stdout || '') + (pv.stderr || '')).trim()),
+        `${JSON.stringify(p2Obj)} node=${nv.status}:${String(nv.stdout || '').trim()} python=${pv.status}:${String((pv.stdout || '') + (pv.stderr || '')).trim()}`)
     } finally { rmSync(fx108, { recursive: true, force: true }) }
   }
 

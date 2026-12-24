@@ -491,7 +491,7 @@
         {
           "id": "bundle.hardMB",
           "type": "number",
-          "default": 90,
+          "default": 94,
           "min": 20,
           "max": 94,
           "sync": true,

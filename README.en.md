@@ -1,5 +1,12 @@
 # dsh-config-sync-plugin
 
+### 0.4.109 Isolated-test findings, complete fix (binary fidelity / runtime capture / landing scope)
+
+- **P0 binary capture corruption**: 12 strict `UTF8Encoding($false,$true)` probes; two `CopyTrackedTokens` `if ($bin)` branches moved after NUL and strict UTF-8 probes (dead-store fix); whitelist extended with `.lib/.emf/.ppm` and extensionless files; `BundleCodecVersion = '0.4.109-binary-faithful'` invalidates stale caches. Four real samples match SHA256 byte-for-byte with zero `EF BF BD`.
+- **P1 Defender post-delete recheck**: `BundleApplyLanded` tracks landed files; existence recheck distinguishes `PresentAtCheck` / `StillMissing` / `defender-post-delete`; only `StillMissing` counts as an issue.
+- **P2 runtime capture completion**: 12 exact `dsh-runtimes` whitelist patterns with ancestor-pruning allowance for `node_modules` / `.bin` / `*.libs` / `DLLs`; high-confidence secret regex removes false positives; `bundle.hardMB` default 94; primary-runtime bootstrap check. The 38 minimal files (133.83 MiB raw / 48.77 MiB gzip) pass capture -> pack -> apply -> hash verification.
+- **P3 landing scope and authoritative guard**: `default-workspace` content gate, `issuesOmitted` overflow, single-source artifact export; `Get-SessionLogGuardPath` and `apply.ps1` prefer the in-package 20699B authoritative guard over legacy `runtime/tools` residue (`frame0HasBody` auth).
+
 ### 0.4.108 Pull-retest defect fixes (session duplication / binary cache / Defender / landing check)
 
 - **Session event duplication**: single-header-line frame0 invariant (`frame0HasBody`) plus duplicate seq detection; guard fast path never trusts polluted frame0; `sync-consistency-gate.mjs` rejects polluted logs; new `tools/repair-session-frame0.mjs` (dry-run by default, `--apply` atomically rebuilds with out-of-repo backups) turns a real 250-row / 644756B polluted sample into 125 rows / 434116B and is idempotent.

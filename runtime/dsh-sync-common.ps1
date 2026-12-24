@@ -384,7 +384,7 @@ function Copy-FileSafe([string]$src, [string]$dst, [switch]$BackupRole) {
     $skipCmd = Get-Command -Name Add-BundleApplySkip -ErrorAction SilentlyContinue
     if (-not $BackupRole -and $skipCmd) {
       # 正常落地角色：统一写 $script:BundleApplySkipped 与 Add-SyncNotice -Kind 'skipped'（内部自带去重）
-      Add-BundleApplySkip $rel ([string]$dst) $why
+      Add-BundleApplySkip $rel ([string]$dst) $why ([string]$dst)
       return
     }
     # 备份角色或 bundle 脚本未加载：只告警 + notice，不写 BundleApplySkipped 门禁项
@@ -550,7 +550,7 @@ function Test-SyncBinaryBytes([byte[]]$bytes) {
     if ($hit) { return $true }
   }
   try {
-    $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+    $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $true
     [void]$strictUtf8.GetString($bytes)
   } catch [System.Text.DecoderFallbackException] { return $true }
   return $false
@@ -559,7 +559,7 @@ function Test-SyncBinaryBytes([byte[]]$bytes) {
 function Read-TextPreserveBom([string]$path) {
   $bytes = [IO.File]::ReadAllBytes($path)
   # 0.4.107：严格 UTF-8 解码；非法字节序列直接抛错，绝不静默替换为 U+FFFD 后回写。
-  $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+  $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $true
   $text = $strictUtf8.GetString($bytes)
   if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
   return $text
@@ -940,11 +940,60 @@ $SyncExtraDefaultExclude = @(
   '*.node', '*.exe', '*.dll', '*.asar', '*.pak', '*.bin', '*.iso', '*.img',
   '*.zip', '*.7z', '*.rar', '*.tar', '*.gz', '*.tgz', '*.mp4', '*.mkv', '*.avi',
   '*.log', '*.log.*', '*.tmp', '*.bak', '*.bak-*', '*.old', '*.orig', '*.swp',
+  '*.pyc', '.env', '*.env',
   'api-key', '*.pem', '*.key', '*.p12', '*.pfx', '*.crt',
   '*cache*', '*token*', '*secret*', '*credential*', '*password*', '*vault*',
   'snapshots', 'rewind-snapshots', '*-snapshots', 'checkpoints', 'versions', 'backups',
   'node_modules', '.git', '.cache', '__pycache__', '.venv'
 )
+
+# 0.4.109 P2：内置运行时槽二进制白名单。仅豁免 plugin-data:dsh-runtimes
+# （capture 的 Get-PluginDataFiles 传槽名 dsh-runtimes，两种口径都识别），
+# 不改动上面的通用排除规则，避免其它槽的 *.exe/*.dll/*.node/*.bin 灌进仓库。
+$SyncRuntimeWhitelistSlot = 'dsh-runtimes'
+$SyncRuntimeWhitelistPatterns = @(
+  'dsh-primary-runtime\dependencies\node\bin\node.exe',
+  'dsh-primary-runtime\dependencies\python\python*.exe',
+  'dsh-primary-runtime\dependencies\python\python*.dll',
+  'dsh-primary-runtime\dependencies\python\DLLs\*.dll',
+  'dsh-primary-runtime\dependencies\python\vcruntime140*.dll',
+  'dsh-primary-runtime\dependencies\python\tcl\*\*.dll',
+  'dsh-primary-runtime\dependencies\python\Lib\site-packages\*.libs\*.dll',
+  'dsh-primary-runtime\dependencies\python\Lib\venv\scripts\nt\python*.exe',
+  'dsh-primary-runtime\dependencies\python\Lib\site-packages\pip\_vendor\distlib\*.exe',
+  'dsh-primary-runtime\dependencies\pnpm\dist\vendor\fastlist-*.exe',
+  'dsh-primary-runtime\dependencies\pnpm\dist\node_modules\.bin\*',
+  'dsh-primary-runtime\dependencies\pnpm\dist\node_modules\@reflink\reflink-win32-x64-msvc\reflink.win32-x64-msvc.node'
+)
+
+function Test-SyncRuntimeWhitelistHit([string]$relName, [string]$slotId, [bool]$isDir = $false) {
+  if (-not $relName) { return $false }
+  if ($slotId -ne $SyncRuntimeWhitelistSlot -and $slotId -ne ('plugin-data:' + $SyncRuntimeWhitelistSlot)) { return $false }
+  $norm = ($relName -replace '/', '\').TrimStart('\')
+  $parts = @($norm -split '[\\/]' | Where-Object { $_ })
+  foreach ($pat in $SyncRuntimeWhitelistPatterns) {
+    $pp = @(($pat -replace '/', '\') -split '[\\/]' | Where-Object { $_ })
+    if ($isDir) {
+      # 目录段剪枝：只要该目录可能是白名单文件的祖先就放行进入，
+      # 否则 node_modules / *.libs 等会被 Get-PluginDataFiles 整棵剪掉。
+      if ($parts.Count -gt $pp.Count) { continue }
+      $ok = $true
+      for ($i = 0; $i -lt $parts.Count; $i++) {
+        $seg = $pp[$i]
+        if ($seg.Contains('*')) {
+          $wp = New-Object System.Management.Automation.WildcardPattern($seg, [System.Management.Automation.WildcardOptions]::IgnoreCase)
+          if (-not $wp.IsMatch($parts[$i])) { $ok = $false; break }
+        } elseif ($seg -ine $parts[$i]) { $ok = $false; break }
+      }
+      if ($ok) { return $true }
+    } else {
+      if ($parts.Count -ne $pp.Count) { continue }
+      $wp = New-Object System.Management.Automation.WildcardPattern($pat, [System.Management.Automation.WildcardOptions]::IgnoreCase)
+      if ($wp.IsMatch($norm)) { return $true }
+    }
+  }
+  return $false
+}
 
 # 0.4.51 连接器账号凭据组：只列白名单文件，原样字节保真同步（含明文 token，用户已明确要求跨机复用授权）。
 # Captured files stay under the config-sync repo's connector-accounts/ tree; never copy them into the plugin source repo or package.
@@ -974,6 +1023,16 @@ $SyncExtraSecretMarkers = @(
   '"clientsecret"', '"privatekey"', '"password"', 'authorization: bearer'
 )
 
+# 0.4.109 P2：纯文本源码（openpyxl/pip 等）里 `password` 常是形参名或文档词，
+# 只对这些扩展名改用高置信度 token 模式，避免把 4 个 Python 源码误判为凭据。
+$SyncExtraSecretSourceExts = @('.py', '.pyi', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.h', '.hpp', '.c', '.cpp', '.cc', '.java', '.go', '.rs')
+$SyncExtraSecretTokenPatterns = @(
+  '(?i)(api[_-]?key|client[_-]?secret|private[_-]?key|access[_-]?token|refresh[_-]?token|id[_-]?token)\s*[:=]\s*["'']?[A-Za-z0-9_\-.+/=]{16,}',
+  '(?i)authorization\s*:\s*bearer\s+[A-Za-z0-9_\-.+/=]{16,}',
+  '(?i)"(accesstoken|refreshtoken|idtoken|apikey|api_key|clientsecret|privatekey|password)"\s*:\s*"[^"]{6,}"',
+  '(?i)-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----'
+)
+
 function Test-SyncExtraSecret([string]$file) {
   try {
     if ((Get-Item -LiteralPath $file -Force).Length -gt 8MB) { return $false }
@@ -982,6 +1041,13 @@ function Test-SyncExtraSecret([string]$file) {
     # 二进制里到处是 NUL，别拿它当文本嗅探（真正的二进制文件另有扩展名清单挡着）
     if ($bytes -contains 0) { return $false }
     $text = ([Text.Encoding]::UTF8.GetString($bytes)).ToLowerInvariant()
+    $ext = ([IO.Path]::GetExtension($file)).ToLowerInvariant()
+    if ($SyncExtraSecretSourceExts -contains $ext) {
+      foreach ($rx in $SyncExtraSecretTokenPatterns) {
+        if ([regex]::IsMatch($text, $rx, [Text.RegularExpressions.RegexOptions]::IgnoreCase)) { return $true }
+      }
+      return $false
+    }
     foreach ($m in $SyncExtraSecretMarkers) { if ($text.Contains($m)) { return $true } }
     return $false
   } catch { return $false }
@@ -1104,10 +1170,12 @@ function Write-SyncGitExclude([string]$DshHome, [string]$RepoRoot) {
 }
 
 # 排除判定：文件名或任一路径段命中通配就排除；超过单文件上限也排除（返回原因，空串表示通过）
-function Test-SyncExtraSkip([string]$relName, [long]$size, $cfg) {
+function Test-SyncExtraSkip([string]$relName, [long]$size, $cfg, [string]$slotId = '', [bool]$isDir = $false) {
   $max = [Math]::Min([int64]$cfg.pluginData.maxFileBytes, [int64]$SyncExtraHardMaxBytes)
   if ($size -gt $max) { return 'too-big' }
   if (-not $relName) { return '' }
+  # 0.4.109 P2：runtime 槽白名单先于通用通配排除，放行二进制引导文件与祖先目录段
+  if (Test-SyncRuntimeWhitelistHit $relName $slotId $isDir) { return '' }
   $parts = @($relName -split '[\\/]' | Where-Object { $_ })
   $name = if ($parts.Count -gt 0) { $parts[$parts.Count - 1] } else { $relName }
   $pats = @($cfg.pluginData.exclude)
@@ -1166,7 +1234,7 @@ function Get-PluginDataFiles([string]$slotDir, $cfg, [string]$baseDir = '', $T =
     foreach ($f in (Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue)) {
       if ($files.Count -ge $limit) { $script:SyncPluginDataTruncHit = $true; return }
       $rel = Get-RelPath $baseDir $f.FullName
-      if (Test-SyncExtraSkip $rel ([long]$f.Length) $cfg) { continue }
+      if (Test-SyncExtraSkip $rel ([long]$f.Length) $cfg $slotId) { continue }
       if (Test-SyncExtraSecret $f.FullName) { [void]$script:SyncExtraSecretSkips.Add($rel); continue }
       [void]$files.Add([pscustomobject]@{ rel = $rel; full = $f.FullName; size = [long]$f.Length })
     }
@@ -1175,7 +1243,9 @@ function Get-PluginDataFiles([string]$slotDir, $cfg, [string]$baseDir = '', $T =
       # junction / 符号链接一律不跟：pocs、imports 这类目录常是指到别处（甚至别的盘）的链接，
       # 跟进会把几千个外部文件当成"插件数据"抓走，还会一路撞到上限被截断
       if ($sub.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-      if (Test-SyncExtraSkip $sub.Name 0 $cfg) {
+      $subRel = Get-RelPath $baseDir $sub.FullName
+      if (-not $subRel) { $subRel = $sub.Name }
+      if (Test-SyncExtraSkip $subRel 0 $cfg $slotId $true) {
         # 目录段命中排除名单时不再下去（node_modules / .git / *cache* 这类）
         $pats = @($cfg.pluginData.exclude)
         $hit = $false
@@ -1313,7 +1383,7 @@ $SyncToggleDefaults = [ordered]@{
   'compare.deepVerify'            = $true
   'compare.fastPath'              = $false
   'compare.binaryRawHash'         = $true
-  'compare.binaryExts'            = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py')
+  'compare.binaryExts'            = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py', '.lib', '.emf', '.ppm')
   # 0.4.32：混合快筛——低风险大文件按 mtime 快筛提速，关键文本仍全量哈希保准确
   'compare.hybridMode'            = $true
   'compare.fastPathExts'          = @('.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp', '.exe', '.dll', '.node', '.wasm', '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf', '.asar', '.pak', '.bin', '.sqlite', '.db')
@@ -1337,7 +1407,7 @@ $SyncToggleDefaults = [ordered]@{
   'bundle.autoRelease'            = $false
   'bundle.minFiles'               = 2000
   'bundle.targetMB'               = 80
-  'bundle.hardMB'                 = 90
+  'bundle.hardMB'                 = 94
   'bundle.autoDetect'             = $true
   'bundle.releaseHistory'         = $false
   'bundle.repoCapMB'              = 950
@@ -1861,6 +1931,20 @@ function Import-SyncTogglesFromRepo([string]$DshHome, [string]$RepoRoot) {
 #       link: 型插件的装卸都会失败（插件本体没坏，是 pnpm 找不到）。
 # 做法：每次 apply 幂等补回一次 junction。只建、不删、不覆盖已有真实目录。
 # ============================================================
+function Test-PrimaryRuntimeBootstrap([string]$dshHome) {
+  $root = Join-Path $dshHome 'dsh-runtimes\dsh-primary-runtime'
+  $need = @(
+    'dependencies\node\bin\node.exe',
+    'dependencies\python\python.exe',
+    'dependencies\python\python312.dll'
+  )
+  $missing = @()
+  foreach ($rel in $need) {
+    if (-not (Test-Path -LiteralPath (Join-Path $root $rel) -PathType Leaf)) { $missing += $rel }
+  }
+  return [pscustomobject]@{ Ready = ($missing.Count -eq 0); Root = $root; Missing = $missing }
+}
+
 function Repair-PrimaryRuntimeLink([string]$appRoot, [string]$dshHome) {
   if (-not $appRoot -or -not $dshHome) { return }
   $target     = Join-Path $dshHome 'dsh-runtimes\dsh-primary-runtime'
@@ -1872,7 +1956,12 @@ function Repair-PrimaryRuntimeLink([string]$appRoot, [string]$dshHome) {
   # $dshHome 可能传成 8.3 短名（如 ADMINI~1），而 junction 的 Target 是长名，
   # 字符串一比就误判成「指向别处」，白报一次告警。
   if (Test-Path -LiteralPath $link) {
-    if (Test-Path -LiteralPath $linkProbe) { Ok '内置运行时链接已就绪'; return }
+    if (Test-Path -LiteralPath $linkProbe) {
+      Ok '内置运行时链接已就绪'
+      $rtBoot = Test-PrimaryRuntimeBootstrap $dshHome
+      if (-not $rtBoot.Ready) { Warn ("内置运行时引导三件套不完整，缺少：" + ($rtBoot.Missing -join ', ')) }
+      return
+    }
     $item = Get-Item -LiteralPath $link -Force
     if ($item.LinkType -and $item.Target) {
       Warn ("内置运行时链接在，但取不到 pnpm.mjs（指向 " + [string](@($item.Target)[0]) + "）；本次不动，需人工确认")
@@ -1887,6 +1976,8 @@ function Repair-PrimaryRuntimeLink([string]$appRoot, [string]$dshHome) {
     Warn ("本机没有可用的内置运行时（" + $target + "），跳过链接修复；插件装卸仍会失败，先让客户端把运行时装好")
     return
   }
+  $rtBoot = Test-PrimaryRuntimeBootstrap $dshHome
+  if (-not $rtBoot.Ready) { Warn ("内置运行时引导三件套不完整，缺少：" + ($rtBoot.Missing -join ', ')) }
 
   $parent = Split-Path -Parent $link
   if (-not (Test-Path -LiteralPath $parent)) {
@@ -2195,12 +2286,23 @@ function Test-SessionLogFile([string]$relOrName) {
 }
 
 function Get-SessionLogGuardPath([string]$scriptRoot, [string]$repoRoot) {
+  # 0.4.109：权威版本在包内 ..\tools\session-log-guard.mjs（含 frame0HasBody）；
+  # runtime\tools 下的旧残留（17576B）不含 frame0HasBody，排后并做版本鉴权，防止劫持首帧防护。
+  $authoritative = @()
+  if ($scriptRoot) { $authoritative += (Join-Path $scriptRoot '..\tools\session-log-guard.mjs') }
+  if ($repoRoot) { $authoritative += (Join-Path $repoRoot 'tools\session-log-guard.mjs') }
+  foreach ($p in $authoritative) {
+    if (Test-Path -LiteralPath $p) { return $p }
+  }
+  $legacy = @()
   foreach ($base in @($scriptRoot, $repoRoot)) {
     if (-not $base) { continue }
-    foreach ($rel in @('tools\session-log-guard.mjs', 'runtime\tools\session-log-guard.mjs')) {
-      $p = Join-Path $base $rel
-      if (Test-Path -LiteralPath $p) { return $p }
-    }
+    $legacy += (Join-Path $base 'tools\session-log-guard.mjs')
+    $legacy += (Join-Path $base 'runtime\tools\session-log-guard.mjs')
+  }
+  foreach ($p in $legacy) {
+    if (-not (Test-Path -LiteralPath $p)) { continue }
+    try { if ([IO.File]::ReadAllText($p).Contains('frame0HasBody')) { return $p } } catch { }
   }
   return $null
 }
@@ -2220,7 +2322,7 @@ function Invoke-SessionLogGuard {
   if (-not $Jobs -or @($Jobs).Count -eq 0) { $res.Reason = '没有需要带护栏写入的会话日志'; return $res }
   $jobs = @($Jobs)
 
-  $helper = Get-SessionLogGuardPath $ScriptRoot $RepoRoot
+  $helper = Get-SessionLogGuardPath $PSScriptRoot $RepoRoot
   if (-not $helper) {
     $res.Reason = '找不到 tools\session-log-guard.mjs'
     return $res

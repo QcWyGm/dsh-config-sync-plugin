@@ -36,14 +36,14 @@ if (-not (Get-Command Get-FileHash -ErrorAction SilentlyContinue)) {
 $script:DshBundleSha = [Security.Cryptography.SHA256]::Create()
 # 0.4.108：bundle 编解码/指纹版本。历史缓存包是旧代码用宽松 UTF8 + CRLF 归一生成的，
 # 内容已损坏（EF BF BD / 丢 CRLF）却与本机源指纹"一致"，必须靠版本字段强制失效重建。
-$script:BundleCodecVersion = '0.4.108-binary-faithful'
+$script:BundleCodecVersion = '0.4.109-binary-faithful'
 $script:DshBundleDefaultBinaryExts = @(
   '.zst', '.zstd', '.tgz', '.zip', '.7z', '.gz', '.tar',
   '.png', '.jpg', '.jpeg', '.gif', '.ico', '.bmp', '.webp',
   '.exe', '.dll', '.node', '.wasm', '.pdb', '.so', '.dylib',
   '.pdf', '.dat', '.woff', '.woff2', '.ttf', '.otf',
   '.asar', '.pak', '.bin', '.sqlite', '.db', '.db-wal', '.db-shm',
-  '.pyc', '.class', '.jar', '.o', '.a', '.lib', '.obj', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py'
+  '.pyc', '.class', '.jar', '.o', '.a', '.lib', '.obj', '.pyd', '.msg', '.enc', '.tcl', '.pyi', '.h', '.py', '.emf', '.ppm'
 )
 
 function Get-BundleUtcTicks([string]$path) {
@@ -125,7 +125,7 @@ function Get-BundleNormalizedHash([string]$path, [string[]]$binaryExts) {
   }
   # 文本才做占位符/行尾归一，且用严格 UTF-8；超出 64KB 仍有非法字节时回退原始字节哈希。
   try {
-    $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $false
+    $strictUtf8 = New-Object System.Text.UTF8Encoding -ArgumentList $false, $true
     $text = $strictUtf8.GetString($bytes)
   } catch [System.Text.DecoderFallbackException] {
     return ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash)
@@ -532,6 +532,10 @@ function Test-BundlePackage([string]$PkgPath, [string]$ExpectSha256) {
 if (-not (Get-Variable -Name BundleApplySkipped -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
   $script:BundleApplySkipped = New-Object System.Collections.ArrayList
 }
+# 0.4.109：记录 Copy-Item 成功返回的文件完整目标，供落地后复核 Defender 事后删除。
+if (-not (Get-Variable -Name BundleApplyLanded -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
+  $script:BundleApplyLanded = New-Object System.Collections.ArrayList
+}
 function Test-BundleDefenderBlock($err) {
   $cur = $err
   while ($null -ne $cur) {
@@ -550,7 +554,7 @@ function Test-BundleDefenderBlock($err) {
   }
   return $false
 }
-function Add-BundleApplySkip([string]$Rel, [string]$Target, [string]$Why) {
+function Add-BundleApplySkip([string]$Rel, [string]$Target, [string]$Why, [string]$TargetFile = '') {
   # 0.4.108：按 Rel|Target 去重，避免同一文件在 Expand-BundlePackage 与 Copy-FileSafe 两处重复记账。
   if (-not (Get-Variable -Name BundleApplySkipKeys -Scope Script -ValueOnly -ErrorAction SilentlyContinue)) {
     $script:BundleApplySkipKeys = @{}
@@ -563,7 +567,7 @@ function Add-BundleApplySkip([string]$Rel, [string]$Target, [string]$Why) {
   if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
     Add-SyncNotice -Kind 'skipped' -Path $Rel -Reason ('Windows Defender 拦截，文件未落地：' + $Why)
   }
-  [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $Target; Rel = $Rel; Reason = $Why })
+  [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $Target; Rel = $Rel; Reason = $Why; TargetFile = $TargetFile })
 }
 function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$T = @{}) {
   $ErrorActionPreference = 'Stop'
@@ -619,7 +623,7 @@ function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$
       } catch {
         # 0.4.107：只降级 Defender 拦截；权限/占用/磁盘满等真实 IO 错误继续抛出。
         if (-not (Test-BundleDefenderBlock $_)) { throw }
-        Add-BundleApplySkip $rel $TargetDir ([string]$_.Exception.Message)
+        Add-BundleApplySkip $rel $TargetDir ([string]$_.Exception.Message) $dst
         continue
       }
       if ($mtimeMap) {
@@ -627,6 +631,7 @@ function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$
         if ($prop) { try { Set-BundleUtcTicks $dst ([long]$prop.Value) } catch { } }
       }
       $n++
+      [void]$script:BundleApplyLanded.Add($dst)
     }
     Remove-Item -LiteralPath $mtimePath -Force -ErrorAction SilentlyContinue
     return $n
@@ -792,7 +797,7 @@ function Sync-BundleSlot([string]$RepoRoot, [string]$Slot, [string]$LocalPath, [
   if (-not (Test-Path -LiteralPath $outDir)) { New-Item -ItemType Directory -Path $outDir -Force | Out-Null }
   if (-not (Test-BundleEnabled $T)) { return $null }
   $targetMB = Get-BundleNum $T 'bundle.targetMB' 80
-  $hardMB = Get-BundleNum $T 'bundle.hardMB' 90
+  $hardMB = Get-BundleNum $T 'bundle.hardMB' 94
   $key = Get-BundleManifestKey $Partition $Slot
   $fpPath = if ($FingerprintPath) { $FingerprintPath } else { $LocalPath }
   $fp = Get-DirFingerprint $fpPath (Get-BundleSlotCachePath $DshHome $key) $T $key

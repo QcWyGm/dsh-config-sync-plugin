@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.108（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.109（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.108 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ⚠️ 0.4.109 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.109 隔离测试遗留问题全量根治（二进制保真 / 运行时补全 / 落地口径）
+
+- **P0 二进制抓取损坏根治**：`capture.ps1` / `dsh-sync-common.ps1` / `dsh-bundle.ps1` 共 12 处严格 `UTF8Encoding($false,$true)` 探测；两处 `CopyTrackedTokens` 的 `if ($bin)` 移到 NUL 与严格 UTF-8 探测之后，消除 dead-store；白名单补齐 `.lib/.emf/.ppm` 与无扩展名文件；`BundleCodecVersion = '0.4.109-binary-faithful'` 强制旧缓存失效。4 个真实样本（`_pocketfft_umath.cp312-win_amd64.lib`、`America/Belize`、`docx-icon.emf`、`teapot.ppm`）抓包 SHA256 逐字节一致、`EF BF BD` 计数为 0。
+- **P1 Defender 事后删除复核**：`BundleApplyLanded` 追踪落地文件，存在性复核区分 `PresentAtCheck` / `StillMissing` 与 `defender-post-delete`；仅 `StillMissing` 计入 issues，`defender-skipped.json` 仅导出 `Stage='post-delete'`。
+- **P2 运行时采集补全**：`dsh-runtimes` 槽 12 条精确白名单 + 祖先目录剪枝放行（`node_modules`/ `.bin` / `*.libs` / `DLLs`，不放行 `__pycache__` 与无关 `node_modules`）；高置信度凭据正则收敛 secret 误伤；`bundle.hardMB` 默认 94；`Test-PrimaryRuntimeBootstrap` 与 `Repair-PrimaryRuntimeLink` 引导复核。38 个最小必纳文件 raw 133.83 MiB / gzip 48.77 MiB，捕获→打包→还原→哈希全链路通过。
+- **P3 落地核对与 guard 权威版**：`default-workspace` 内容核对门控、`issuesOmitted` 满额递增、两份产物同源导出；`Get-SessionLogGuardPath` 与 `apply.ps1` 优先包内 20699B 权威版，`runtime/tools` 旧残留需含 `frame0HasBody` 才被采纳。
 
 ### 0.4.108 拉取复测缺陷根治（会话重复 / 二进制缓存 / Defender 降级 / 落地核对）
 

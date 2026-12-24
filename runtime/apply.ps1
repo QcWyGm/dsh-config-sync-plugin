@@ -86,6 +86,7 @@ if (-not $bundleOk) {
 . $bundlePs1
 # 0.4.107：单次进程内多次点源时清空 Defender 跳过台账，避免把上一轮记录算进本轮门禁。
 $script:BundleApplySkipped = New-Object System.Collections.ArrayList
+$script:BundleApplyLanded = New-Object System.Collections.ArrayList
 
 # ---------- 高级开关（0.4.28） ----------
 $T = Get-SyncToggles $DshHome
@@ -1888,6 +1889,17 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
       $pdDone++
       Ok ('已还原插件数据 ' + $slot.id + '：' + $n + ' 个文件 → ' + $dst)
     }
+    # 0.4.109 P2：runtime 槽由 bundle/逐文件还原后，复核引导三件套再发启动就绪提示
+    if (@($pdManifest.slots | Where-Object { $_.id -eq 'dsh-runtimes' }).Count -gt 0) {
+      $rtBoot = Test-PrimaryRuntimeBootstrap $DshHome
+      $script:PrimaryRuntimeBootstrapState = $rtBoot
+      if ($rtBoot.Ready) {
+        Ok '内置运行时引导三件套齐备（node.exe / python.exe / python312.dll）'
+      } else {
+        Warn ('内置运行时引导不完整，缺少：' + ($rtBoot.Missing -join ', '))
+        Add-SyncNotice -Kind 'landing' -Path 'plugin-data/dsh-runtimes' -Reason ('运行时引导缺文件：' + ($rtBoot.Missing -join ', '))
+      }
+    }
     if ($pdDone -eq 0) { Warn '插件数据：没有可还原的槽（仓库里没有内容或都被排除）' }
   }
 }
@@ -2178,6 +2190,12 @@ if ($SkipInstall) {
 # （报错形如 Cannot find module ...\dependencies\pnpm\bin\pnpm.mjs）。
 # 每次落地都幂等补回一次链接；已在就别动，是真实目录也别动。
 Repair-PrimaryRuntimeLink $AppRoot $DshHome
+if ($null -eq $script:PrimaryRuntimeBootstrapState) {
+  $script:PrimaryRuntimeBootstrapState = Test-PrimaryRuntimeBootstrap $DshHome
+}
+if (-not $script:PrimaryRuntimeBootstrapState.Ready) {
+  Warn ('内置运行时引导不完整（缺 ' + ($script:PrimaryRuntimeBootstrapState.Missing -join ', ') + '），不发出启动就绪提示')
+}
 
 # ---------- 9.6 清理卸载残留：孤儿链接 + 冗余插件备份 ----------
 # 插件卸载会删安装目录、package.json 依赖、cordis 段，却常常漏掉 profile\node_modules 里那条
@@ -2424,6 +2442,12 @@ function Invoke-PullContentVerify {
         $rel0 = Get-RelPath $slotRoot $f0.FullName
         if ($rel0 -and -not (Test-WorkspaceIgnored $rel0) -and [long]$f0.Length -le $wsMaxFileBytes) { $wsEligible++ }
       }
+      # 0.4.109：与还原段（246）和计数段（2595）一致，limits.defaultWorkspaceFiles=false 时
+      # 默认工作区内容本就不还原，落地核对不能把该槽文件报 missing/degraded。
+      if ($slot -ieq 'default-workspace' -and -not (Test-SyncToggle $T 'limits.defaultWorkspaceFiles')) {
+        $stat.skipped += $wsEligible
+        continue
+      }
       # 0.4.55：工作区槽位默认不逐文件哈希（跨机运行时改写/换行/构建产物会造成大量噪音 diff），
       # 或候选文件数超过 landing.contentVerifyMaxFiles 时降级为只核缺失/计数。
       $wsDegraded = (-not $cvWsHash) -or ($cvMaxFiles -gt 0 -and $wsEligible -gt $cvMaxFiles)
@@ -2444,7 +2468,7 @@ function Invoke-PullContentVerify {
         $dst = Join-Path $localPath $rel
         if (-not (Test-Path -LiteralPath $dst)) {
           $stat.missing++
-          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('missing:workspace/' + $slot + '/' + $rel)) | Out-Null }
+          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('missing:workspace/' + $slot + '/' + $rel)) | Out-Null } else { $cvIssueOmitted++ }
           continue
         }
         $stat.checked++
@@ -2452,12 +2476,12 @@ function Invoke-PullContentVerify {
         $dstItem = Get-Item -LiteralPath $dst -Force
         if ($f.Length -ne [long]$dstItem.Length) {
           $stat.diff++
-          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null }
+          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null } else { $cvIssueOmitted++ }
           continue
         }
         if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
           $stat.diff++
-          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null }
+          if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null } else { $cvIssueOmitted++ }
         }
       }
     }
@@ -2468,9 +2492,10 @@ function Invoke-PullContentVerify {
   $cvConvSample = Get-SyncToggleNum $T 'landing.contentVerifyConversationSample'
   if ($cvConvSample -le 0) { $cvConvSample = 12 }
   $convRoot = Join-Path $RepoRoot 'conversations\sessions'
-  $guardMjs = Join-Path $PSScriptRoot 'tools\session-log-guard.mjs'
+  # 0.4.109：包内 ..\tools\session-log-guard.mjs 优先，旧 runtime\tools 残留须经 frame0HasBody 鉴权
+  $guardMjs = Join-Path $PSScriptRoot '..\tools\session-log-guard.mjs'
   $convNode = Join-Path $AppRoot 'resources\runtime\primary-runtime\dependencies\node\bin\node.exe'
-  if (-not (Test-Path -LiteralPath $guardMjs)) { $guardMjs = Join-Path $PSScriptRoot '..\tools\session-log-guard.mjs' }
+  if (-not (Test-Path -LiteralPath $guardMjs)) { $guardMjs = Get-SessionLogGuardPath $PSScriptRoot $RepoRoot }
   if (-not (Test-Path -LiteralPath $convNode)) { $nd = Get-Command node -ErrorAction SilentlyContinue; if ($nd) { $convNode = $nd.Source } }
   if ((Test-Path -LiteralPath $convRoot) -and (Test-Path -LiteralPath $guardMjs) -and (Test-Path -LiteralPath $convNode)) {
     $convFiles = @(Get-TreeFiles -Root $convRoot -Quiet | Where-Object { $_.Name -eq 'session.v4.jsonl.zstd' })
@@ -2711,10 +2736,56 @@ function Test-PullLanding {
   foreach ($ub in @($unresolved)) {
     Add-SyncNotice -Kind 'landing' -Path $ub -Reason 'bundle 本机不可解析，工作区/会话已落地但相关功能不可用。'
   }
-  # 6.5) 0.4.107：汇总 Defender 拦截跳过台账，使一致性门禁感知「有文件未落地」
+  # 6.4) 0.4.109：落地后存在性复核。skip 台账逐条按归一化路径核实是否仍未落地，
+  # 并遍历 BundleApplyLanded 找出 Copy-Item 成功返回后被 Defender 异步删除的文件；
+  # 两份产物（pull-landing-check.json / defender-skipped.json）共用 $landingRecheck。
+  function Resolve-BundleApplySkipFile($sk) {
+    $tf = [string]$sk.TargetFile
+    $t = [string]$sk.Target
+    $rel = [string]$sk.Rel
+    $leafT = if ($t) { Split-Path -Leaf $t } else { '' }
+    $leafR = if ($rel) { Split-Path -Leaf $rel } else { '' }
+    if ($tf) { $cand = $tf }
+    elseif ($t -and ($leafT -ieq $rel -or ($leafR -and $leafT -ieq $leafR))) { $cand = $t }
+    elseif ($t -and $rel) { $cand = Join-Path $t $rel }
+    elseif ($t) { $cand = $t }
+    elseif ($rel) { $cand = $rel }
+    else { $cand = '' }
+    if (-not $cand) { return '' }
+    return (Get-LongPathSafe $cand)
+  }
+  $landingRecheck = @()
   foreach ($sk in @($script:BundleApplySkipped)) {
-    $issues += ('defender-skipped:' + $sk.Rel)
-    Add-SyncNotice -Kind 'landing' -Path $sk.Rel -Reason ('Windows Defender 拦截，文件未落地：' + $sk.Reason)
+    $full = Resolve-BundleApplySkipFile $sk
+    $present = [bool]($full -and (Test-Path -LiteralPath $full))
+    $landingRecheck += [pscustomobject]@{
+      Rel = [string]$sk.Rel; Target = [string]$sk.Target; TargetFile = [string]$sk.TargetFile
+      Reason = [string]$sk.Reason; FullPath = $full; PresentAtCheck = $present
+      StillMissing = (-not $present); Detected = 'defender-block'
+    }
+  }
+  foreach ($landed in @($script:BundleApplyLanded)) {
+    $full = Get-LongPathSafe ([string]$landed)
+    if (-not $full -or (Test-Path -LiteralPath $full)) { continue }
+    $relL = Get-RelPath $DshHome ([string]$landed)
+    if (-not $relL) { $relL = Get-RelPath $AppRoot ([string]$landed) }
+    if (-not $relL) { $relL = Get-RelPath $WorkspaceHome ([string]$landed) }
+    if (-not $relL) { $relL = [string]$landed }
+    $landingRecheck += [pscustomobject]@{
+      Rel = $relL; Target = (Split-Path -Parent ([string]$landed)); TargetFile = ([string]$landed)
+      Reason = '复制成功返回后文件消失（Defender 事后删除）'; FullPath = $full
+      PresentAtCheck = $false; StillMissing = $true; Detected = 'post-landing-recheck'
+    }
+  }
+  # 6.5) 0.4.109：仅 StillMissing 计入一致性门禁；已补回的 skip 不再误报未落地
+  foreach ($sk in @($landingRecheck | Where-Object { $_.StillMissing })) {
+    if ($_.Detected -eq 'post-landing-recheck') {
+      $issues += ('defender-post-delete:' + $_.Rel)
+      Add-SyncNotice -Kind 'landing' -Path $_.Rel -Reason ('Windows Defender 事后删除，文件未落地：' + $_.Reason)
+    } else {
+      $issues += ('defender-skipped:' + $_.Rel)
+      Add-SyncNotice -Kind 'landing' -Path $_.Rel -Reason ('Windows Defender 拦截，文件未落地：' + $_.Reason)
+    }
   }
   # 7) 本机 profile 若仍用 link: 指向 AppRoot 下的本地源码目录，那目录必须存在。
   #    0.4.19：不再写死两个插件名——遍历 profile\package.json 全部 link: 依赖，leaf 缺目录就报。
@@ -2744,6 +2815,17 @@ function Test-PullLanding {
   if (Test-SyncToggle $T 'landing.contentVerify') {
     $verifyStat = Invoke-PullContentVerify
     foreach ($v in @($verifyStat.issues)) { $issues += $v }
+    # 0.4.109：按同一次复核结果修正 checked/missing/skipped，保证报告与门禁口径一致
+    $presentCnt = @($landingRecheck | Where-Object { $_.PresentAtCheck }).Count
+    $stillCnt = @($landingRecheck | Where-Object { $_.StillMissing }).Count
+    $verifyStat.checked = [int]$verifyStat.checked + [int]$presentCnt
+    $verifyStat.skipped = [int]$verifyStat.skipped - [int]$presentCnt
+    if ($verifyStat.skipped -lt 0) { $verifyStat.skipped = 0 }
+    $verifyStat.missing = [int]$verifyStat.missing + [int]$stillCnt
+    foreach ($vi in @($landingRecheck | Where-Object { $_.StillMissing })) {
+      $prefix = if ($vi.Detected -eq 'post-landing-recheck') { 'defender-post-delete:' } else { 'defender-skipped:' }
+      $verifyStat.issues.Add(($prefix + $vi.Rel)) | Out-Null
+    }
   }
   $out = [ordered]@{
     at                 = (Get-Date).ToString('o')
@@ -2774,16 +2856,21 @@ function Test-PullLanding {
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'pull-landing-check.json'), ($out | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
   } catch { Warn ('写 pull-landing-check.json 失败：' + $_.Exception.Message) }
-  # 0.4.108：导出 Defender 拦截清单，供 6.5 门禁与取证使用（与 Add-BundleApplySkip 去重口径一致）
-  $defenderSkipped = @($script:BundleApplySkipped | ForEach-Object {
+  # 0.4.109：与 6.4/6.5 存在性复核同源导出；保留 PresentAtCheck/StillMissing/Detected 证据
+  $defenderSkipped = @($landingRecheck | ForEach-Object {
     $relS = [string]$_.Rel
     $tgtS = [string]$_.Target
     $stage = 'config'
-    if ($relS -like 'mnemon\*' -or $tgtS -ieq [string]$mnemonDst) { $stage = 'mnemon' }
+    if ($_.Detected -eq 'post-landing-recheck') { $stage = 'post-delete' }
+    elseif ($relS -like 'mnemon\*' -or $tgtS -ieq [string]$mnemonDst) { $stage = 'mnemon' }
     elseif ($relS -like 'workspace\*' -or $tgtS -like (Join-Path $WorkspaceHome '*')) { $stage = 'workspace' }
     elseif ($relS -like 'plugin-data\*' -or $relS -like 'extra\*') { $stage = 'plugin-data' }
     elseif ($tgtS -like (Join-Path $AppRoot '*')) { $stage = 'app-root' }
-    [pscustomobject]@{ Rel = $relS; Target = $tgtS; Reason = [string]$_.Reason; Stage = $stage }
+    [pscustomobject]@{
+      Rel = $relS; Target = $tgtS; TargetFile = ([string]$_.TargetFile); Reason = ([string]$_.Reason)
+      Stage = $stage; Detected = ([string]$_.Detected)
+      PresentAtCheck = ([bool]$_.PresentAtCheck); StillMissing = ([bool]$_.StillMissing)
+    }
   })
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'defender-skipped.json'), (ConvertTo-Json -InputObject $defenderSkipped -Depth 4 -Compress), (New-Object Text.UTF8Encoding($false)))
@@ -2797,6 +2884,9 @@ function Test-PullLanding {
     if (Test-SyncToggle $T 'landing.blockOnFail') {
       Die ("落地后验证未通过，已按 landing.blockOnFail 中止（备份点仍在 " + $BackupDir + "）：" + ($issues -join '、'))
     }
+  }
+  elseif ($script:PrimaryRuntimeBootstrapState -and -not $script:PrimaryRuntimeBootstrapState.Ready) {
+    Warn '落地后验证通过，但内置运行时引导不完整，DSH 启动前需补齐 dsh-runtimes'
   }
   else { Ok '落地后验证通过：工作区/会话/登记表齐备，DSH 可读取' }
   return $issues
@@ -2861,7 +2951,11 @@ if ($unresolved.Count -eq 0) {
 $null = Test-PullLanding
 Ok "Skill 目录：$((Get-ChildItem -LiteralPath $skillsDst -Directory -Force -ErrorAction SilentlyContinue | Measure-Object).Count) 个"
 Say ""
-Say "下一步：完全启动 DSH（不是重启窗口，要确认进程全部退出后再开）。"
+if ($script:PrimaryRuntimeBootstrapState -and -not $script:PrimaryRuntimeBootstrapState.Ready) {
+  Warn "下一步：内置运行时引导不完整（缺 $($script:PrimaryRuntimeBootstrapState.Missing -join ', ')），补齐 dsh-runtimes 后再完全启动 DSH。"
+} else {
+  Say "下一步：完全启动 DSH（不是重启窗口，要确认进程全部退出后再开）。"
+}
 if ($hostAppVersion) { Say "版本：本机 app = $hostAppVersion（仓库契约 $contractVersion）" }
 Say "验证：插件页看 20 项是否齐全、按要求检查 cordis.patch.yml 里的开关是否生效、Skill 列表能列出。"
 Say "如需回滚：把 $BackupDir 里的文件拷回原位置（工作区资料在 workspace\ 子目录、登记表备份为 workspace-registry-before.json）。"
