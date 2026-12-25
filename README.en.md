@@ -1,5 +1,12 @@
 # dsh-config-sync-plugin
 
+### 0.4.110 0.4.109 retest fixes (landing recheck / runtime subtree whitelist / deferred recheck)
+
+- **P0 landing recheck loop variable**: `apply.ps1` section 6.5 replaces `$_` with `$sk` (empty `$_.Rel` previously dropped every Defender path); adds `Resolve-BundleApplySkipFile` to normalize `TargetFile` / `Target + Rel` and asserts non-empty paths before counting.
+- **P1 separate Defender missing count**: `pull-landing-check.json` adds top-level `defenderIssues` and `verify.defenderMissing`; `checked` / `skipped` are corrected from the same recheck, so real content/structure `issues` and `verify.missing` are no longer polluted by Defender blocks.
+- **P2 runtime whitelist `**` subtree pruning**: `Test-SyncRuntimeWhitelistHit` allows prefix subtrees for `prefixOnly` and directory segments, fixing `python Lib` / `pnpm dist` / `include` being pruned at ancestor directories; 16 patterns with `$SyncRuntimeWhitelistDeny` still blocking `*.pyc`/`.env`/`*.pem`/credentials/`__pycache__`. The 38 minimal fixtures now capture 38/38 (was 33).
+- **P3 deferred recheck and command**: 8s deferred `BundleApplyLanded` recheck after content verification catches async Defender deletes, tagging `post-verify-recheck` / `defender-post-delete` / `Stage='post-delete'`; new `defender-recheck.json` records `lastConfirmedAt`, `deferredDetected`, and a ready-to-run `recheckCommand`.
+
 ### 0.4.109 Isolated-test findings, complete fix (binary fidelity / runtime capture / landing scope)
 
 - **P0 binary capture corruption**: 12 strict `UTF8Encoding($false,$true)` probes; two `CopyTrackedTokens` `if ($bin)` branches moved after NUL and strict UTF-8 probes (dead-store fix); whitelist extended with `.lib/.emf/.ppm` and extensionless files; `BundleCodecVersion = '0.4.109-binary-faithful'` invalidates stale caches. Four real samples match SHA256 byte-for-byte with zero `EF BF BD`.

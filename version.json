@@ -1,11 +1,11 @@
 {
-  "version": "0.4.109",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.109/dsh-config-sync-plugin-0.4.109.tgz",
-  "releasedAt": "2026-12-24",
+  "version": "0.4.110",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.110/dsh-config-sync-plugin-0.4.110.tgz",
+  "releasedAt": "2026-12-25",
   "prerelease": true,
-  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.109（测试版本）：隔离测试遗留问题全量根治——P0 二进制抓取损坏（12 处严格 UTF-8 探测 + 两处 CopyTrackedTokens dead-store 修复 + .lib/.emf/.ppm/无扩展名白名单 + codecVersion=0.4.109-binary-faithful 强制旧缓存失效，4 个真实二进制样本 SHA256 一致且 U+FFFD=0）；P1 Defender 事后删除存在性复核与 defender-post-delete 标注；P2 运行时采集补全（dsh-runtimes 槽 12 条精确白名单 + 祖先剪枝放行 node_modules/.bin/DLLs/.libs、高置信度 secret 嗅探收敛、bundle.hardMB 94、主运行时引导复核，38 个最小必纳文件 raw 133.83MiB / gzip 48.77MiB 全链路捕获打包还原通过）；P3 落地核对口径（BundleApplyLanded 追踪、default-workspace 内容核对门控、issuesOmitted 满额递增、两份产物同源）；修复 runtime/tools 旧 guard 残留劫持（权威包内 20699B 优先 + frame0HasBody 鉴权）。selftest/clientcheck/BOM/Parser 全绿。",
-  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.109 (Beta): complete fix for isolated-test findings — P0 binary capture corruption (12 strict UTF-8 probes + two CopyTrackedTokens dead-store fixes + .lib/.emf/.ppm/extensionless whitelist + codecVersion=0.4.109-binary-faithful cache invalidation; 4 real binary fixtures SHA256-identical with zero U+FFFD); P1 Defender post-delete existence recheck with defender-post-delete tagging; P2 runtime capture completion (12 exact dsh-runtimes whitelist patterns with ancestor-pruning allowance for node_modules/.bin/DLLs/.libs, high-confidence secret detection, bundle.hardMB 94, primary-runtime bootstrap check; 38 minimal files raw 133.83MiB / gzip 48.77MiB verified capture->pack->apply); P3 landing verification scope (BundleApplyLanded tracking, default-workspace content gate, issuesOmitted overflow, single-source artifact export); authoritative in-package session-log-guard preferred over legacy runtime/tools residue with frame0HasBody auth. Full selftest/clientcheck/BOM/Parser checks pass.",
+  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.110（测试版本）：0.4.109 复测遗留问题全量修复——P0 落地复核循环 $_ 误用（$_.Rel 恒空）改为 $sk 并补 Resolve-BundleApplySkipFile 路径归一化与全路径非空断言；P1 defenderMissing 单列，checked/skipped 按同一次复核修正，缺失/问题明细不再混入 verify.missing 与 issues；P2 运行时白名单 ** 子树目录剪枝修复（python Lib / pnpm dist / include 全子树，Deny 表兜底 *.pyc/.pem/凭据，38 夹具实测 38/38 全捕获）；P3 内容核对完成后延迟 8s 复核 BundleApplyLanded（post-verify-recheck）并新增 defender-recheck.json 复查命令与最后确认时间。selftest/clientcheck/BOM/Parser 全绿。",
+  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.110 (Beta): complete fix for 0.4.109 retest findings — P0 landing recheck loop variable $_ misuse (empty $_.Rel) replaced with $sk plus Resolve-BundleApplySkipFile path normalization and non-empty path assertion; P1 defenderMissing reported separately, checked/skipped corrected from the same recheck, Defender misses no longer mixed into verify.missing or issues; P2 runtime whitelist ** subtree directory-pruning fix (python Lib / pnpm dist / include subtrees, Deny table still blocks *.pyc/.pem/credentials; 38/38 minimal fixtures captured); P3 deferred 8s post-verify BundleApplyLanded recheck (post-verify-recheck) plus defender-recheck.json with lastConfirmedAt and recheckCommand. Full selftest/clientcheck/BOM/Parser checks pass.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 780363,
-  "sha256": "b17d6b55e6484d033d1f334dcbf88ce8db4d3bda8251efe3d506018a0bbc22ad"
+  "tgzBytes": 782879,
+  "sha256": "8635abb9156ce69b0237b7b68d4a43f88efe3b88308ef72854e3aad0cacf4659"
 }

@@ -950,6 +950,7 @@ $SyncExtraDefaultExclude = @(
 # 0.4.109 P2：内置运行时槽二进制白名单。仅豁免 plugin-data:dsh-runtimes
 # （capture 的 Get-PluginDataFiles 传槽名 dsh-runtimes，两种口径都识别），
 # 不改动上面的通用排除规则，避免其它槽的 *.exe/*.dll/*.node/*.bin 灌进仓库。
+$SyncRuntimeWhitelistDeny = @('*.pyc', '.env', '*.env', '*.pem', '*.key', '*.p12', '*.pfx', '*.crt', 'api-key', '*credential*', '*password*', '*vault*', '__pycache__')
 $SyncRuntimeWhitelistSlot = 'dsh-runtimes'
 $SyncRuntimeWhitelistPatterns = @(
   'dsh-primary-runtime\dependencies\node\bin\node.exe',
@@ -963,29 +964,49 @@ $SyncRuntimeWhitelistPatterns = @(
   'dsh-primary-runtime\dependencies\python\Lib\site-packages\pip\_vendor\distlib\*.exe',
   'dsh-primary-runtime\dependencies\pnpm\dist\vendor\fastlist-*.exe',
   'dsh-primary-runtime\dependencies\pnpm\dist\node_modules\.bin\*',
-  'dsh-primary-runtime\dependencies\pnpm\dist\node_modules\@reflink\reflink-win32-x64-msvc\reflink.win32-x64-msvc.node'
+  'dsh-primary-runtime\dependencies\pnpm\dist\node_modules\@reflink\reflink-win32-x64-msvc\reflink.win32-x64-msvc.node',
+  # 0.4.110 P2：python Lib / pnpm dist / include / node README 全子树（*.pyc/.pem/凭据由 Deny 表兜底）
+  'dsh-primary-runtime\dependencies\python\Lib\**',
+  'dsh-primary-runtime\dependencies\pnpm\dist\**',
+  'dsh-primary-runtime\dependencies\python\include\**',
+  'dsh-primary-runtime\dependencies\node\node_modules\README.txt'
 )
 
+function Test-SyncRuntimeSegPrefix([string[]]$parts, [string[]]$pp) {
+  if ($parts.Count -lt $pp.Count) { return $false }
+  for ($i = 0; $i -lt $pp.Count; $i++) {
+    $seg = $pp[$i]
+    if ($seg.Contains('*')) {
+      $wp = New-Object System.Management.Automation.WildcardPattern($seg, [System.Management.Automation.WildcardOptions]::IgnoreCase)
+      if (-not $wp.IsMatch($parts[$i])) { return $false }
+    } elseif ($seg -ine $parts[$i]) { return $false }
+  }
+  return $true
+}
 function Test-SyncRuntimeWhitelistHit([string]$relName, [string]$slotId, [bool]$isDir = $false) {
   if (-not $relName) { return $false }
   if ($slotId -ne $SyncRuntimeWhitelistSlot -and $slotId -ne ('plugin-data:' + $SyncRuntimeWhitelistSlot)) { return $false }
   $norm = ($relName -replace '/', '\').TrimStart('\')
+  if (-not $norm) { return $false }
   $parts = @($norm -split '[\\/]' | Where-Object { $_ })
+  # 0.4.110：白名单放行不覆盖 *.pyc/.pem/凭据/缓存段，防止把证书或密钥一并采集
+  foreach ($seg in $parts) {
+    foreach ($deny in $SyncRuntimeWhitelistDeny) {
+      $wd = New-Object System.Management.Automation.WildcardPattern($deny, [System.Management.Automation.WildcardOptions]::IgnoreCase)
+      if ($wd.IsMatch($seg)) { return $false }
+    }
+  }
   foreach ($pat in $SyncRuntimeWhitelistPatterns) {
-    $pp = @(($pat -replace '/', '\') -split '[\\/]' | Where-Object { $_ })
-    if ($isDir) {
+    $prefixOnly = $pat.EndsWith('\**')
+    $patBase = if ($prefixOnly) { $pat.Substring(0, $pat.Length - 3) } else { $pat }
+    $pp = @(($patBase -replace '/', '\') -split '[\\/]' | Where-Object { $_ })
+    if ($isDir -and -not $prefixOnly) {
       # 目录段剪枝：只要该目录可能是白名单文件的祖先就放行进入，
       # 否则 node_modules / *.libs 等会被 Get-PluginDataFiles 整棵剪掉。
       if ($parts.Count -gt $pp.Count) { continue }
-      $ok = $true
-      for ($i = 0; $i -lt $parts.Count; $i++) {
-        $seg = $pp[$i]
-        if ($seg.Contains('*')) {
-          $wp = New-Object System.Management.Automation.WildcardPattern($seg, [System.Management.Automation.WildcardOptions]::IgnoreCase)
-          if (-not $wp.IsMatch($parts[$i])) { $ok = $false; break }
-        } elseif ($seg -ine $parts[$i]) { $ok = $false; break }
-      }
-      if ($ok) { return $true }
+      if (Test-SyncRuntimeSegPrefix $parts $pp) { return $true }
+    } elseif ($prefixOnly -or $isDir) {
+      if (Test-SyncRuntimeSegPrefix $parts $pp) { return $true }
     } else {
       if ($parts.Count -ne $pp.Count) { continue }
       $wp = New-Object System.Management.Automation.WildcardPattern($pat, [System.Management.Automation.WildcardOptions]::IgnoreCase)

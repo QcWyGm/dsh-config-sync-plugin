@@ -2777,15 +2777,42 @@ function Test-PullLanding {
       PresentAtCheck = $false; StillMissing = $true; Detected = 'post-landing-recheck'
     }
   }
-  # 6.5) 0.4.109：仅 StillMissing 计入一致性门禁；已补回的 skip 不再误报未落地
-  foreach ($sk in @($landingRecheck | Where-Object { $_.StillMissing })) {
-    if ($_.Detected -eq 'post-landing-recheck') {
-      $issues += ('defender-post-delete:' + $_.Rel)
-      Add-SyncNotice -Kind 'landing' -Path $_.Rel -Reason ('Windows Defender 事后删除，文件未落地：' + $_.Reason)
-    } else {
-      $issues += ('defender-skipped:' + $_.Rel)
-      Add-SyncNotice -Kind 'landing' -Path $_.Rel -Reason ('Windows Defender 拦截，文件未落地：' + $_.Reason)
+  # 6.4b) 0.4.110：内容核对完成后延迟复核 BundleApplyLanded 一次，
+  # 捕获「复制成功返回 → 内容核对通过 → Defender 异步删除」窗口内的文件消失。
+  $deferredDetected = 0
+  if (@($script:BundleApplyLanded).Count -gt 0) {
+    Start-Sleep -Seconds 8
+    $knownMissing = @{}
+    foreach ($sk in @($landingRecheck | Where-Object { $_.StillMissing })) {
+      $k = if ($sk.FullPath) { [string]$sk.FullPath } elseif ($sk.TargetFile) { [string]$sk.TargetFile } else { '' }
+      if ($k) { $knownMissing[$k] = $true }
     }
+    foreach ($landed in @($script:BundleApplyLanded)) {
+      $full = Get-LongPathSafe ([string]$landed)
+      if (-not $full -or (Test-Path -LiteralPath $full)) { continue }
+      if ($knownMissing.ContainsKey($full) -or $knownMissing.ContainsKey([string]$landed)) { continue }
+      $relL = Get-RelPath $DshHome ([string]$landed)
+      if (-not $relL) { $relL = Get-RelPath $AppRoot ([string]$landed) }
+      if (-not $relL) { $relL = Get-RelPath $WorkspaceHome ([string]$landed) }
+      if (-not $relL) { $relL = [string]$landed }
+      $landingRecheck += [pscustomobject]@{
+        Rel = $relL; Target = (Split-Path -Parent ([string]$landed)); TargetFile = ([string]$landed)
+        Reason = '内容核对后延迟复核发现文件消失（Defender 异步删除）'; FullPath = $full
+        PresentAtCheck = $false; StillMissing = $true; Detected = 'post-verify-recheck'
+      }
+      $deferredDetected++
+    }
+  }
+  # 6.5) 0.4.110：修复 0.4.109 的 $_ 误用（循环变量是 $sk，$_.Rel 恒空）；
+  # Defender 跳过单独记 $defenderIssues，不混入 $issues（后者只保留真正的内容/结构失败）。
+  $defenderIssues = [System.Collections.Generic.List[string]]::new()
+  foreach ($sk in @($landingRecheck | Where-Object { $_.StillMissing })) {
+    $skRel = if ($sk.Rel) { [string]$sk.Rel } else { [string]$sk.TargetFile }
+    $postDelete = ($sk.Detected -eq 'post-landing-recheck' -or $sk.Detected -eq 'post-verify-recheck')
+    $prefix = if ($postDelete) { 'defender-post-delete:' } else { 'defender-skipped:' }
+    $defenderIssues.Add(($prefix + $skRel)) | Out-Null
+    $reason = if ($postDelete) { 'Windows Defender 事后删除，文件未落地：' } else { 'Windows Defender 拦截，文件未落地：' }
+    Add-SyncNotice -Kind 'landing' -Path $skRel -Reason ($reason + [string]$sk.Reason)
   }
   # 7) 本机 profile 若仍用 link: 指向 AppRoot 下的本地源码目录，那目录必须存在。
   #    0.4.19：不再写死两个插件名——遍历 profile\package.json 全部 link: 依赖，leaf 缺目录就报。
@@ -2815,17 +2842,14 @@ function Test-PullLanding {
   if (Test-SyncToggle $T 'landing.contentVerify') {
     $verifyStat = Invoke-PullContentVerify
     foreach ($v in @($verifyStat.issues)) { $issues += $v }
-    # 0.4.109：按同一次复核结果修正 checked/missing/skipped，保证报告与门禁口径一致
+    # 0.4.110：checked/skipped 按同一次复核结果修正；Defender 跳过单列 defenderMissing，
+    # 不再混入 missing 与 verify.issues，避免与日志「缺 0」口径冲突。
     $presentCnt = @($landingRecheck | Where-Object { $_.PresentAtCheck }).Count
     $stillCnt = @($landingRecheck | Where-Object { $_.StillMissing }).Count
     $verifyStat.checked = [int]$verifyStat.checked + [int]$presentCnt
     $verifyStat.skipped = [int]$verifyStat.skipped - [int]$presentCnt
     if ($verifyStat.skipped -lt 0) { $verifyStat.skipped = 0 }
-    $verifyStat.missing = [int]$verifyStat.missing + [int]$stillCnt
-    foreach ($vi in @($landingRecheck | Where-Object { $_.StillMissing })) {
-      $prefix = if ($vi.Detected -eq 'post-landing-recheck') { 'defender-post-delete:' } else { 'defender-skipped:' }
-      $verifyStat.issues.Add(($prefix + $vi.Rel)) | Out-Null
-    }
+    $verifyStat['defenderMissing'] = [int]$stillCnt
   }
   $out = [ordered]@{
     at                 = (Get-Date).ToString('o')
@@ -2834,6 +2858,7 @@ function Test-PullLanding {
     defaultWorkspaceId = $def
     sessionDirs        = $localDirs
     issues             = @($issues)
+    defenderIssues     = @($defenderIssues)
   }
   if ($verifyStat) {
     $out['verify'] = [ordered]@{
@@ -2843,6 +2868,7 @@ function Test-PullLanding {
       skipped  = $verifyStat.skipped
       ok       = ($verifyStat.issues.Count -eq 0)
     }
+    if ($verifyStat.Contains('defenderMissing')) { $out['verify']['defenderMissing'] = [int]$verifyStat.defenderMissing }
     $out['verify']['byteSampled'] = [int]$verifyStat.byteSampled
     $out['verify']['byteSampleSkipped'] = [int]$verifyStat.byteSampleSkipped
     $out['verify']['byteDiff'] = [int]$verifyStat.byteDiff
@@ -2861,7 +2887,7 @@ function Test-PullLanding {
     $relS = [string]$_.Rel
     $tgtS = [string]$_.Target
     $stage = 'config'
-    if ($_.Detected -eq 'post-landing-recheck') { $stage = 'post-delete' }
+    if ($_.Detected -eq 'post-landing-recheck' -or $_.Detected -eq 'post-verify-recheck') { $stage = 'post-delete' }
     elseif ($relS -like 'mnemon\*' -or $tgtS -ieq [string]$mnemonDst) { $stage = 'mnemon' }
     elseif ($relS -like 'workspace\*' -or $tgtS -like (Join-Path $WorkspaceHome '*')) { $stage = 'workspace' }
     elseif ($relS -like 'plugin-data\*' -or $relS -like 'extra\*') { $stage = 'plugin-data' }
@@ -2875,8 +2901,23 @@ function Test-PullLanding {
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'defender-skipped.json'), (ConvertTo-Json -InputObject $defenderSkipped -Depth 4 -Compress), (New-Object Text.UTF8Encoding($false)))
   } catch { Warn ('写 defender-skipped.json 失败：' + $_.Exception.Message) }
-  if ($defenderSkipped.Count -gt 0) {
-    Warn ("defender-skipped: " + $defenderSkipped.Count + " 个文件被 Windows Defender 拦截跳过（清单：" + $DshHome + "\defender-skipped.json）")
+  # 0.4.110：P3 记录最后确认时间与建议复查命令，便于隔一段时间核对异步删除
+  $recheckList = Join-Path $DshHome 'defender-skipped.json'
+  $recheckCmd = 'Get-Content -LiteralPath ''' + $recheckList + ''' -Raw -Encoding UTF8 | ConvertFrom-Json | Where-Object { $_.StillMissing } | ForEach-Object { if (Test-Path -LiteralPath $_.TargetFile) { "RECOVERED: " + $_.Rel } else { "STILL_MISSING: " + $_.Rel } }'
+  $recheckOut = [ordered]@{
+    at                = (Get-Date).ToString('o')
+    lastConfirmedAt   = (Get-Date).ToString('o')
+    checked           = @($script:BundleApplyLanded).Count
+    stillMissing      = @($defenderSkipped | Where-Object { $_.StillMissing }).Count
+    deferredDetected  = [int]$deferredDetected
+    recheckCommand    = $recheckCmd
+    note              = 'Defender 异步删除可能发生在自检之后；按 recheckCommand 复查清单中 StillMissing 的条目。'
+  }
+  try {
+    [IO.File]::WriteAllText((Join-Path $DshHome 'defender-recheck.json'), ($recheckOut | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+  } catch { Warn ('写 defender-recheck.json 失败：' + $_.Exception.Message) }
+  if ($defenderIssues.Count -gt 0) {
+    Warn ("defender-skipped: " + $defenderIssues.Count + " 条 Defender 拦截/事后删除（" + $deferredDetected + " 条为延迟复核新发现；清单：" + $DshHome + "\defender-skipped.json，复查：" + $DshHome + "\defender-recheck.json）")
   }
   if ($issues.Count -gt 0) {
     $omitHint = if ($verifyStat -and $verifyStat.issuesTruncated) { "（另省略 $($verifyStat.issuesOmitted) 条同类明细，verify.issuesTruncated=true）" } else { '' }

@@ -1110,26 +1110,34 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && copyFn108.includes('Add-BundleApplySkip $rel ([string]$dst) $why ([string]$dst)')
     && applySrc.includes('$script:BundleApplyLanded = New-Object System.Collections.ArrayList'),
     'dsh-bundle.ps1 / dsh-sync-common.ps1 / apply.ps1')
-  check('0.4.109 落地后存在性复核：PresentAtCheck/StillMissing 与仅 StillMissing 计入门禁',
+  check('0.4.110 落地后存在性复核：PresentAtCheck/StillMissing 与 $sk 变量修复（消除 $_ 恒空）',
     applySrc.includes('function Resolve-BundleApplySkipFile($sk)')
     && applySrc.includes('Get-LongPathSafe $cand')
     && applySrc.includes('Test-Path -LiteralPath $full')
     && applySrc.includes('PresentAtCheck = $present')
     && applySrc.includes('StillMissing = (-not $present)')
     && /foreach \(\$sk in @\(\$landingRecheck \| Where-Object \{ \$_\.StillMissing \}\)\)/.test(applySrc)
-    && applySrc.includes("Add-SyncNotice -Kind 'landing' -Path $_.Rel"), 'apply.ps1')
-  check('0.4.109 Defender 事后删除复核：defender-post-delete / post-landing-recheck / post-delete',
+    && applySrc.includes("Add-SyncNotice -Kind 'landing' -Path $skRel")
+    && !applySrc.includes("'defender-skipped:' + $_.Rel"), 'apply.ps1')
+  check('0.4.110 Defender 事后删除复核：defender-post-delete / post-landing-recheck / post-verify-recheck',
     applySrc.includes('foreach ($landed in @($script:BundleApplyLanded))')
     && applySrc.includes("Detected = 'post-landing-recheck'")
-    && applySrc.includes("'defender-post-delete:' + $_.Rel")
-    && applySrc.includes("if ($_.Detected -eq 'post-landing-recheck') { $stage = 'post-delete' }"), 'apply.ps1')
-  check('0.4.109 两份产物同源且 verify.checked/missing/skipped 同步修正',
+    && applySrc.includes("Detected = 'post-verify-recheck'")
+    && applySrc.includes("'defender-post-delete:'")
+    && applySrc.includes("'post-verify-recheck'")
+    && applySrc.includes("if ($_.Detected -eq 'post-landing-recheck' -or $_.Detected -eq 'post-verify-recheck') { $stage = 'post-delete' }"), 'apply.ps1')
+  check('0.4.110 两份产物同源且 Defender 跳过单列 defenderMissing/defenderIssues 不混入 missing',
     /\$defenderSkipped = @\(\$landingRecheck \| ForEach-Object/.test(applySrc)
     && applySrc.includes('$verifyStat.checked = [int]$verifyStat.checked + [int]$presentCnt')
     && applySrc.includes('$verifyStat.skipped = [int]$verifyStat.skipped - [int]$presentCnt')
-    && applySrc.includes('$verifyStat.missing = [int]$verifyStat.missing + [int]$stillCnt')
+    && applySrc.includes("$verifyStat['defenderMissing'] = [int]$stillCnt")
+    && !applySrc.includes('$verifyStat.missing = [int]$verifyStat.missing + [int]$stillCnt')
+    && applySrc.includes('defenderIssues     = @($defenderIssues)')
     && applySrc.includes("WriteAllText((Join-Path $DshHome 'pull-landing-check.json')")
-    && applySrc.includes("WriteAllText((Join-Path $DshHome 'defender-skipped.json')"), 'apply.ps1')
+    && applySrc.includes("WriteAllText((Join-Path $DshHome 'defender-skipped.json')")
+    && applySrc.includes("WriteAllText((Join-Path $DshHome 'defender-recheck.json')")
+    && applySrc.includes('lastConfirmedAt')
+    && applySrc.includes('recheckCommand'), 'apply.ps1')
   // --- 0.4.109 P2：dsh-runtimes 缺 1061 文件修复（槽级白名单 / secret 收敛 / 引导复核） ---
   check('0.4.109 P2 槽级白名单仅豁免 runtime 槽，通用 *.exe/*.dll/node_modules 规则保留',
     commonSrc.includes("$SyncRuntimeWhitelistSlot = 'dsh-runtimes'")
@@ -1143,6 +1151,13 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && commonSrc.includes('if (Test-SyncExtraSkip $rel ([long]$f.Length) $cfg $slotId) { continue }')
     && commonSrc.includes('if (Test-SyncExtraSkip $subRel 0 $cfg $slotId $true)'),
     'dsh-sync-common.ps1 / capture.ps1')
+  check('0.4.110 P2 运行时白名单扩展 ** 前缀子树与 Deny 表（*.pyc/.pem/凭据不采集）',
+    commonSrc.includes('$SyncRuntimeWhitelistDeny = @(')
+    && commonSrc.includes("'dsh-primary-runtime\\dependencies\\python\\Lib\\**'")
+    && commonSrc.includes("'dsh-primary-runtime\\dependencies\\pnpm\\dist\\**'")
+    && commonSrc.includes('function Test-SyncRuntimeSegPrefix')
+    && commonSrc.includes("$prefixOnly = $pat.EndsWith('\\**')"),
+    'dsh-sync-common.ps1')
   check('0.4.109 P2 纯文本源码凭据嗅探收敛为高置信度 token，真实凭据 marker 仍保留',
     commonSrc.includes('$SyncExtraSecretSourceExts = @(')
     && commonSrc.includes('$SyncExtraSecretTokenPatterns = @(')

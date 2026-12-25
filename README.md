@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.109（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.110（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.109 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ⚠️ 0.4.110 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,13 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.4.110 0.4.109 复测遗留问题全量修复（落地复核口径 / 白名单子树 / 延迟复核）
+
+- **P0 落地复核循环变量修复**：`apply.ps1` §6.5 中 `$_` 误用改为 `$sk`（原先 `$_.Rel` 恒空导致所有 Defender 跳过条目路径为空），并新增 `Resolve-BundleApplySkipFile` 统一归一化 `TargetFile` / `Target + Rel` 与全路径非空断言；`presentCnt` / `stillCnt` 仅统计有真实路径的条目。
+- **P1 Defender 缺失口径单列**：`pull-landing-check.json` 新增 `defenderIssues` 顶层字段与 `verify.defenderMissing`，`checked` / `skipped` 按同一次复核结果同步修正；真正的内容/结构 `issues` 与 `verify.missing` 不再被 Defender 拦截污染，消除「缺 0 但有 1130 条拦截」的口径冲突。
+- **P2 运行时白名单 `**` 子树剪枝修复**：`Test-SyncRuntimeWhitelistHit` 对 `prefixOnly` 与目录段放行前缀子树，修复 `python Lib` / `pnpm dist` / `include` 子树在祖先目录剪枝时被跳过；白名单扩展至 16 条，`$SyncRuntimeWhitelistDeny` 继续兜底 `*.pyc`/`.env`/`*.pem`/凭据/`__pycache__`。38 个最小必纳文件实测 `CAPTURED=38`（修复前 33）。
+- **P3 延迟复核与复查命令**：内容核对完成后延迟 8 秒再次复核 `BundleApplyLanded`，捕获「复制成功 → 内容核对通过 → Defender 异步删除」窗口，标注 `post-verify-recheck` / `defender-post-delete` / `Stage='post-delete'`；新增 `defender-recheck.json` 记录 `lastConfirmedAt`、`deferredDetected` 与可直接执行的 `recheckCommand`。
 
 ### 0.4.109 隔离测试遗留问题全量根治（二进制保真 / 运行时补全 / 落地口径）
 
