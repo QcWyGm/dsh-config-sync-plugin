@@ -27,6 +27,9 @@ param(
   [string]$DshHome = $(Join-Path $env:USERPROFILE '.dsh'),
   [string]$ProfileName = 'desktop',
   [string]$AppRoot = '',
+  # 0.4.111：显式 -AppRoot / $env:DSH_APP_ROOT 无效时默认终止，避免静默回落到生产机客户端根；
+  # 只有显式带本开关才允许 Warn 并回落到自动定位结果。
+  [switch]$AllowAppRootFallback,
   [string]$WorkspaceHome = $(Join-Path $env:USERPROFILE 'Documents\deepseek-harness'),
   [string]$Message,
   [switch]$WorkspaceOnly,
@@ -68,17 +71,24 @@ Reset-SyncNotices $DshHome $Action
 $git = Get-GitExe
 if (-not $git) { Die "找不到 git.exe。请先安装 Git 并加入 PATH。" }
 
-# 客户端装哪个盘不是固定的（会被卸载重装到别处），所以 -AppRoot 传进来的值先校验，
-# 对不上就按注册表/常见位置重新定位 —— 老脚本里写死的旧路径因此不会把整条链路带偏。
-$AppRootWasFallback = $false
-$resolvedRoot = Resolve-DshAppRoot $AppRoot
+# 客户端装哪个盘不是固定的（会被卸载重装到别处），所以 -AppRoot 传进来的值先校验；
+# 0.4.111：显式 -AppRoot / $env:DSH_APP_ROOT 无效或与解析结果不一致时默认 Die，避免静默
+# 回落到生产机客户端根；只有带 -AllowAppRootFallback 才 Warn 回落。隐式自动定位打印采用路径。
+$appRootPolicy = Resolve-DshAppRootPolicy $AppRoot
+$resolvedRoot = $appRootPolicy.resolved
 if (-not $resolvedRoot) {
   Die ("找不到 DSH 客户端目录（传进来的 -AppRoot 对不上，注册表与常见位置也没有）。" +
        "装上客户端后重跑，或显式传 -AppRoot `<客户端根>`（目录里有 resources\app.asar 或 resources\app\package.json）。")
 }
-if ($AppRoot -and ($resolvedRoot -ne $AppRoot.TrimEnd('\', '/'))) {
-  Warn "参数里的 -AppRoot（$AppRoot）对不上，已自动改用：$resolvedRoot"
-  $AppRootWasFallback = $true
+if ($appRootPolicy.explicitFallback) {
+  if (-not $AllowAppRootFallback) {
+    Die ("显式指定的 AppRoot 无效，为避免误改生产机客户端根已终止；确认要用自动定位请加 -AllowAppRootFallback。" +
+         " 显式值：$($appRootPolicy.explicit)，自动定位值：$resolvedRoot")
+  }
+  Warn ("【高危：AppRoot 已回落】显式指定的 AppRoot（$($appRootPolicy.explicit)）无效，已自动改用：$resolvedRoot" +
+        "；本次将按此客户端根执行，请确认它不是生产机客户端根！")
+} elseif ($appRootPolicy.implicit) {
+  Warn "【客户端根自动定位】未显式指定 -AppRoot / DSH_APP_ROOT，已自动定位客户端根：$resolvedRoot（如非目标请显式传 -AppRoot）"
 }
 $AppRoot = $resolvedRoot
 Say ""

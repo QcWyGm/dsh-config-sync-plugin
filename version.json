@@ -1,11 +1,11 @@
 {
-  "version": "0.4.110",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.110/dsh-config-sync-plugin-0.4.110.tgz",
-  "releasedAt": "2026-12-25",
+  "version": "0.4.111",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.4.111/dsh-config-sync-plugin-0.4.111.tgz",
+  "releasedAt": "2026-12-28",
   "prerelease": true,
-  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.110（测试版本）：0.4.109 复测遗留问题全量修复——P0 落地复核循环 $_ 误用（$_.Rel 恒空）改为 $sk 并补 Resolve-BundleApplySkipFile 路径归一化与全路径非空断言；P1 defenderMissing 单列，checked/skipped 按同一次复核修正，缺失/问题明细不再混入 verify.missing 与 issues；P2 运行时白名单 ** 子树目录剪枝修复（python Lib / pnpm dist / include 全子树，Deny 表兜底 *.pyc/.pem/凭据，38 夹具实测 38/38 全捕获）；P3 内容核对完成后延迟 8s 复核 BundleApplyLanded（post-verify-recheck）并新增 defender-recheck.json 复查命令与最后确认时间。selftest/clientcheck/BOM/Parser 全绿。",
-  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.110 (Beta): complete fix for 0.4.109 retest findings — P0 landing recheck loop variable $_ misuse (empty $_.Rel) replaced with $sk plus Resolve-BundleApplySkipFile path normalization and non-empty path assertion; P1 defenderMissing reported separately, checked/skipped corrected from the same recheck, Defender misses no longer mixed into verify.missing or issues; P2 runtime whitelist ** subtree directory-pruning fix (python Lib / pnpm dist / include subtrees, Deny table still blocks *.pyc/.pem/credentials; 38/38 minimal fixtures captured); P3 deferred 8s post-verify BundleApplyLanded recheck (post-verify-recheck) plus defender-recheck.json with lastConfirmedAt and recheckCommand. Full selftest/clientcheck/BOM/Parser checks pass.",
+  "notes": "【测试版本 / Beta】谨慎用于生产。0.4.111（测试版本）：0.4.110 隔离功能审查缺陷全量修复——P0-1 显式 -AppRoot/DSH_APP_ROOT 无效默认终止，回落须 -AllowAppRootFallback（消除静默改写生产机客户端根）；P1-1 -FromCommit 按字节导出 commit 临时快照再走统一还原链路，finally 必清理；P1-2 restore 写后校验改 ArrayList + token 归一化，仅校验差异时退出码 3 与落地失败区分；P1-3 capture 对齐 Test-BundleDefenderBlock 仅降级 Defender 拦截并汇总提示；P2-1 .bundle-expand-* 清理失败写残留台账与通知、启动时清理历史残留、工作区遍历排除；P2-2 已装插件 version.json 与 package.json 对齐；P2-3 pull 收尾输出最小 Defender 排除目录与一键 Add-MpPreference 建议命令（只输出不执行）；P3-3 remoteUrl userinfo 入库前脱敏；P3-4 .sh 文本仓库副本强制 LF；P3-5 核对期间外部改写文件单列 externalModified。selftest/clientcheck/BOM/Parser 全绿。",
+  "notesEn": "[Test release / Beta] Use with caution in production. 0.4.111 (Beta): complete fix for 0.4.110 isolated functional audit — P0-1 invalid explicit -AppRoot/DSH_APP_ROOT now stops by default and requires -AllowAppRootFallback (no silent fallback onto the production AppRoot); P1-1 -FromCommit exports a byte-faithful temporary commit snapshot and reuses the unified restore path with guaranteed finally cleanup; P1-2 restore write-verify uses ArrayList + token normalization and exits 3 when only verification differs; P1-3 capture aligns with Test-BundleDefenderBlock to degrade Defender blocks only and summarizes skipped files; P2-1 .bundle-expand-* cleanup failures write a residual ledger and notice, historical residuals are cleaned on start, and workspace traversal excludes them; P2-2 installed version.json matches package.json; P2-3 pull end prints a minimal Defender exclusion directory set and a ready-to-copy Add-MpPreference suggestion (never executes it); P3-3 remoteUrl userinfo redacted before repo write; P3-4 .sh repo copies normalized to LF; P3-5 files externally modified during verification reported as externalModified. Full selftest/clientcheck/BOM/Parser checks pass.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 782879,
-  "sha256": "8635abb9156ce69b0237b7b68d4a43f88efe3b88308ef72854e3aad0cacf4659"
+  "tgzBytes": 793216,
+  "sha256": "0d853d7119f7357802e70cdb78f1dfe1ccf625d5bd0becf90668ba02870288e4"
 }

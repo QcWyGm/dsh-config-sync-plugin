@@ -1,5 +1,13 @@
 # dsh-config-sync-plugin
 
+### 0.4.111 Isolated functional audit fixes (AppRoot guard / restore / capture / residuals)
+
+- **P0-1 AppRoot guard**: invalid explicit `-AppRoot` / `$env:DSH_APP_ROOT` stops by default; `-AllowAppRootFallback` is required to accept auto-location. `Test-AppRootDir` returns `$false` for missing drives.
+- **P1-1/P1-2 restore**: `-FromCommit` exports a byte-faithful commit snapshot and reuses the backup-point path with guaranteed `finally` cleanup; write-verify uses `ArrayList` + token normalization and exits 3 when only verification differs.
+- **P1-3 capture Defender degradation**: reuses `Test-BundleDefenderBlock`, degrades only Defender blocks into `sync-notices.json`, and summarizes skipped files at push end.
+- **P2-1/P2-3 residuals and exclusion guidance**: `.bundle-expand-*` cleanup failures write `bundle-expand-residuals.json` and a notice; startup cleans historical residuals and workspace traversal excludes them; pull end prints a minimal Defender exclusion directory set and a suggested `Add-MpPreference -ExclusionPath` command (never executes it).
+- **P3-3/P3-4/P3-5**: `remoteUrl` userinfo redacted before repo write; `.sh` repo copies normalized to LF; externally modified files during verification reported as `externalModified`. Installed `version.json` aligns with `package.json` at 0.4.111.
+
 ### 0.4.110 0.4.109 retest fixes (landing recheck / runtime subtree whitelist / deferred recheck)
 
 - **P0 landing recheck loop variable**: `apply.ps1` section 6.5 replaces `$_` with `$sk` (empty `$_.Rel` previously dropped every Defender path); adds `Resolve-BundleApplySkipFile` to normalize `TargetFile` / `Target + Rel` and asserts non-empty paths before counting.

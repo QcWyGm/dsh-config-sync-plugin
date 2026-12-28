@@ -2296,6 +2296,9 @@ function Invoke-PullContentVerify {
   $cvWsHash   = Test-SyncToggle $T 'landing.contentVerifyWorkspace'
   $cvProcessed = 0
   $cvSw = [System.Diagnostics.Stopwatch]::StartNew()
+  # 0.4.111 P3-5：落地核对开始时刻；用于识别核对期间被外部（运行中的 DSH）改写的文件
+  $cvStartedAt = Get-Date
+  $cvDiffTargets = [System.Collections.Generic.List[string]]::new()
   $cvProgressEvery = 500
   $cvDegradedZones = [System.Collections.Generic.List[string]]::new()
   $pairs = @(
@@ -2359,6 +2362,7 @@ function Invoke-PullContentVerify {
             if ($isDiff) {
               $stat.byteDiff++
               $stat.diff++
+              if ($target) { $cvDiffTargets.Add($target) | Out-Null }
               if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $it.id + '/' + $rel)) | Out-Null }
               else { $cvIssueOmitted++ }
             } else {
@@ -2405,6 +2409,7 @@ function Invoke-PullContentVerify {
         # 统一归一到占位符空间再比，避免把设计内展开误报成 diff。
         if (Test-SyncTokenNormalizedEqual $f.FullName $dst $verifyRoots) { continue }
         $stat.diff++
+        if ($dst) { $cvDiffTargets.Add($dst) | Out-Null }
         if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
         else { $cvIssueOmitted++ }
         continue
@@ -2412,6 +2417,7 @@ function Invoke-PullContentVerify {
       if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
         if (Test-SyncTokenNormalizedEqual $f.FullName $dst $verifyRoots) { continue }
         $stat.diff++
+        if ($dst) { $cvDiffTargets.Add($dst) | Out-Null }
         if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:' + $p.Label + '/' + $rel)) | Out-Null }
         else { $cvIssueOmitted++ }
       }
@@ -2476,11 +2482,13 @@ function Invoke-PullContentVerify {
         $dstItem = Get-Item -LiteralPath $dst -Force
         if ($f.Length -ne [long]$dstItem.Length) {
           $stat.diff++
+          if ($dst) { $cvDiffTargets.Add($dst) | Out-Null }
           if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null } else { $cvIssueOmitted++ }
           continue
         }
         if ((Get-FileHashFast $f.FullName) -ne (Get-FileHashFast $dst)) {
           $stat.diff++
+          if ($dst) { $cvDiffTargets.Add($dst) | Out-Null }
           if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:workspace/' + $slot + '/' + $rel)) | Out-Null } else { $cvIssueOmitted++ }
         }
       }
@@ -2530,6 +2538,7 @@ function Invoke-PullContentVerify {
             $stat.conversationPolluted++
             $stat.byteDiff++
             $stat.diff++
+            if ($localConv) { $cvDiffTargets.Add([string]$localConv) | Out-Null }
             if ($stat.issues.Count -lt $maxReport) { $stat.issues.Add(('diff:conversations/' + $rel + '(frame0HasBody/duplicateSeq/seqMismatch)')) | Out-Null }
             else { $cvIssueOmitted++ }
           } else {
@@ -2632,6 +2641,18 @@ function Invoke-PullContentVerify {
   $stat['issuesTruncated'] = [bool]($cvIssueOmitted -gt 0)
   $stat['issuesOmitted'] = [int]$cvIssueOmitted
   $cvSw.Stop()
+  # 0.4.111 P3-5：diff 目标文件 mtime 晚于核对开始时刻 → 属于核对期间被外部改写的时点差，
+  # 单列 externalModified；无此类文件时不新增字段、不输出，保持 verify 结构与零噪音。
+  $extModified = @()
+  foreach ($dp in @($cvDiffTargets | Select-Object -Unique)) {
+    try {
+      $di = Get-Item -LiteralPath $dp -Force -ErrorAction Stop
+      if ($di.LastWriteTime -gt $cvStartedAt) {
+        $extModified += [ordered]@{ path = ([string]$di.FullName); modifiedAt = $di.LastWriteTime.ToString('o') }
+      }
+    } catch { }
+  }
+  if ($extModified.Count -gt 0) { $stat['externalModified'] = $extModified }
   $stat['degraded'] = [ordered]@{
     workspaceHash = [bool]$cvWsHash
     maxFiles      = [int]$cvMaxFiles
@@ -2642,12 +2663,137 @@ function Invoke-PullContentVerify {
     Say ("  落地核对：{0} 个大区/槽位按阈值降级为缺失/计数核对：{1}" -f $cvDegradedZones.Count, ($cvDegradedZones -join '、'))
   }
   Say ("  落地核对完成：核 {0} / 缺 {1} / 异 {2} / 跳过 {3}，用时 {4:N1}s" -f $stat.checked, $stat.missing, $stat.diff, $stat.skipped, $cvSw.Elapsed.TotalSeconds)
+  if ($extModified.Count -gt 0) {
+    Warn ("{0} 个文件在落地核对期间被外部改写（时点差，非同步缺陷）；详见 {1}\pull-landing-check.json 的 externalModified" -f $extModified.Count, $DshHome)
+  }
   if ($stat.missing -gt 0 -or $stat.diff -gt 0) {
     Add-SyncNotice -Kind 'landing' -Path 'content-verify' -Reason ('内容核对：仓库里 {0} 个文件本机没有、{1} 个内容不同（已核 {2} 个，跳过 {3} 个）' -f $stat.missing, $stat.diff, $stat.checked, $stat.skipped)
   } else {
     Ok ('内容核对通过：已核 {0} 个文件与仓库完全一致（跳过 {1} 个按规则不同步的）' -f $stat.checked, $stat.skipped)
   }
   return $stat
+}
+
+function Normalize-ExclusionDir([string]$p) {
+  # 0.4.111 P2-3：排除目录路径归一（斜杠统一、去尾分隔符，盘符根原样保留）
+  if (-not $p) { return '' }
+  $p = $p.Replace('/', '\')
+  $root = [IO.Path]::GetPathRoot($p)
+  if ($root -and $p -eq $root) { return $root }
+  $t = $p.TrimEnd('\')
+  if (-not $t) { return $root }
+  if ($root -and $t.Length -lt $root.Length) { return $root.TrimEnd('\') }
+  return $t
+}
+
+function Get-DefenderExclusionPlan {
+  # 0.4.111 P2-3：从 Defender StillMissing 记录收敛最小排除目录集并生成可复制的一键命令。
+  # 纯函数：只读入参；绝不调用 Add-MpPreference 修改系统 Defender 配置。
+  param(
+    [object[]]$Records,
+    [string[]]$StopDirs = @(),
+    [int]$MaxShow = 20,
+    [int]$MaxCommandLen = 4000
+  )
+  $plan = [ordered]@{ dirs = @(); count = 0; total = 0; command = ''; commands = @(); tooMany = $false; tooLong = $false }
+  $raw = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($sk in @($Records)) {
+    if (-not $sk) { continue }
+    $props = $sk.PSObject.Properties
+    if ($props['StillMissing'] -and -not [bool]$sk.StillMissing) { continue }
+    $cand = ''
+    if ($props['TargetFile'] -and [string]$sk.TargetFile) { $cand = [string]$sk.TargetFile }
+    elseif ($props['FullPath'] -and [string]$sk.FullPath) { $cand = [string]$sk.FullPath }
+    elseif ($props['Target'] -and [string]$sk.Target) {
+      $t = [string]$sk.Target
+      $rel = if ($props['Rel']) { [string]$sk.Rel } else { '' }
+      if ($rel -and $rel -ne (Split-Path -Leaf $t) -and $rel -notlike '*\*' -and $rel -notlike '*/*') {
+        $cand = Join-Path $t $rel
+      } else { $cand = $t }
+    }
+    if (-not $cand) { continue }
+    try { $cand = [IO.Path]::GetFullPath($cand.Replace('/', '\')) } catch { continue }
+    $dir = Split-Path -Parent $cand
+    if (-not $dir -or $dir -eq $cand) { $dir = $cand }
+    $dir = Normalize-ExclusionDir $dir
+    if ($dir) { [void]$raw.Add($dir) }
+  }
+  if ($raw.Count -eq 0) { return $plan }
+  # 上界：不把排除目录合并到 StopDirs 的上级（例如用户主目录或盘符根）
+  $stopSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+  foreach ($s in @($StopDirs)) {
+    if (-not $s) { continue }
+    $sn = Normalize-ExclusionDir ([string]$s)
+    # 允许收敛到 StopDirs 自身（如 .dsh），不越过其父级（如用户主目录）
+    $sp = Split-Path -Parent $sn
+    if ($sp) { [void]$stopSet.Add((Normalize-ExclusionDir $sp)) }
+  }
+  $list = @($raw | Sort-Object)
+  for ($pass = 0; $pass -lt 12; $pass++) {
+    $groups = @{}
+    foreach ($d in $list) {
+      $p = Split-Path -Parent $d
+      if (-not $p -or $p -eq $d) { continue }
+      $pn = Normalize-ExclusionDir $p
+      if (-not $groups.ContainsKey($pn)) { $groups[$pn] = [System.Collections.Generic.List[string]]::new() }
+      $groups[$pn].Add($d)
+    }
+    $next = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $changed = $false
+    foreach ($kv in $groups.GetEnumerator()) {
+      $p = [string]$kv.Key
+      $root = [IO.Path]::GetPathRoot($p)
+      $tooBroad = ($stopSet.Contains($p)) -or ($p -eq $root) -or ($root -and $p.Length -le $root.Length + 1)
+      if ($kv.Value.Count -ge 2 -and -not $tooBroad) {
+        [void]$next.Add($p)
+        $changed = $true
+      } else {
+        foreach ($d in $kv.Value) { [void]$next.Add($d) }
+      }
+    }
+    foreach ($d in $list) {
+      $p = Split-Path -Parent $d
+      if (-not $p -or $p -eq $d) { [void]$next.Add($d) }
+    }
+    $list = @($next | Sort-Object)
+    if (-not $changed) { break }
+  }
+  # 去掉已被集合中某条祖先覆盖的后代
+  $final = [System.Collections.Generic.List[string]]::new()
+  foreach ($d in $list) {
+    $covered = $false
+    foreach ($a in $list) {
+      if ($a -ieq $d) { continue }
+      if ($d.StartsWith(($a.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { $covered = $true; break }
+    }
+    if (-not $covered) { $final.Add($d) }
+  }
+  $dirs = @($final | Sort-Object)
+  $quote = { param([string]$s) "'" + ($s -replace "'", "''") + "'" }
+  $allArgs = (($dirs | ForEach-Object { & $quote $_ }) -join ',')
+  $allCmd = if ($allArgs) { 'Add-MpPreference -ExclusionPath ' + $allArgs } else { '' }
+  $batches = [System.Collections.Generic.List[string]]::new()
+  $batch = [System.Collections.Generic.List[string]]::new()
+  $batchLen = 38
+  foreach ($d in $dirs) {
+    $q = & $quote $d
+    if ($batch.Count -ge $MaxShow -or ($batch.Count -gt 0 -and $batchLen + $q.Length + 2 -gt $MaxCommandLen)) {
+      $batches.Add('Add-MpPreference -ExclusionPath ' + ($batch -join ',')) | Out-Null
+      $batch = [System.Collections.Generic.List[string]]::new()
+      $batchLen = 38
+    }
+    $batch.Add($q) | Out-Null
+    $batchLen += $q.Length + 2
+  }
+  if ($batch.Count -gt 0) { $batches.Add('Add-MpPreference -ExclusionPath ' + ($batch -join ',')) | Out-Null }
+  $plan.dirs = $dirs
+  $plan.count = $dirs.Count
+  $plan.total = $dirs.Count
+  $plan.command = $allCmd
+  $plan.commands = @($batches)
+  $plan.tooMany = ($dirs.Count -gt $MaxShow)
+  $plan.tooLong = ($allCmd.Length -gt $MaxCommandLen)
+  return $plan
 }
 
 function Test-PullLanding {
@@ -2878,6 +3024,7 @@ function Test-PullLanding {
     if ($verifyStat.Contains('degraded')) { $out['verify']['degraded'] = $verifyStat.degraded }
     $out['verify']['issuesTruncated'] = [bool]$verifyStat.issuesTruncated
     $out['verify']['issuesOmitted'] = [int]$verifyStat.issuesOmitted
+    if ($verifyStat.Contains('externalModified')) { $out['externalModified'] = @($verifyStat.externalModified) }
   }
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'pull-landing-check.json'), ($out | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
@@ -2913,11 +3060,36 @@ function Test-PullLanding {
     recheckCommand    = $recheckCmd
     note              = 'Defender 异步删除可能发生在自检之后；按 recheckCommand 复查清单中 StillMissing 的条目。'
   }
+  # 0.4.111 P2-3：仅当确有 StillMissing 时才计算排除目录/一键命令，defenderMissing=0 零噪音
+  $exclusionPlan = $null
+  if (@($landingRecheck | Where-Object { $_.StillMissing }).Count -gt 0) {
+    $exclusionPlan = Get-DefenderExclusionPlan -Records $landingRecheck -StopDirs @($DshHome, $AppRoot, $WorkspaceHome, $env:USERPROFILE) -MaxShow 20 -MaxCommandLen 4000
+    if ($exclusionPlan.count -gt 0) {
+      $recheckOut['exclusionDirs'] = @($exclusionPlan.dirs)
+      $recheckOut['exclusionCommand'] = [string]$exclusionPlan.command
+      $recheckOut['exclusionCommands'] = @($exclusionPlan.commands)
+      $recheckOut['exclusionTotal'] = [int]$exclusionPlan.total
+    }
+  }
   try {
     [IO.File]::WriteAllText((Join-Path $DshHome 'defender-recheck.json'), ($recheckOut | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
   } catch { Warn ('写 defender-recheck.json 失败：' + $_.Exception.Message) }
   if ($defenderIssues.Count -gt 0) {
     Warn ("defender-skipped: " + $defenderIssues.Count + " 条 Defender 拦截/事后删除（" + $deferredDetected + " 条为延迟复核新发现；清单：" + $DshHome + "\defender-skipped.json，复查：" + $DshHome + "\defender-recheck.json）")
+    if ($exclusionPlan -and $exclusionPlan.count -gt 0) {
+      # 只输出建议命令与目录清单，绝不自行调用 Add-MpPreference
+      if ($exclusionPlan.tooMany -or $exclusionPlan.tooLong) {
+        Warn ("Defender 排除项引导：共 {0} 个落地目录（已向上收敛去重），超过终端展示上限 20 条 / 4000 字符；完整清单与一键命令见 {1}\defender-recheck.json 的 exclusionDirs / exclusionCommand（可分批复制 exclusionCommands）。" -f $exclusionPlan.total, $DshHome)
+        $exclReason = ('共 {0} 个落地目录需加入 Windows Defender 排除项（完整清单与一键命令见 defender-recheck.json 的 exclusionDirs / exclusionCommand）。放行后重跑 sync.ps1 pull 补拉未落地文件。' -f $exclusionPlan.total)
+      } else {
+        Warn ("Defender 排除项引导：共 {0} 个落地目录（已向上收敛去重）；建议以管理员权限执行以下一键命令加入排除项：" -f $exclusionPlan.total)
+        foreach ($d in @($exclusionPlan.dirs)) { Warn ("  - " + $d) }
+        Warn ("  " + [string]$exclusionPlan.command)
+        Warn ("  加入排除项后重跑 sync.ps1 pull 补拉未落地文件；完整清单见 " + $DshHome + "\defender-recheck.json 的 exclusionDirs / exclusionCommand。")
+        $exclReason = ('共 {0} 个落地目录需加入 Windows Defender 排除项，建议命令：{1}；放行后重跑 sync.ps1 pull 补拉。' -f $exclusionPlan.total, [string]$exclusionPlan.command)
+      }
+      Add-SyncNotice -Kind 'landing' -Path 'defender/exclusion' -Reason $exclReason
+    }
   }
   if ($issues.Count -gt 0) {
     $omitHint = if ($verifyStat -and $verifyStat.issuesTruncated) { "（另省略 $($verifyStat.issuesOmitted) 条同类明细，verify.issuesTruncated=true）" } else { '' }

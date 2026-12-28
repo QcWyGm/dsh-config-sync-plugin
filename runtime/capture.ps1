@@ -88,6 +88,13 @@ $script:LastSessionLogGuard = [ordered]@{ Ok = $true; Total = 0; Take = 0; Merge
 # 这里基准实测 4105 文件从正则+每次 Create 的 803ms 降到字面 Replace+静态实例的 691ms，哈希值 100% 一致）。
 # 实例非线程安全，但 capture 是串行逐文件比对，无并发调用。
 $script:NormalizedHashSha = [Security.Cryptography.SHA256]::Create()
+# 0.4.111：capture 侧 Defender 拦截降级计数与明细（与 apply 侧 BundleApplySkipped 对齐）
+$script:DefenderCaptureSkipped = New-Object System.Collections.ArrayList
+function Remove-UrlUserInfoForRepo([string]$text) {
+  # 0.4.111：只脱敏 URL userinfo（scheme://user:pass@host → scheme://***:***@host），
+  # 不改本机源文件、不动其它凭据字段，保留 JSON 缩进/换行/BOM。
+  return [regex]::Replace($text, '(?<scheme>[A-Za-z][A-Za-z0-9+.-]*:(?://|\\/\\/))[^/\s@\\]+:[^/\s@\\]*@', '${scheme}***:***@')
+}
 
 function Get-NormalizedHash($path) {
   # 文本文件按"去掉 CRLF/LF 差异后的内容"比较，避免换行转换制造假变更。
@@ -314,7 +321,7 @@ function Sync-WorkspaceCapture {
   $slotSet = @{}
   # 被跳过的工作区，其仓库槽也要占位，避免下面「镜像删除」把它当成“本机已不存在”删掉
   foreach ($s in $skipWs) { $slotSet[$s.Slot] = $true }
-  $nAdd = 0; $nDel = 0
+  $nAdd = 0; $nDel = 0; $nDefenderSkip = 0
   # 默认工作区资料：0.4.27 一律不同步（各机独立）；0.4.28 起由 limits.defaultWorkspaceFiles 决定
   $includeDefaultWs = Test-SyncToggle $T 'limits.defaultWorkspaceFiles'
   # 镜像删除总闸：mirror.workspace（默认关 = 仓库里多出来的副本一律保留，绝不因本机删除而丢云端内容）
@@ -348,6 +355,8 @@ function Sync-WorkspaceCapture {
       $rel = Get-RelPath $srcRoot $_.FullName
       if (-not $rel) { return $false }
       if (Test-WorkspaceIgnored $rel) { $blockedRels[$rel] = $true; return $false }
+      # 0.4.111 双击保险：额外跳过历史 .bundle-expand-* 展开临时目录（主排除在 dsh-sync-common.ps1）
+      if ($rel -match '(^|[\\/])\.bundle-expand-[^\\/]+([\\/]|$)') { $blockedRels[$rel] = $true; return $false }
       # 超过 100MB 的（模型权重 / whl 安装包等）不进仓库：留在本机，同步只搬配置与资料
       if ($_.Length -gt $wsMaxFileBytes) {
         Warn ('文件过大（{0:N1} MB > 100 MB），不参与同步：{1}' -f ($_.Length / 1MB), $rel)
@@ -368,14 +377,56 @@ function Sync-WorkspaceCapture {
     $madeDirs = @{}
     foreach ($rel in @($srcRels.Keys)) {
       $si = $srcRels[$rel]
-      if (-not (Test-TreeFileChanged $si $dstRels[$rel])) { continue }
+      # 0.4.111（P3-4）：.sh 合法 UTF-8 无 NUL 文本→仓库副本强制 LF，并用严格字节比较绕开
+      # Get-NormalizedHash 的 CRLF/LF 归一，避免行尾差异被判相同、仓库滞留 CRLF 导致 WSL bad interpreter。
+      $lfBytes = $null
+      $extSh = ([IO.Path]::GetExtension($si.FullName)).ToLowerInvariant()
+      if ($extSh -eq '.sh') {
+        try {
+          $rawSh = [IO.File]::ReadAllBytes($si.FullName)
+          if ([Array]::IndexOf($rawSh, [byte]0) -lt 0) {
+            $strictSh = New-Object System.Text.UTF8Encoding -ArgumentList $false, $true
+            $txtSh = $strictSh.GetString($rawSh)
+            $bomSh = ($rawSh.Length -ge 3 -and $rawSh[0] -eq 0xEF -and $rawSh[1] -eq 0xBB -and $rawSh[2] -eq 0xBF)
+            if ($bomSh -and $txtSh.Length -gt 0 -and $txtSh[0] -eq [char]0xFEFF) { $txtSh = $txtSh.Substring(1) }
+            $lfBytes = (New-Object Text.UTF8Encoding($bomSh, $false)).GetBytes($txtSh.Replace("`r`n", "`n"))
+          }
+        } catch { $lfBytes = $null }
+      }
+      if ($null -ne $lfBytes) {
+        $dSh = Join-Path $dstRoot $rel
+        $sameSh = $false
+        if (Test-Path -LiteralPath $dSh) {
+          $oldSh = [IO.File]::ReadAllBytes($dSh)
+          if ($oldSh.Length -eq $lfBytes.Length) {
+            $sameSh = $true
+            for ($iSh = 0; $iSh -lt $lfBytes.Length; $iSh++) {
+              if ($oldSh[$iSh] -ne $lfBytes[$iSh]) { $sameSh = $false; break }
+            }
+          }
+        }
+        if ($sameSh) { continue }
+      } elseif (-not (Test-TreeFileChanged $si $dstRels[$rel])) { continue }
       $d = Join-Path $dstRoot $rel
       $dd = Split-Path -Parent $d
       if (-not $madeDirs.ContainsKey($dd)) {
         if (-not (Test-Path -LiteralPath $dd)) { New-Item -ItemType Directory -Path $dd -Force | Out-Null }
         $madeDirs[$dd] = $true
       }
-      Copy-Item -LiteralPath $si.FullName -Destination $d -Force
+      try {
+        if ($null -ne $lfBytes) { [IO.File]::WriteAllBytes($d, $lfBytes) }
+        else { Copy-Item -LiteralPath $si.FullName -Destination $d -Force -ErrorAction Stop }
+      } catch {
+        # 0.4.111（P1-3）：只对 Defender 拦截降级，真实 IO 错误继续抛；不把该文件计入 $changed / $dstRels
+        if (-not (Test-BundleDefenderBlock $_)) { throw }
+        $why = [string]$_.Exception.Message
+        $noticePath = 'workspace/{0}/{1}' -f $e.Slot, $rel.Replace($BS,'/')
+        Add-SyncNotice -Kind 'skipped' -Path $noticePath -Reason ('Windows Defender 拦截，文件未入库：' + $why)
+        [void]$script:DefenderCaptureSkipped.Add([pscustomobject]@{ Path = $noticePath; Reason = $why })
+        $nDefenderSkip++
+        $blockedRels[$rel] = $true
+        continue
+      }
       $changed.Add(('workspace/{0}/{1}' -f $e.Slot, $rel.Replace($BS,'/'))) | Out-Null
       $nAdd++
       $dstRels[$rel] = [IO.FileInfo]::new($d)
@@ -415,6 +466,9 @@ function Sync-WorkspaceCapture {
     }
   }
   Ok ('工作区全量同步：{0} 个工作区，入库/更新 {1} 个文件、删除 {2} 个（字节保真，路径结构不变）' -f $entries.Count, $nAdd, $nDel)
+  if ($nDefenderSkip -gt 0) {
+    Warn ('工作区资料：{0} 个文件因 Windows Defender 拦截未入库（已记同步提示；可在 Windows 安全中心 → 病毒和威胁防护 → 排除项 加入工作区与仓库目录后重跑）' -f $nDefenderSkip)
+  }
   Say ('  ' + (Get-TreeCmpSummary))
 }
 
@@ -1505,6 +1559,10 @@ function CopyTrackedTokens($src, $dst, $label, $roots) {
     }
     if ($hasBom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
     $text = ConvertTo-TokenText $text $roots
+    # 0.4.111（P3-3）：只对 URL userinfo 脱敏，保留 JSON 格式/编码/BOM，本机源文件不动
+    $text = Remove-UrlUserInfoForRepo $text
+    # 0.4.111（P3-4）：.sh 合法 UTF-8 文本仓库副本强制 LF（源文件不动）
+    if ($ext -eq '.sh') { $text = $text.Replace("`r`n", "`n") }
     if (Test-Path -LiteralPath $dst) {
       # 0.4.106 日志降噪：无变化文件占推送日志 80%+ 行，逐行 Say 会同步写盘拖慢 capture；
       # 内容一致直接静默 return，有变化仍走 Ok("更新 ...")。
@@ -1963,6 +2021,12 @@ if ($changed.Count -eq 0) {
 # 0.4.28（issue #3）：把本轮因「路径过长 / 枚举失败」跳过的目录写成 skipped notice，
 # 面板与退出小结里能看见，而不是让它们静默地没同步。放在最后：所有枚举都跑完了。
 Write-SyncLongPathSkips $DshHome '抓取'
+# 0.4.111（P1-3）：push 结束处汇总 Defender 未入库文件并给出排除项引导
+if ($script:DefenderCaptureSkipped.Count -gt 0) {
+  Warn ('本次抓取共 {0} 个文件因 Windows Defender 拦截未入库；请在 Windows 安全中心 → 病毒和威胁防护 → 排除项 添加工作区目录与配置同步仓库目录后重跑 capture。' -f $script:DefenderCaptureSkipped.Count)
+  foreach ($ds in @($script:DefenderCaptureSkipped | Select-Object -First 10)) { Warn ('  - ' + $ds.Path) }
+  if ($script:DefenderCaptureSkipped.Count -gt 10) { Warn ('  … 其余 ' + ($script:DefenderCaptureSkipped.Count - 10) + ' 项见同步提示') }
+}
 
 # 0.4.106 阻断式一致性门禁 A：commit/push 之前核对本机↔仓库数据完整性。
 # 任何坏档、跳号、清单损坏、bundle 缺失/SHA 不符、护栏未启用都直接 Die，阻止带病推送。

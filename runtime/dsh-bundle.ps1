@@ -569,10 +569,90 @@ function Add-BundleApplySkip([string]$Rel, [string]$Target, [string]$Why, [strin
   }
   [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $Target; Rel = $Rel; Reason = $Why; TargetFile = $TargetFile })
 }
+function Get-BundleResidualsLedgerPath {
+  # 0.4.111：台账落在 <DshHome>\bundle-expand-residuals.json；调用方 dot-source 时脚本作用域有 $DshHome，独立点源回退默认路径。
+  $dshHomeVal = $null
+  if (Get-Variable -Name DshHome -Scope Script -ValueOnly -ErrorAction SilentlyContinue) { $dshHomeVal = $script:DshHome }
+  if (-not $dshHomeVal) { $dshHomeVal = Join-Path $env:USERPROFILE '.dsh' }
+  return Join-Path $dshHomeVal 'bundle-expand-residuals.json'
+}
+function Add-BundleExpandResidual([string]$Path, [string]$Why) {
+  $ledger = Get-BundleResidualsLedgerPath
+  $items = New-Object System.Collections.ArrayList
+  if (Test-Path -LiteralPath $ledger) {
+    try {
+      $old = [IO.File]::ReadAllText($ledger) | ConvertFrom-Json
+      $list = if ($old -is [array]) { @($old) } elseif ($old -and $old.residuals) { @($old.residuals) } else { @() }
+      foreach ($it in $list) { if ($it -and $it.path) { [void]$items.Add($it) } }
+    } catch { }
+  }
+  $keep = New-Object System.Collections.ArrayList
+  foreach ($it in $items) {
+    if (([string]$it.path).ToLowerInvariant() -ne $Path.ToLowerInvariant()) { [void]$keep.Add($it) }
+  }
+  [void]$keep.Add([pscustomobject]@{ path = $Path; reason = $Why; at = (Get-Date).ToString('o') })
+  try {
+    $dir = Split-Path -Parent $ledger
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $tmpLedger = $ledger + '.tmp-' + [guid]::NewGuid().ToString('N')
+    $json = ([ordered]@{ version = 1; residuals = @($keep) } | ConvertTo-Json -Depth 5)
+    [IO.File]::WriteAllText($tmpLedger, $json, (New-Object Text.UTF8Encoding($false)))
+    Move-Item -LiteralPath $tmpLedger -Destination $ledger -Force
+  } catch {
+    if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn ('无法写 bundle 展开残留台账：' + $ledger + '（' + $_.Exception.Message + '）') }
+  }
+}
+function Remove-BundleExpandResidualEntry([string]$Path) {
+  $ledger = Get-BundleResidualsLedgerPath
+  if (-not (Test-Path -LiteralPath $ledger)) { return }
+  try {
+    $old = [IO.File]::ReadAllText($ledger) | ConvertFrom-Json
+    $list = if ($old -is [array]) { @($old) } elseif ($old -and $old.residuals) { @($old.residuals) } else { @() }
+    $keep = @($list | Where-Object { $_ -and $_.path -and ([string]$_.path).ToLowerInvariant() -ne $Path.ToLowerInvariant() })
+    $json = ([ordered]@{ version = 1; residuals = @($keep) } | ConvertTo-Json -Depth 5)
+    [IO.File]::WriteAllText($ledger, $json, (New-Object Text.UTF8Encoding($false)))
+  } catch { }
+}
+function Remove-BundleExpandResiduals([string]$TargetDir, [string]$Except = '') {
+  # 0.4.111：历史 .bundle-expand-* 目录与台账登记路径都尝试重清；成功/失败都记日志，失败继续留台账。
+  if ($TargetDir -and (Test-Path -LiteralPath $TargetDir)) {
+    foreach ($d in @(Get-ChildItem -LiteralPath $TargetDir -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '.bundle-expand-*' })) {
+      if ($Except -and $d.FullName -eq $Except) { continue }
+      try {
+        Remove-Item -LiteralPath $d.FullName -Recurse -Force -ErrorAction Stop
+        if (Get-Command Say -ErrorAction SilentlyContinue) { Say ('已清理历史 .bundle-expand-* 残留：' + $d.FullName) }
+        Remove-BundleExpandResidualEntry $d.FullName
+      } catch {
+        $why = $_.Exception.Message
+        if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn ('清理历史 .bundle-expand-* 残留失败，已记台账：' + $d.FullName + '（' + $why + '）') }
+        Add-BundleExpandResidual $d.FullName $why
+      }
+    }
+  }
+  $ledger = Get-BundleResidualsLedgerPath
+  if (-not (Test-Path -LiteralPath $ledger)) { return }
+  $old = $null
+  try { $old = [IO.File]::ReadAllText($ledger) | ConvertFrom-Json } catch { return }
+  $list = if ($old -is [array]) { @($old) } elseif ($old -and $old.residuals) { @($old.residuals) } else { @() }
+  foreach ($it in $list) {
+    $p = if ($it) { [string]$it.path } else { '' }
+    if (-not $p -or ($Except -and $p -eq $Except)) { continue }
+    try {
+      if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force -ErrorAction Stop }
+      Remove-BundleExpandResidualEntry $p
+      if (Get-Command Say -ErrorAction SilentlyContinue) { Say ('已清理台账中的历史残留：' + $p) }
+    } catch {
+      $why = $_.Exception.Message
+      if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn ('台账残留再次清理失败，继续保留：' + $p + '（' + $why + '）') }
+      Add-BundleExpandResidual $p $why
+    }
+  }
+}
 function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$T = @{}) {
   $ErrorActionPreference = 'Stop'
   if (-not (Test-Path -LiteralPath $PkgPath)) { return 0 }
   if (-not (Test-Path -LiteralPath $TargetDir)) { New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null }
+  Remove-BundleExpandResiduals $TargetDir
   $tmp = Join-Path $TargetDir ('.bundle-expand-' + [guid]::NewGuid().ToString('N'))
   New-Item -ItemType Directory -Path $tmp -Force | Out-Null
   try {
@@ -636,7 +716,18 @@ function Expand-BundlePackage([string]$PkgPath, [string]$TargetDir, [hashtable]$
     Remove-Item -LiteralPath $mtimePath -Force -ErrorAction SilentlyContinue
     return $n
   } finally {
-    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $tmp) {
+      try {
+        Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop
+      } catch {
+        $why = $_.Exception.Message
+        if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn ('清理 bundle 展开临时目录失败，已记残留台账：' + $tmp + '（' + $why + '）') }
+        if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
+          Add-SyncNotice -Kind 'skipped' -Path $tmp -Reason ('bundle 展开临时目录清理失败，已记残留台账：' + $why)
+        }
+        Add-BundleExpandResidual $tmp $why
+      }
+    }
   }
 }
 

@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.110（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.4.111（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.110 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ⚠️ 0.4.111 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
 
 ![panel](docs/panel-1.png)
 
@@ -441,7 +441,15 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 
 ## 更新说明
 
-### 0.4.110 0.4.109 复测遗留问题全量修复（落地复核口径 / 白名单子树 / 延迟复核）
+### 0.4.111 隔离功能审查缺陷全量修复（AppRoot 防护 / restore / capture / 残留治理）
+
+- **P0-1 AppRoot 防误回落**：显式 `-AppRoot` / `$env:DSH_APP_ROOT` 无效时默认 `Die` 终止，确认要自动定位须显式加 `-AllowAppRootFallback`；隐式自动定位打印采用路径。`Test-AppRootDir` 对不存在的盘符返回 `$false`。
+- **P1-1/P1-2 restore 两处必崩**：`-FromCommit` 按字节导出 commit 临时快照再走备份点统一还原链路（`finally` 清理）；写后校验改 `ArrayList` + `Test-SyncTokenNormalizedEqual` token 归一，仅校验发现差异时退出码 3 与落地失败区分。
+- **P1-3 capture Defender 降级**：复用 `Test-BundleDefenderBlock`，仅降级 Defender 拦截并记 `sync-notices.json`，真实 IO 错误继续抛；push 结束汇总未入库文件与排除项引导。
+- **P2-1/P2-3 残留与排除引导**：`.bundle-expand-*` 清理失败写 `bundle-expand-residuals.json` 台账与通知，启动时清理历史残留，工作区遍历排除；pull 收尾输出最小 Defender 排除目录与 `Add-MpPreference -ExclusionPath` 建议命令（只输出不执行）。
+- **P3-3/P3-4/P3-5**：`remoteUrl` userinfo 入库前脱敏；`.sh` 文本仓库副本强制 LF；落地核对期间被外部改写的文件单列 `externalModified`。已装插件 `version.json` 与 `package.json` 对齐到 0.4.111。
+
+### 0.4.110 复测遗留问题全量修复（落地复核口径 / 白名单子树 / 延迟复核）
 
 - **P0 落地复核循环变量修复**：`apply.ps1` §6.5 中 `$_` 误用改为 `$sk`（原先 `$_.Rel` 恒空导致所有 Defender 跳过条目路径为空），并新增 `Resolve-BundleApplySkipFile` 统一归一化 `TargetFile` / `Target + Rel` 与全路径非空断言；`presentCnt` / `stillCnt` 仅统计有真实路径的条目。
 - **P1 Defender 缺失口径单列**：`pull-landing-check.json` 新增 `defenderIssues` 顶层字段与 `verify.defenderMissing`，`checked` / `skipped` 按同一次复核结果同步修正；真正的内容/结构 `issues` 与 `verify.missing` 不再被 Defender 拦截污染，消除「缺 0 但有 1130 条拦截」的口径冲突。

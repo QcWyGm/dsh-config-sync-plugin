@@ -24,6 +24,9 @@ param(
   [string]$DshHome = $(Join-Path $env:USERPROFILE '.dsh'),
   [string]$ProfileName = 'desktop',
   [string]$AppRoot = '',
+  # 0.4.111：显式 -AppRoot / $env:DSH_APP_ROOT 无效时默认终止，避免静默回落到生产机客户端根；
+  # 只有显式带本开关才允许 Warn 并回落到自动定位结果。
+  [switch]$AllowAppRootFallback,
   [string]$BackupDir = '',
   [string]$FromCommit = '',
   [switch]$SkipInstall,
@@ -97,6 +100,38 @@ function Resolve-AppRoot([string]$explicit) {
   return 'D:\DeepSeekHarness'
 }
 
+# 0.4.111：按字节导出 git commit 中的单个 blob，避开 PS5.1 控制台编码对中文/UTF-8 的破坏。
+# 成功返回 $true；git 退出码非 0 或异常返回 $false，由调用方给出明确 Die 文案。
+function Export-GitBlobToPath([string]$commit, [string]$blobPath, [string]$dst) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $gitExe
+  $psi.Arguments = '-C "' + $RepoRoot + '" show "' + ($commit + ':' + $blobPath) + '"'
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $psi.CreateNoWindow = $true
+  $p = New-Object System.Diagnostics.Process
+  $p.StartInfo = $psi
+  try {
+    [void]$p.Start()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    $ms = New-Object IO.MemoryStream
+    $buf = New-Object byte[] 65536
+    while (($n = $p.StandardOutput.BaseStream.Read($buf, 0, $buf.Length)) -gt 0) { $ms.Write($buf, 0, $n) }
+    [void]$errTask.GetAwaiter().GetResult()
+    $p.WaitForExit()
+    if ($p.ExitCode -ne 0) { $ms.Dispose(); return $false }
+    $bytes = $ms.ToArray(); $ms.Dispose()
+    $dstDir = Split-Path -Parent $dst
+    if ($dstDir -and -not (Test-Path -LiteralPath $dstDir)) { New-Item -ItemType Directory -Path $dstDir -Force | Out-Null }
+    [IO.File]::WriteAllBytes($dst, $bytes)
+    return $true
+  } catch {
+    try { if ($p -and -not $p.HasExited) { $p.Kill() } } catch { }
+    return $false
+  }
+}
+
 # git 位置探测统一在 dsh-sync-common.ps1 里（Get-GitExe），restore 允许找不到（只影响 pnpm 安装步骤）
 
 # 按 profile\package.json 的 bundles 逐项查能否解析（profile\node_modules 优先，再宿主磁盘/asar）
@@ -120,7 +155,23 @@ function Get-UnresolvedBundles {
   return $missing
 }
 
+# 0.4.111：显式 -AppRoot / $env:DSH_APP_ROOT 无效或与解析结果不一致时默认 Die，
+# 避免静默回落到生产机客户端根；带 -AllowAppRootFallback 才 Warn 回落；隐式自动定位打印采用路径。
+$appRootPolicy = Resolve-DshAppRootPolicy $AppRoot
+if ($appRootPolicy.explicitFallback -and -not $AllowAppRootFallback) {
+  Die ("显式指定的 AppRoot 无效，为避免误改生产机客户端根已终止；确认要用自动定位请加 -AllowAppRootFallback。" +
+       " 显式值：$($appRootPolicy.explicit)，自动定位值：$($appRootPolicy.resolved)")
+}
+if ($appRootPolicy.explicitFallback) {
+  Warn ("【高危：AppRoot 已回落】显式指定的 AppRoot（$($appRootPolicy.explicit)）无效，已自动改用：$($appRootPolicy.resolved)" +
+        "；本次将按此客户端根执行，请确认它不是生产机客户端根！")
+} elseif ($appRootPolicy.implicit) {
+  Warn "【客户端根自动定位】未显式指定 -AppRoot / DSH_APP_ROOT，已自动定位客户端根：$($appRootPolicy.resolved)（如非目标请显式传 -AppRoot）"
+}
 $AppRoot = Resolve-AppRoot $AppRoot
+if (-not $appRootPolicy.resolved -and -not $appRootPolicy.explicit) {
+  Warn "【客户端根兜底】自动定位未命中，沿用 restore 默认路径：$AppRoot"
+}
 
 Say "== DSH 配置同步 / restore =="
 Say "仓库：$RepoRoot"
@@ -252,6 +303,9 @@ if ($SnapshotKind -eq 'plugin' -or $SnapshotKind -eq 'session') {
   exit 0
 }
 
+# 0.4.111：try/finally 覆盖整条还原链路（含所有 Die / exit），确保 -FromCommit 临时快照目录必被清理。
+$script:CommitTempDir = ''
+try {
 # ---------- 1. 确定还原来源 ----------
 $mode = ''
 if ($FromCommit) {
@@ -262,6 +316,38 @@ if ($FromCommit) {
   if ($LASTEXITCODE -ne 0) { Die "git 里找不到提交：$FromCommit" }
   $mode = 'git'
   Say "来源：git 提交 $FromCommit 的 profile\"
+  if ($DryRun) {
+    # DryRun 不创建临时目录；给 $BackupDir 一个安全的非空占位，保证下游 Join-Path 不因空参数崩溃
+    $BackupDir = Join-Path ([IO.Path]::GetTempPath()) ('dsh-restore-commit-dryrun-' + ($FromCommit -replace '[^A-Za-z0-9_.-]', '_'))
+  } else {
+    # 0.4.111：把 commit 里的 profile 文件（及仓库根 HomeFiles）按字节导出到临时快照目录，
+    # 令 $BackupDir 指向它，使下游 606/644/676/704/734 写后校验与备份点还原走同一条链路。
+    $script:CommitTempDir = Join-Path ([IO.Path]::GetTempPath()) ('dsh-restore-commit-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $script:CommitTempDir -Force | Out-Null
+    $treeOut = & $gitExe -C $RepoRoot ls-tree -r --name-only $FromCommit 2>$null
+    if ($LASTEXITCODE -ne 0) { Die ("从提交 $FromCommit 导出文件列表失败（git ls-tree 退出码 $LASTEXITCODE），请检查仓库与提交是否可用。") }
+    $commitPaths = @{}
+    foreach ($line in @($treeOut)) { $p = ([string]$line).Trim().Replace('\', '/'); if ($p) { $commitPaths[$p] = $true } }
+    $exported = 0
+    foreach ($f in $ProfileFiles) {
+      $blob = 'profile/' + $f
+      if (-not $commitPaths.ContainsKey($blob)) { Warn "提交 $FromCommit 里没有 profile\$f，跳过"; continue }
+      if (-not (Export-GitBlobToPath $FromCommit $blob (Join-Path $script:CommitTempDir $f))) {
+        Die ("从提交 $FromCommit 导出 profile\$f 失败（git show 退出码非 0），已终止还原。")
+      }
+      $exported++
+    }
+    foreach ($f in $HomeFiles) {
+      if (-not $commitPaths.ContainsKey($f)) { continue }
+      if (-not (Export-GitBlobToPath $FromCommit $f (Join-Path $script:CommitTempDir $f))) {
+        Die ("从提交 $FromCommit 导出 $f 失败（git show 退出码非 0），已终止还原。")
+      }
+    }
+    if ($exported -eq 0) { Die ("提交 $FromCommit 里没有可导出的 profile 文件，无法按提交还原。") }
+    $BackupDir = $script:CommitTempDir
+    $mode = 'backup'
+    Say "  已导出 commit 临时快照：$BackupDir（profile 文件 $exported 个；skills/presets/mnemon-old 不在提交中，按原语义跳过）"
+  }
 } else {
   if (-not $BackupDir) {
     $bkRoot = Join-Path $DshHome 'backups'
@@ -446,17 +532,17 @@ if ($doRollback) {
   # 基准路径必须先归一成**长名**：$DshHome 常是 8.3 短名（ADMINI~1），而 Get-ChildItem 返回的是长名，
   # 直接拿源字符串长度做 Substring 会把相对路径切错，于是"快照里的文件"一个都匹配不上、
   # 整个 profile 被当成新增文件搬走（隔离测试实测把 package.json 也搬走了）。
-  $snapFull = (Get-Item -LiteralPath $BackupDir -Force).FullName
+  $snapFull = if ($BackupDir -and (Test-Path -LiteralPath $BackupDir)) { (Get-Item -LiteralPath $BackupDir -Force).FullName } else { '' }
   $profFull = (Get-Item -LiteralPath $ProfileDir -Force).FullName
   $snapSet = @{}
-  if ($mode -eq 'backup') {
+  if ($snapFull -and $mode -eq 'backup') {
     foreach ($sf in @(Get-TreeFiles -Root $snapFull -Quiet)) {
       $rel = Get-RelPath $snapFull $sf.FullName
       if ($rel) { $snapSet[$rel] = $true }
     }
   }
-  # git 模式没有"快照目录"，时点回退无从比较，明确跳过而不是瞎猜
-  if ($mode -eq 'git') {
+  # -FromCommit 模式虽已导出临时快照，但原语义仍不做时点回退，明确跳过而不是瞎猜
+  if ($FromCommit) {
     Warn '来自 git 提交的还原不做时点回退（没有可比对的快照目录）'
   } else {
     $nmPrefix = (Join-Path $profFull 'node_modules') + '\'
@@ -731,7 +817,13 @@ if ($wantMnemon) {
 #>
 if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode -eq 'backup') {
   $vMax = Get-SyncToggleNum $T 'restore.verifyMaxFiles'
-  $vStat = [ordered]@{ at = (Get-Date).ToString('o'); snapshot = $BackupDir; checked = 0; limit = $vMax; skipped = 0; mismatch = @(); missing = @() }
+  # 0.4.111：[ordered]@{} 里的普通数组是固定大小，.Add() 必抛 Collection was of a fixed size；
+  # 改用 ArrayList，并在 .Add() 处统一 [void] 抑制返回的索引。
+  $vStat = [ordered]@{
+    at = (Get-Date).ToString('o'); snapshot = $BackupDir; checked = 0; limit = $vMax; skipped = 0
+    mismatch = (New-Object System.Collections.ArrayList); missing = (New-Object System.Collections.ArrayList)
+  }
+  $vRoots = Get-SyncRoots $DshHome $AppRoot ''
   $pairs = New-Object System.Collections.ArrayList
   foreach ($f in $ProfileFiles) { [void]$pairs.Add(@((Join-Path $BackupDir $f), (Join-Path $ProfileDir $f))) }
   foreach ($f in $HomeFiles) { [void]$pairs.Add(@((Join-Path $BackupDir $f), (Join-Path $DshHome $f))) }
@@ -765,7 +857,11 @@ if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode
     try {
       $h1 = (Get-FileHash -LiteralPath $src -Algorithm SHA256).Hash
       $h2 = (Get-FileHash -LiteralPath $dst -Algorithm SHA256).Hash
-      if ($h1 -ne $h2) { [void]$vStat.mismatch.Add($dst) }
+      if ($h1 -ne $h2) {
+        # 0.4.111：跨机 {{DSH_HOME}}/{{APP_ROOT}}/{{WS_HOME}} 展开不同属设计内差异，
+        # 先用公共库 token 归一比较，归一后仍不同才算真正不一致。
+        if (-not (Test-SyncTokenNormalizedEqual $src $dst $vRoots)) { [void]$vStat.mismatch.Add($dst) }
+      }
     } catch { [void]$vStat.mismatch.Add($dst) }
   }
   $bad = @($vStat.mismatch).Count + @($vStat.missing).Count
@@ -776,13 +872,15 @@ if ((Test-SyncToggle $T 'restore.verifyAfterWrite') -and -not $DryRun -and $mode
       Ok ("写后校验通过：已核 {0} 个文件，与快照逐字节一致" -f $vStat.checked)
     }
   } else {
-    Warn ("写后校验发现 {0} 处不一致（哈希不符 {1}、文件缺失 {2}），详见 restore-verify.json" -f $bad, @($vStat.mismatch).Count, @($vStat.missing).Count)
+    Warn ("还原已落地，仅写后校验发现 {0} 处差异，需人工确认（哈希不符 {1}、文件缺失 {2}），详见 restore-verify.json" -f $bad, @($vStat.mismatch).Count, @($vStat.missing).Count)
     $shown = 0
     foreach ($m in @($vStat.mismatch)) { if ($shown -ge 8) { break }; Warn ('  哈希不符：' + $m); $shown++ }
     foreach ($m in @($vStat.missing)) { if ($shown -ge 12) { break }; Warn ('  文件缺失：' + $m); $shown++ }
     try {
       [IO.File]::WriteAllText((Join-Path $safety 'restore-verify.json'), ($vStat | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
     } catch { }
+    # 0.4.111：与落地失败（exit 1）区分，写后校验发现差异但还原已落地时退出码 3
+    exit 3
   }
   Say ""
 }
@@ -850,3 +948,9 @@ Say "  profile：$ProfileDir"
 Say "  当前状态另存在：$safety"
 Say "  下一步：启动 DSH，确认能进到主界面；如果不正常，用 sync.ps1 status 看版本契约与 bundle 计数。"
 exit 0
+} finally {
+  if ($script:CommitTempDir -and (Test-Path -LiteralPath $script:CommitTempDir)) {
+    try { Remove-Item -LiteralPath $script:CommitTempDir -Recurse -Force }
+    catch { Warn ('清理 commit 临时快照失败：' + $script:CommitTempDir + ' — ' + $_.Exception.Message) }
+  }
+}

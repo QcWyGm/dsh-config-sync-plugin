@@ -428,6 +428,9 @@ function Test-WorkspaceIgnored([string]$rel) {
   foreach ($seg in $dirParts) {
     if ($isProjectSkill -and ($seg -eq '.dsh' -or $seg -eq 'skills')) { continue }
     if ($wsSkipDirs -contains $seg) { return $true }
+    # 0.4.111：bundle 展开/同步临时目录只按目录段跳过，防止 capture 把残留当成工作区内容抓取；
+    # 仅匹配目录段（$dirParts），恰好同名的文件不受影响。
+    if ($seg -like '.bundle-expand-*' -or $seg -like '.dsh-sync-tmp-*') { return $true }
   }
   $leaf = if ($parts.Count -gt 0) { $parts[$parts.Count-1] } else { '' }
   if ($wsSkipFiles -contains $leaf) { return $true }
@@ -859,7 +862,11 @@ function Compare-Semver([string]$a, [string]$b) {
 function Test-AppRootDir([string]$path) {
   if ([string]::IsNullOrWhiteSpace($path)) { return $false }
   $p = $path.TrimEnd('\', '/')
-  return (Test-Path -LiteralPath (Join-Path $p 'resources\app.asar')) -or (Test-Path -LiteralPath (Join-Path $p 'resources\app\package.json'))
+  # 0.4.111：显式传入不存在的盘符时 Join-Path 会抛 DriveNotFoundException，
+  # 这里统一当作「无效客户端根」返回 $false，交由上层 Die 给出清晰提示。
+  try {
+    return (Test-Path -LiteralPath (Join-Path $p 'resources\app.asar')) -or (Test-Path -LiteralPath (Join-Path $p 'resources\app\package.json'))
+  } catch { return $false }
 }
 
 function Get-InstalledAppLocation([string]$namePattern) {
@@ -907,6 +914,27 @@ function Resolve-DshAppRoot([string]$explicit) {
     if ($c -and (Test-AppRootDir $c)) { return $c.TrimEnd('\', '/') }
   }
   return $null
+}
+
+# 0.4.111：显式 -AppRoot / $env:DSH_APP_ROOT 的防误回落判定（保持 Resolve-DshAppRoot 签名与返回不变）。
+# 返回 ordered dict：explicit（显式值）、resolved（自动解析结果）、explicitValid、
+# explicitFallback（显式值无效或与解析结果不一致，意味着发生了回落）、implicit（无显式值且自动定位命中）。
+function Resolve-DshAppRootPolicy([string]$explicit) {
+  $explicitValue = $explicit
+  if ([string]::IsNullOrWhiteSpace($explicitValue) -and $env:DSH_APP_ROOT) { $explicitValue = $env:DSH_APP_ROOT }
+  $explicitIsValid = [bool]($explicitValue -and (Test-AppRootDir $explicitValue))
+  $resolved = Resolve-DshAppRoot $explicit
+  $explicitNorm = if ($explicitValue) { $explicitValue.TrimEnd('\', '/') } else { '' }
+  $resolvedNorm = if ($resolved) { $resolved.TrimEnd('\', '/') } else { '' }
+  $hasExplicit = -not [string]::IsNullOrWhiteSpace($explicitValue)
+  $differs = [bool]($hasExplicit -and (-not $explicitIsValid -or $resolvedNorm -ne $explicitNorm))
+  return [ordered]@{
+    explicit         = $explicitNorm
+    resolved         = $resolvedNorm
+    explicitValid    = $explicitIsValid
+    explicitFallback = $differs
+    implicit         = [bool](-not $hasExplicit -and $resolvedNorm)
+  }
 }
 
 # ---------- 同步内容勾选（config-sync-scope.json）----------
@@ -2251,6 +2279,23 @@ function Get-MissingTokens([string]$text) {
   $set = @{}
   foreach ($x in $m) { $set[$x.Value] = $true }
   return @($set.Keys)
+}
+
+# 0.4.111：从 apply.ps1 提升到公共库，供 restore 写后校验与 apply 落地校验共用。
+# 判断「仓库文本含 {{APP_ROOT}} 等占位符、落地文本已展开为本机路径」是否属于设计内差异：
+# 两边统一经 Expand-TokenText → ConvertTo-TokenText 归一到占位符空间（并统一 LF）再比；
+# 非文本、过大或仓库端不含占位符时返回 $false。
+function Test-SyncTokenNormalizedEqual([string]$repoFile, [string]$localFile, $roots) {
+  try {
+    if ((Get-Item -LiteralPath $repoFile -Force).Length -gt 10485760) { return $false }
+    if ((Get-Item -LiteralPath $localFile -Force).Length -gt 10485760) { return $false }
+    $repoRaw = [IO.File]::ReadAllText($repoFile)
+    if ($repoRaw -notmatch '\{\{(APP_ROOT|DSH_HOME|WORKSPACE_HOME|ROOT:[A-Za-z0-9_.\-]+)\}\}') { return $false }
+    $localRaw = [IO.File]::ReadAllText($localFile)
+    $repoNorm = (ConvertTo-TokenText (Expand-TokenText $repoRaw $roots) $roots) -replace "`r`n", "`n"
+    $localNorm = (ConvertTo-TokenText $localRaw $roots) -replace "`r`n", "`n"
+    return ($repoNorm -eq $localNorm)
+  } catch { return $false }
 }
 
 function Write-PendingPaths([string]$DshHome, $items) {

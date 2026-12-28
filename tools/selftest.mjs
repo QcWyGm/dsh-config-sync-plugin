@@ -1072,7 +1072,7 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
   check('0.4.109 三份 ps1 所有 $strictUtf8 构造一律严格 UTF-8（$false, $true）',
     strictUtf8Owners.every(([, s]) => s.includes('System.Text.UTF8Encoding -ArgumentList $false, $true')
       && !s.includes('System.Text.UTF8Encoding -ArgumentList $false, $false'))
-    && (captureSrc.match(/System\.Text\.UTF8Encoding -ArgumentList \$false, \$true/g) || []).length === 9
+    && (captureSrc.match(/System\.Text\.UTF8Encoding -ArgumentList \$false, \$true/g) || []).length >= 9
     && (commonSrc.match(/System\.Text\.UTF8Encoding -ArgumentList \$false, \$true/g) || []).length === 2
     && (bundleSrc.match(/System\.Text\.UTF8Encoding -ArgumentList \$false, \$true/g) || []).length === 1,
     'capture.ps1 / dsh-sync-common.ps1 / dsh-bundle.ps1')
@@ -1138,6 +1138,49 @@ if (prevScope === null) { try { unlinkSync(scopeFile) } catch { } } else writeFi
     && applySrc.includes("WriteAllText((Join-Path $DshHome 'defender-recheck.json')")
     && applySrc.includes('lastConfirmedAt')
     && applySrc.includes('recheckCommand'), 'apply.ps1')
+  // --- 0.4.111：0.4.110 隔离功能审查报告 P0–P3 修复 ---
+  const syncSrc111 = readFileSync(join(hereSelf2(), '..', 'runtime', 'sync.ps1'), 'utf8')
+  const restoreSrc111 = readFileSync(join(hereSelf2(), '..', 'runtime', 'restore.ps1'), 'utf8')
+  check('0.4.111 P0-1 显式 AppRoot 无效默认终止，回落需 -AllowAppRootFallback',
+    commonSrc.includes('function Resolve-DshAppRootPolicy')
+    && syncSrc111.includes('[switch]$AllowAppRootFallback')
+    && restoreSrc111.includes('[switch]$AllowAppRootFallback')
+    && syncSrc111.includes('显式指定的 AppRoot 无效，为避免误改生产机客户端根已终止')
+    && syncSrc111.includes('if (-not $AllowAppRootFallback)')
+    && syncSrc111.includes('if ($appRootPolicy.explicitFallback)')
+    && restoreSrc111.includes('if ($appRootPolicy.explicitFallback -and -not $AllowAppRootFallback)')
+    && /function Test-AppRootDir[\s\S]{0,400}catch \{ return \$false \}/.test(commonSrc),
+    'dsh-sync-common.ps1 / sync.ps1 / restore.ps1')
+  check('0.4.111 P1-1/P1-2 -FromCommit 临时快照导出、写后校验 ArrayList 与 token 归一、退出码 3',
+    restoreSrc111.includes('function Export-GitBlobToPath')
+    && restoreSrc111.includes("dsh-restore-commit-' + [guid]::NewGuid().ToString('N')")
+    && restoreSrc111.includes('mismatch = (New-Object System.Collections.ArrayList)')
+    && restoreSrc111.includes('missing = (New-Object System.Collections.ArrayList)')
+    && restoreSrc111.includes('Test-SyncTokenNormalizedEqual $src $dst $vRoots')
+    && restoreSrc111.includes('仅写后校验发现')
+    && restoreSrc111.includes('exit 3')
+    && commonSrc.includes('function Test-SyncTokenNormalizedEqual'),
+    'restore.ps1 / dsh-sync-common.ps1')
+  check('0.4.111 P1-3/P2-1 capture Defender 降级与 .bundle-expand-* 残留治理',
+    captureSrc.includes('Test-BundleDefenderBlock $_')
+    && captureSrc.includes('$script:DefenderCaptureSkipped')
+    && captureSrc.includes('个文件因 Windows Defender 拦截未入库')
+    && captureSrc.includes("$blockedRels[$rel] = $true; return $false")
+    && commonSrc.includes("$seg -like '.bundle-expand-*'")
+    && commonSrc.includes("$seg -like '.dsh-sync-tmp-*'")
+    && bundleSrc.includes('function Remove-BundleExpandResiduals')
+    && bundleSrc.includes('function Add-BundleExpandResidual')
+    && bundleSrc.includes("'bundle-expand-residuals.json'"),
+    'capture.ps1 / dsh-sync-common.ps1 / dsh-bundle.ps1')
+  check('0.4.111 P2-3/P3-3/P3-4/P3-5 Defender 排除引导、URL 脱敏、.sh LF 与外改时点差',
+    applySrc.includes('function Get-DefenderExclusionPlan')
+    && applySrc.includes('Add-MpPreference -ExclusionPath')
+    && applySrc.includes('exclusionDirs')
+    && applySrc.includes('exclusionCommand')
+    && captureSrc.includes('function Remove-UrlUserInfoForRepo')
+    && captureSrc.includes("if ($extSh -eq '.sh')")
+    && applySrc.includes("externalModified"),
+    'apply.ps1 / capture.ps1')
   // --- 0.4.109 P2：dsh-runtimes 缺 1061 文件修复（槽级白名单 / secret 收敛 / 引导复核） ---
   check('0.4.109 P2 槽级白名单仅豁免 runtime 槽，通用 *.exe/*.dll/node_modules 规则保留',
     commonSrc.includes("$SyncRuntimeWhitelistSlot = 'dsh-runtimes'")
