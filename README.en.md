@@ -40,7 +40,7 @@
 
 **Current version: 0.5.01 (Stable)** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
-> ⚠️ 0.4.105 is a **test release (Beta)**; validate in a test environment before production use.
+> ✅ 0.5.01 is a **stable release**; promoted from the 0.4.107–0.4.111 test rounds.
 
 ![panel](docs/panel-1.png)
 
