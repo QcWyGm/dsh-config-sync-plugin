@@ -7,5 +7,9 @@
   "notesEn": "0.5.01 stable release: promotes all fixes from the 0.4.107–0.4.111 test rounds — binary fidelity (strict UTF-8 probes, CopyTrackedTokens dead-store fix, codecVersion=0.4.109-binary-faithful; 5171/5171 runtime files byte-identical, node v24.22.3 / Python 3.12.14 executable); runtime capture completion (dsh-runtimes slot whitelist with ** subtree pruning and Deny table, bundle.hardMB 94, primary-runtime bootstrap check); landing verification (BundleApplyLanded, separate defenderMissing/defenderIssues, 8s deferred post-delete recheck, minimal Defender exclusion directory list with ready-to-copy command); AppRoot guard (invalid explicit value stops by default, -AllowAppRootFallback required); restore -FromCommit temporary snapshot and write-verify ArrayList + token normalization (exit 3 for verify-only differences); capture Defender degradation and .bundle-expand-* residual ledger/cleanup/traversal exclusion; remoteUrl userinfo redaction, .sh LF normalization in repo copies, and externalModified timing-drift reporting. Full selftest/clientcheck/BOM/Parser checks pass.",
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 793637,
-  "sha256": "2789c92c033ee8b3129f5f61fe25f05f38f05f55889bdc00a895abb40f7d1727"
+  "sha256": "2789c92c033ee8b3129f5f61fe25f05f38f05f55889bdc00a895abb40f7d1727",
+  "npmVersion": "0.5.1",
+  "npmSha256": "f3ee8771f47b4e3da67f09e944176840c0dbef11128243e202181355b4a35a44",
+  "npmBytes": 794914,
+  "npmShasum": "987e2e35aa6c7413f9d8e0aa9b6e2502d6b0ff1d"
 }
