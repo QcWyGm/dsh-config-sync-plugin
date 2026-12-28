@@ -1,5 +1,10 @@
 # dsh-config-sync-plugin
 
+### 0.5.01 Stable release (promotes 0.4.107–0.4.111 test fixes)
+
+- Consolidates all fixes from five isolated test/audit rounds: binary fidelity (5171/5171 runtime files byte-identical), runtime capture completion, landing verification and Defender post-delete recheck, AppRoot guard, restore crash fixes, capture Defender degradation, .bundle-expand-* residual governance, remoteUrl redaction, .sh LF normalization, and timing-drift reporting.
+- Published as a stable release (`prerelease: false`); see the 0.4.111 / 0.4.110 / 0.4.109 / 0.4.108 / 0.4.107 sections below for details.
+
 ### 0.4.111 Isolated functional audit fixes (AppRoot guard / restore / capture / residuals)
 
 - **P0-1 AppRoot guard**: invalid explicit `-AppRoot` / `$env:DSH_APP_ROOT` stops by default; `-AllowAppRootFallback` is required to accept auto-location. `Test-AppRootDir` returns `$false` for missing drives.
@@ -8,7 +13,7 @@
 - **P2-1/P2-3 residuals and exclusion guidance**: `.bundle-expand-*` cleanup failures write `bundle-expand-residuals.json` and a notice; startup cleans historical residuals and workspace traversal excludes them; pull end prints a minimal Defender exclusion directory set and a suggested `Add-MpPreference -ExclusionPath` command (never executes it).
 - **P3-3/P3-4/P3-5**: `remoteUrl` userinfo redacted before repo write; `.sh` repo copies normalized to LF; externally modified files during verification reported as `externalModified`. Installed `version.json` aligns with `package.json` at 0.4.111.
 
-### 0.4.110 0.4.109 retest fixes (landing recheck / runtime subtree whitelist / deferred recheck)
+### 0.4.110 Retest fixes for 0.4.109 (landing recheck / runtime subtree whitelist / deferred recheck)
 
 - **P0 landing recheck loop variable**: `apply.ps1` section 6.5 replaces `$_` with `$sk` (empty `$_.Rel` previously dropped every Defender path); adds `Resolve-BundleApplySkipFile` to normalize `TargetFile` / `Target + Rel` and asserts non-empty paths before counting.
 - **P1 separate Defender missing count**: `pull-landing-check.json` adds top-level `defenderIssues` and `verify.defenderMissing`; `checked` / `skipped` are corrected from the same recheck, so real content/structure `issues` and `verify.missing` are no longer polluted by Defender blocks.
@@ -33,7 +38,7 @@
 
 [中文](README.md) | English
 
-**Current version: 0.4.105 (Test release / Beta)** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
+**Current version: 0.5.01 (Stable)** · Package name `dsh-config-sync-plugin` (the npm package `dsh-config-sync` is a different, unrelated project)
 
 > ⚠️ 0.4.105 is a **test release (Beta)**; validate in a test environment before production use.
 

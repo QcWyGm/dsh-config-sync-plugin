@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.4.111（测试版 / Beta）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.5.01（正式版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.4.111 为**测试版本**（Beta），建议在测试环境验证后再用于生产配置。
+> ✅ 0.5.01 为**正式版本**（Stable），由 0.4.107–0.4.111 测试轮次转正。
 
 ![panel](docs/panel-1.png)
 
@@ -440,6 +440,11 @@ https://raw.githubusercontent.com/QcWyGm/dsh-config-sync-plugin/main/market-inde
 ```
 
 ## 更新说明
+
+### 0.5.01 正式版（0.4.107–0.4.111 测试轮次修复转正）
+
+- 汇总 0.4.107–0.4.111 五轮隔离测试/审查的全部修复：二进制字节保真（运行时 5171/5171 一致）、运行时采集补全、落地核对与 Defender 事后删除复核、AppRoot 防误回落、`restore` 两处必崩根治、`capture` Defender 降级、`.bundle-expand-*` 残留治理、`remoteUrl` 脱敏、`.sh` LF 规范化与时点差提示。
+- 发版为正式版（`prerelease: false`），详见下方 0.4.111 / 0.4.110 / 0.4.109 / 0.4.108 / 0.4.107 各节。
 
 ### 0.4.111 隔离功能审查缺陷全量修复（AppRoot 防护 / restore / capture / 残留治理）
 
