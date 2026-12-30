@@ -3446,8 +3446,30 @@ function Resolve-DataRoot([string]$DshHome, [string]$AppRoot, [string]$ParamWork
   $cands = New-Object System.Collections.ArrayList
   if ($panelRoot) { [void]$cands.Add([pscustomobject]@{ P = $panelRoot; S = 'panel' }) }
   if ($ParamWorkspaceHome) { [void]$cands.Add([pscustomobject]@{ P = $ParamWorkspaceHome; S = 'param' }) }
+  # roots.json 的 workspaceHome 在老版本里默认是 DSH 自带的「文档\deepseek-harness」，工作区搬走之后
+  # 它就变成了陈旧值。只在本机真的有工作区落在它下面时才当成用户选择，否则让位给 detected/派生默认，
+  # 免得把数据根重新指回一个已经不再放工作区的老目录。
   if ($roots.workspaceHome -and ([string]$roots.workspaceHome -ne $ParamWorkspaceHome)) {
-    [void]$cands.Add([pscustomobject]@{ P = [string]$roots.workspaceHome; S = 'roots' })
+    $rwh = ([string]$roots.workspaceHome).TrimEnd('\', '/')
+    $holdsWs = $false
+    try {
+      $rp = Get-WorkspaceRegistryFilePath $DshHome
+      if (Test-Path -LiteralPath $rp) {
+        $rreg = Read-WorkspaceRegistryFile $rp
+        $rmap = Get-WorkspacePathMap $rreg
+        foreach ($k in @($rmap.Keys)) {
+          $v = [string]$rmap[$k]
+          if (-not $v) { continue }
+          # 默认工作区天然住在「文档\deepseek-harness」下，不能拿它证明这个老目录还在放工作区
+          if ((Split-Path -Leaf ($v.TrimEnd('\', '/'))) -ieq 'default-workspace') { continue }
+          $vf = $v.Replace('\', '/').TrimEnd('/'); $rf = $rwh.Replace('\', '/')
+          if (($vf -ieq $rf) -or $vf.StartsWith($rf + '/', [System.StringComparison]::OrdinalIgnoreCase)) { $holdsWs = $true; break }
+        }
+      }
+    } catch { }
+    if ($holdsWs -or -not (Test-Path -LiteralPath (Get-WorkspaceRegistryFilePath $DshHome))) {
+      [void]$cands.Add([pscustomobject]@{ P = $rwh; S = 'roots' })
+    }
   }
   $mode = Get-WorkspaceParentMode $DshHome
   if ($mode.Path -and [int]$mode.Count -ge 2) {

@@ -2,9 +2,9 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.5.03-test.1（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.5.03-test.2（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.5.03-test.1 是**测试版本**（Beta）：在 GitHub Release 预发布（tag `v0.5.03-test.1`），同时发到 npm 的 `test` 标签（`npm i dsh-config-sync-plugin@test`，npm 会把版本号规范化成 `0.5.3-test.1`），**不进插件市场**（`latest` 仍指向 0.5.1）。本版修 0.5.02 在 DSH 4.x（登记表 v3）下的同步缺陷：会话目录名按目标机路径重编码、同路径去重与落地自检真正读到 v3 路径、数据根不再被单工作区父目录带偏、全新机器按客户端版本建 v3 登记表、迁移时旧目录先让位再建链接。
+> ⚠️ 0.5.03-test.2 是**测试版本**（Beta）：在 GitHub Release 预发布（tag `v0.5.03-test.2`），同时发到 npm 的 `test` 标签（`npm i dsh-config-sync-plugin@test`，npm 会把版本号规范化成 `0.5.3-test.2`），**不进插件市场**（`latest` 仍指向 0.5.1）。本版修 0.5.02 在 DSH 4.x（登记表 v3）下的同步缺陷：会话目录名按目标机路径重编码、同路径去重与落地自检真正读到 v3 路径、数据根不再被单工作区父目录带偏、全新机器按客户端版本建 v3 登记表、迁移时旧目录先让位再建链接。
 
 ![panel](docs/panel-1.png)
 

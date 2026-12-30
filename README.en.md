@@ -1,8 +1,8 @@
 # dsh-config-sync-plugin
 
-**Current version: 0.5.03-test.1 (Beta)** · GitHub prerelease tag `v0.5.03-test.1` plus npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`, npm normalizes the version to `0.5.3-test.1`); not listed in the plugin market (`latest` stays 0.5.1).
+**Current version: 0.5.03-test.2 (Beta)** · GitHub prerelease tag `v0.5.03-test.2` plus npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`, npm normalizes the version to `0.5.3-test.2`); not listed in the plugin market (`latest` stays 0.5.1).
 
-### 0.5.03-test.1 Beta (registry v3 fixes: session folder naming, same-path dedupe, data-root order, fresh-machine schema, migration junction)
+### 0.5.03-test.2 Beta (registry v3 fixes: session folder naming, same-path dedupe, data-root order, fresh-machine schema, migration junction)
 
 **The failure it fixes**: an in-place DSH upgrade replaces the whole install folder, wiping any workspace stored inside it together with its sessions. 0.5.01 and earlier could not even see those paths on a v3 registry, and did not flag "data lives inside the install folder" at all.
 
