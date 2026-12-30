@@ -3631,6 +3631,9 @@ window.__ModuleLoader__.load({
         failed: M('失败', 'Failed'),
         skipped: M('跳过', 'Skipped'),
         landing: M('落地检查', 'Landing check'),
+        'in-app-root': M('在安装目录里（升级会清空）', 'Inside install dir (wiped on upgrade)'),
+        'outside-roots': M('不在数据根下', 'Outside data root'),
+        'workspace-unavailable': M('工作区落点不可用', 'Workspace path unavailable'),
       }[k] || k)
       const rows = (notices.items || []).map((it, i) => h('div', {
         key: `notice-${i}`,
@@ -3651,6 +3654,10 @@ window.__ModuleLoader__.load({
         // 0.4.27：landing（落地自检）也要进括注，否则标题只显示「上次同步有 1 项没处理完」，
         // 读者不知道是哪一类，明细里的「[落地检查]」标签显得凭空出现。
         if (notices.byKind.landing) parts.push(M(`${notices.byKind.landing} 项落地自检未通过`, `${notices.byKind.landing} landing check(s) failed`))
+        // 0.5.03：存储类提示（安装目录内/不在数据根/落点不可用）也要进括注
+        if (notices.byKind['in-app-root']) parts.push(M(`${notices.byKind['in-app-root']} 项在安装目录内`, `${notices.byKind['in-app-root']} inside install dir`))
+        if (notices.byKind['outside-roots']) parts.push(M(`${notices.byKind['outside-roots']} 项不在数据根下`, `${notices.byKind['outside-roots']} outside data root`))
+        if (notices.byKind['workspace-unavailable']) parts.push(M(`${notices.byKind['workspace-unavailable']} 项工作区落点不可用`, `${notices.byKind['workspace-unavailable']} unavailable workspace path(s)`))
       }
       return h('div', {
         style: {

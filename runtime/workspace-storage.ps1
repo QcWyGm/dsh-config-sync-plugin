@@ -49,7 +49,7 @@ try {
     $regPath = Get-WorkspaceRegistryFilePath $DshHome
     if (Test-Path -LiteralPath $regPath) {
       $reg = $null
-      try { $reg = Get-Content -LiteralPath $regPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $reg = $null }
+      try { $reg = Read-WorkspaceRegistryFile $regPath } catch { $reg = $null }
       if ($reg) {
         if ($reg.global) { $defaultId = [string]$reg.global.defaultWorkspaceId }
         $map = Get-WorkspacePathMap $reg
@@ -81,11 +81,14 @@ try {
               foreach ($f in @(Get-TreeFiles -Root $p -Quiet -SkipReparse)) { $files++; $bytes += [long]$f.Length }
             } catch { }
           }
+          $slotName = Get-WorkspaceSlotName $reg ([string]$k)
           $rows += [pscustomobject]@{
             id = [string]$k; title = $title; path = $p; tag = $tag; exists = $exists
             inAppRoot = $inApp; inDataRoot = $inRoot; files = $files; sizeBytes = $bytes
             isDefault = ([string]$k -eq $defaultId)
-            target = $(if ($rootPath) { Join-Path $rootPath (Split-Path -Leaf ($p.TrimEnd('\', '/'))) } else { '' })
+            slot = $slotName
+            # 预览落点必须与 migrate 实际用的 slot 一致（早前这里用路径末段，预览≠实际）
+            target = $(if ($rootPath) { Join-Path $rootPath $slotName } else { '' })
           }
         }
       }
@@ -136,9 +139,8 @@ try {
       $regPath = Get-WorkspaceRegistryFilePath $DshHome
       if (Test-Path -LiteralPath $regPath) {
         try {
-          $reg = Get-Content -LiteralPath $regPath -Raw -Encoding UTF8 | ConvertFrom-Json
-          $wp = $reg.tables.workspaces.PSObject.Properties[$id]
-          if ($wp -and $wp.Value.title) { $slot = [string]$wp.Value.title }
+          $reg = Read-WorkspaceRegistryFile $regPath
+          $slot = Get-WorkspaceSlotName $reg $id
         } catch { }
       }
       if (-not $slot) { $slot = [string]$id }

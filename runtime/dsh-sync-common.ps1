@@ -59,8 +59,10 @@ function Save-SyncNotices {
     $p = Get-SyncNoticesPath $script:SyncNoticeHome
     $dir = Split-Path -Parent $p
     if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    # 0.5.03：新增 kind 必须同步加进这里，否则面板分项统计里永远看不到
+    # （in-app-root / outside-roots / workspace-unavailable 是 0.5.02 新加的）
     $byKind = [ordered]@{}
-    foreach ($k in @('too-large', 'history', 'skipped', 'failed', 'plugin-missing', 'context-state', 'landing', 'pruned')) {
+    foreach ($k in @('too-large', 'history', 'skipped', 'failed', 'plugin-missing', 'context-state', 'landing', 'pruned', 'in-app-root', 'outside-roots', 'workspace-unavailable')) {
       $byKind[$k] = @($script:SyncNoticeItems | Where-Object { $_.kind -eq $k }).Count
     }
     $obj = [ordered]@{
@@ -388,10 +390,15 @@ function Copy-FileSafe([string]$src, [string]$dst, [switch]$BackupRole) {
       return
     }
     # 备份角色或 bundle 脚本未加载：只告警 + notice，不写 BundleApplySkipped 门禁项
-    $msg = 'Windows Defender 拦截单个文件，已跳过并继续：' + $rel + '（' + $why + '）'
+    # 0.5.03：措辞要跟真实原因走。原先这里（以及 bundle 的 Add-BundleApplySkip）一律写
+    # 「Windows Defender 拦截」，但能走到这里的原因也可能是目标被别的进程占用、路径被文件占住等，
+    # 用户按提示去加排除项是白费功夫。只在判据确实认为像 Defender 时才这么说。
+    $looksDefender = $blocked
+    $head = if ($looksDefender) { '疑似 Windows Defender 拦截单个文件' } else { '单个文件写入失败' }
+    $msg = $head + '，已跳过并继续：' + $rel + '（' + $why + '）'
     if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn $msg } else { Write-Host ('  [!]  ' + $msg) -ForegroundColor Yellow }
     if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
-      Add-SyncNotice -Kind 'skipped' -Path $rel -Reason ('Windows Defender 拦截，文件未落地：' + $why)
+      Add-SyncNotice -Kind 'skipped' -Path $rel -Reason ($head + '，文件未落地：' + $why)
     }
     return
   }
@@ -3203,6 +3210,46 @@ function Invoke-GiteeCleanupOldRepos {
 
 function Get-WorkspaceRegistryFilePath([string]$DshHome) { return (Join-Path $DshHome 'storages/workspace.json') }
 
+# 读登记表文本：默认 ConvertFrom-Json 会把 ISO 时间串转成 [datetime]，
+# 再 [string] 化就变成 "12/20/2026 10:00:00"（本地化、非 ISO），仓库里这份再被对端读走，
+# 跨区域设置的机器解析会漂或直接失败。PS 7.5+ 的 -DateKind String 可以原样保留时间字符串，
+# 低版本退回默认行为（保持旧输出，不引入新的失败路径）。
+function Read-WorkspaceRegistryText([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return $null }
+  return (Get-Content -LiteralPath $Path -Raw -Encoding UTF8)
+}
+
+function ConvertFrom-JsonKeepDates([string]$Text) {
+  if (-not $Text) { return $null }
+  try { return ($Text | ConvertFrom-Json -DateKind String) } catch { return ($Text | ConvertFrom-Json) }
+}
+
+function Read-WorkspaceRegistryFile([string]$Path) {
+  $t = Read-WorkspaceRegistryText $Path
+  if (-not $t) { return $null }
+  return (ConvertFrom-JsonKeepDates $t)
+}
+
+# 客户端登记表结构：DSH 4.x 起 workspace.json 是 v3（路径在 tables.environments），3.x 及更早是 v2。
+# 全新机器（本机还没有 workspace.json）时用它决定「该建 v2 还是 v3」，不要一律写 v2 再赌客户端会迁移。
+# 判据顺序：<AppRoot>\version 里的产品版本号 → resources\app.asar 存在（打包版 4.x 形态）→ 保守取 2。
+function Get-DshClientRegistrySchema([string]$AppRoot) {
+  if (-not $AppRoot) { return 2 }
+  $verFile = Join-Path $AppRoot 'version'
+  if (Test-Path -LiteralPath $verFile) {
+    try {
+      $raw = (Get-Content -LiteralPath $verFile -Raw -ErrorAction Stop).Trim()
+      if ($raw -match '^(?<maj>\d+)\.') {
+        $maj = [int]$Matches['maj']
+        if ($maj -ge 4) { return 3 }
+        if ($maj -ge 1) { return 2 }
+      }
+    } catch { }
+  }
+  if (Test-Path -LiteralPath (Join-Path $AppRoot 'resources\app.asar')) { return 3 }
+  return 2
+}
+
 # 返回 { Ok, Broken, Path, Schema(0 无文件/2/3), UnitVersion, HasPath, HasEnvironments, EnvCount, Gaps }
 function Get-WorkspaceStorageProfile([string]$DshHome) {
   $res = [ordered]@{
@@ -3281,6 +3328,21 @@ function Get-WorkspacePathMap($reg) {
   return $map
 }
 
+# 工作区在数据根下的子目录名（slot）。迁移与体检必须用同一套规则，
+# 否则面板预览的落点（用路径末段）和实际迁移的落点（用 title/id）会不一致。
+function Get-WorkspaceSlotName($reg, [string]$wsId) {
+  $slot = ''
+  if ($reg -and $reg.tables -and $reg.tables.workspaces) {
+    $wp = $reg.tables.workspaces.PSObject.Properties[[string]$wsId]
+    if ($wp -and $wp.Value.title) { $slot = [string]$wp.Value.title }
+    if (-not $slot -and $wp -and $wp.Value.name) { $slot = [string]$wp.Value.name }
+  }
+  if (-not $slot) { $slot = [string]$wsId }
+  $slot = ($slot -replace '[\\/:*?<>|]', '_').Trim().TrimEnd('.')
+  if (-not $slot) { $slot = [string]$wsId }
+  return $slot
+}
+
 function New-DeterministicGuid([string]$seed) {
   $md5 = [Security.Cryptography.MD5]::Create()
   try { $b = $md5.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$seed)) } finally { $md5.Dispose() }
@@ -3335,9 +3397,10 @@ function Test-DataRootPath([string]$Path, [string]$AppRoot, [string]$DshHome) {
 # 本机已有工作区路径的父目录众数（默认工作区不参与，避免把数据根定到 Documents）
 function Get-WorkspaceParentMode([string]$DshHome) {
   $p = Get-WorkspaceRegistryFilePath $DshHome
-  if (-not (Test-Path -LiteralPath $p)) { return '' }
+  if (-not (Test-Path -LiteralPath $p)) { return [pscustomobject]@{ Path = ''; Count = 0 } }
   $reg = $null
-  try { $reg = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return '' }
+  try { $reg = Read-WorkspaceRegistryFile $p } catch { return [pscustomobject]@{ Path = ''; Count = 0 } }
+  if (-not $reg) { return [pscustomobject]@{ Path = ''; Count = 0 } }
   $map = Get-WorkspacePathMap $reg
   $counts = @{}
   foreach ($k in @($map.Keys)) {
@@ -3351,14 +3414,26 @@ function Get-WorkspaceParentMode([string]$DshHome) {
     if (-not $counts.ContainsKey($parent)) { $counts[$parent] = 0 }
     $counts[$parent] = [int]$counts[$parent] + 1
   }
-  $best = ''; $bestN = 0
-  foreach ($k in @($counts.Keys)) { if ([int]$counts[$k] -gt $bestN) { $best = [string]$k; $bestN = [int]$counts[$k] } }
-  return $best
+  $best = ''; $bestN = 0; $tied = $false
+  foreach ($k in @($counts.Keys)) {
+    $n = [int]$counts[$k]
+    if ($n -gt $bestN) { $best = [string]$k; $bestN = $n; $tied = $false }
+    elseif ($n -eq $bestN -and $best) { $tied = $true }
+  }
+  # 0.5.03：平局不算数。原先平局时按哈希顺序任取一个，本机工作区分散在 2~3 个父目录
+  # 就会把数据根定到其中**某一个工作区的父目录**（如 G:\WS\proj），于是
+  # {{WORKSPACE_HOME}}/proj/app 再拼一次 slot 变成 …\proj\proj\app（多套一层）。
+  if ($tied) { return [pscustomobject]@{ Path = ''; Count = 0 } }
+  return [pscustomobject]@{ Path = $best; Count = $bestN }
 }
 
-# 数据根解析：① 面板 dataRoot ② 本机工作区父目录众数 ③ roots.json workspaceHome ④ parent(APP_ROOT)\DSH-Workspaces ⑤ %LOCALAPPDATA%
+# 数据根解析：① 面板 dataRoot ② 显式 -WorkspaceHome ③ roots.json workspaceHome
+#            ④ 本机工作区父目录众数（要求唯一且 ≥2 个工作区一致） ⑤ parent(APP_ROOT)\DSH-Workspaces ⑥ %LOCALAPPDATA%
+# 语义要点：
+#  - detected 只用来「在没有人为指定时兜底」，绝不能盖掉面板/显式参数（否则会把用户的选择冲掉）；
+#  - 只有 1 个工作区时它的「父目录众数」恒等于它自己的父目录，等于没信息量，所以要求 Count ≥ 2。
 function Resolve-DataRoot([string]$DshHome, [string]$AppRoot, [string]$ParamWorkspaceHome = '') {
-  $out = [ordered]@{ Path = ''; Source = ''; Rejected = @() }
+  $out = [ordered]@{ Path = ''; Source = ''; Rejected = @(); PanelRejected = $false }
   $panelRoot = ''
   $f = Get-SyncRootsPath $DshHome
   if (Test-Path -LiteralPath $f) {
@@ -3370,27 +3445,36 @@ function Resolve-DataRoot([string]$DshHome, [string]$AppRoot, [string]$ParamWork
   $roots = Get-SyncRoots $DshHome $AppRoot $ParamWorkspaceHome
   $cands = New-Object System.Collections.ArrayList
   if ($panelRoot) { [void]$cands.Add([pscustomobject]@{ P = $panelRoot; S = 'panel' }) }
+  if ($ParamWorkspaceHome) { [void]$cands.Add([pscustomobject]@{ P = $ParamWorkspaceHome; S = 'param' }) }
+  if ($roots.workspaceHome -and ([string]$roots.workspaceHome -ne $ParamWorkspaceHome)) {
+    [void]$cands.Add([pscustomobject]@{ P = [string]$roots.workspaceHome; S = 'roots' })
+  }
   $mode = Get-WorkspaceParentMode $DshHome
-  if ($mode) { [void]$cands.Add([pscustomobject]@{ P = $mode; S = 'detected' }) }
-  if ($roots.workspaceHome) { [void]$cands.Add([pscustomobject]@{ P = [string]$roots.workspaceHome; S = 'roots' }) }
+  if ($mode.Path -and [int]$mode.Count -ge 2) {
+    [void]$cands.Add([pscustomobject]@{ P = [string]$mode.Path; S = 'detected' })
+  }
   if ($AppRoot) {
     $parent = Split-Path -Parent ($AppRoot.TrimEnd('\', '/'))
     if ($parent) { [void]$cands.Add([pscustomobject]@{ P = (Join-Path $parent 'DSH-Workspaces'); S = 'derived' }) }
   }
   if ($env:LOCALAPPDATA) { [void]$cands.Add([pscustomobject]@{ P = (Join-Path $env:LOCALAPPDATA 'DSH-Workspaces'); S = 'localappdata' }) }
-  if ($ParamWorkspaceHome) { [void]$cands.Add([pscustomobject]@{ P = $ParamWorkspaceHome; S = 'param' }) }
   foreach ($c in $cands) {
     $chk = Test-DataRootPath ([string]$c.P) $AppRoot $DshHome
     if ($chk.Ok) { $out.Path = ([string]$c.P).TrimEnd('\', '/'); $out.Source = [string]$c.S; break }
     $out.Rejected += ('{0}（{1}）：{2}' -f $c.P, $c.S, $chk.Reason)
+    if ([string]$c.S -eq 'panel') { $out.PanelRejected = $true }
   }
   return [pscustomobject]$out
 }
 
 # 把数据根写进 roots.json：dataRoot 与 workspaceHome 双键同值（老版本 pick() 丢未知键时靠 workspaceHome 兜住）
-function Save-DataRoot([string]$DshHome, [string]$DataRoot, [string]$Source = 'panel') {
+# 0.5.03：只有在「来源是面板/显式参数」或「原面板值已被判定非法」时才覆盖磁盘上的 dataRoot。
+# 之前 detected（众数猜测）也会被写回，等于用猜测结果把用户在面板里选的值冲掉。
+function Save-DataRoot([string]$DshHome, [string]$DataRoot, [string]$Source = 'panel', [switch]$Force) {
   $f = Get-SyncRootsPath $DshHome
   $j = [ordered]@{ version = 2; appRoot = ''; dshHome = $DshHome; workspaceHome = ''; dataRoot = ''; dataRootSource = ''; custom = [ordered]@{}; confirmed = @(); updatedAt = '' }
+  $priorDataRoot = ''
+  $priorSource = ''
   if (Test-Path -LiteralPath $f) {
     try {
       $e = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
@@ -3400,11 +3484,27 @@ function Save-DataRoot([string]$DshHome, [string]$DataRoot, [string]$Source = 'p
       if ($e.confirmed) { $j.confirmed = @($e.confirmed) }
       if ($null -ne $e.PSObject.Properties['migrateDefaultWorkspace']) { $j['migrateDefaultWorkspace'] = [bool]$e.migrateDefaultWorkspace }
       if ($null -ne $e.PSObject.Properties['compat']) { $j['compat'] = $e.compat }
+      if ($null -ne $e.PSObject.Properties['dataRoot']) { $priorDataRoot = [string]$e.dataRoot }
+      if ($null -ne $e.PSObject.Properties['dataRootSource']) { $priorSource = [string]$e.dataRootSource }
     } catch { }
   }
-  $j.workspaceHome = $DataRoot
-  $j.dataRoot = $DataRoot
-  $j.dataRootSource = $Source
+  $keepPrior = $false
+  if ($priorDataRoot -and -not $Force) {
+    $sameAsNew = ((($priorDataRoot.TrimEnd('\', '/')).ToLowerInvariant()) -eq (($DataRoot.TrimEnd('\', '/')).ToLowerInvariant()))
+    $newIsGuess = @('detected', 'derived', 'localappdata') -contains $Source
+    # 旧值是人为设置的（panel/param/roots），新值只是猜的 → 不覆盖
+    if ($newIsGuess -and -not $sameAsNew -and @('panel', 'param', 'roots') -contains $priorSource) { $keepPrior = $true }
+    if ($newIsGuess -and -not $sameAsNew -and -not $priorSource) { $keepPrior = $true }
+  }
+  if ($keepPrior) {
+    $j.dataRoot = $priorDataRoot
+    $j.workspaceHome = $priorDataRoot
+    $j.dataRootSource = $priorSource
+  } else {
+    $j.workspaceHome = $DataRoot
+    $j.dataRoot = $DataRoot
+    $j.dataRootSource = $Source
+  }
   $j.updatedAt = (Get-Date).ToString('s')
   Write-TextAtomic $f (($j | ConvertTo-Json -Depth 6) + "`n")
   return $f
@@ -3616,7 +3716,7 @@ function Move-WorkspaceToDataRoot([string]$DshHome, [string]$DataRoot, [string]$
   $profile = Get-WorkspaceStorageProfile $DshHome
   if ($profile.Broken) { $r.Reason = 'workspace.json 已损坏，先修复再迁移'; return [pscustomobject]$r }
   $reg = $null
-  try { $reg = Get-Content -LiteralPath $regPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $r.Reason = ('读登记表失败：' + $_.Exception.Message); return [pscustomobject]$r }
+  try { $reg = Read-WorkspaceRegistryFile $regPath } catch { $r.Reason = ('读登记表失败：' + $_.Exception.Message); return [pscustomobject]$r }
   $src = Get-WorkspacePathFromRegistry $reg $WsId
   $r.From = $src
   if (-not $src) { $r.Reason = '登记表里读不到这个工作区的路径'; return [pscustomobject]$r }
@@ -3664,8 +3764,29 @@ function Move-WorkspaceToDataRoot([string]$DshHome, [string]$DataRoot, [string]$
   $newReg['tables'] = $tables
   Write-TextAtomic $regPath (((($newReg | ConvertTo-Json -Depth 20) -replace "`r`n", "`n")) + "`n")
   if ($srcExists -and $KeepLink) {
-    $lk = Ensure-DirectoryJunction $src $dst
-    $r.Link = $(if ($lk.Ok) { [string]$lk.Action } else { 'failed: ' + [string]$lk.Reason })
+    # 0.5.03：旧位置现在是「真实非空目录」，直接建 junction 必然被拒（Ensure-DirectoryJunction 明令
+    # 「本机是非空真实目录，绝不覆盖」）→ 旧目录残留、两边同时被写、数据分叉。
+    # 正确顺序：复制已校验通过 → 把旧目录改名让位（保留为 *.moved-<ts>，不删）→ 在原位置建 junction。
+    $state = Get-DirectoryLinkState $src
+    if ($state -eq 'realdir') {
+      $aside = $src.TrimEnd('\', '/') + '.moved-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+      $renamed = $false
+      try { Move-Item -LiteralPath $src -Destination $aside -Force -ErrorAction Stop; $renamed = $true }
+      catch { $r.Link = 'failed: 旧目录无法改名让位（' + $_.Exception.Message + '）'; }
+      if ($renamed) {
+        $lk = Ensure-DirectoryJunction $src $dst
+        if ($lk.Ok) {
+          $r.Link = ('moved-aside:' + $aside)
+        } else {
+          # 建链接失败 → 把旧目录搬回原位，保持可继续用（登记表已指向新位置，数据在新位置也在）
+          try { Move-Item -LiteralPath $aside -Destination $src -Force -ErrorAction Stop } catch { }
+          $r.Link = 'failed: ' + [string]$lk.Reason
+        }
+      }
+    } else {
+      $lk = Ensure-DirectoryJunction $src $dst
+      $r.Link = $(if ($lk.Ok) { [string]$lk.Action } else { 'failed: ' + [string]$lk.Reason })
+    }
   }
   $r.Ok = $true
   return [pscustomobject]$r

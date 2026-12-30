@@ -186,7 +186,7 @@ if ($dataRootInfo.Path) {
     catch { Warn ('数据根目录不存在且建立失败：{0}（{1}）' -f $WorkspaceHome, $_.Exception.Message) }
   }
   if ($dataRootInfo.Source -ne 'panel') {
-    try { [void](Save-DataRoot $DshHome $WorkspaceHome $dataRootInfo.Source) } catch { Warn ('写 roots.json 失败：' + $_.Exception.Message) }
+    try { [void](Save-DataRoot $DshHome $WorkspaceHome $dataRootInfo.Source -Force:$([bool]$dataRootInfo.PanelRejected)) } catch { Warn ('写 roots.json 失败：' + $_.Exception.Message) }
   }
 } else {
   Warn ('解析数据根失败（{0}），沿用 -WorkspaceHome={1}' -f (@($dataRootInfo.Rejected) -join '；'), $WorkspaceHome)
@@ -238,7 +238,7 @@ function Sync-WorkspaceCapture {
     Warn ('本机没有 {0}，跳过工作区枚举（仓库里已有的 workspace/ 保持不动）' -f $registrySrc)
     return
   }
-  $reg = Get-Content -LiteralPath $registrySrc -Raw -Encoding UTF8 | ConvertFrom-Json
+  $reg = Read-WorkspaceRegistryFile $registrySrc
   $table = $reg.tables.workspaces
   # 0.5.02：DSH 44.11.5 起 workspace.json 是 v3——路径在 tables.environments[*].resources[dir].path，
   # workspaces[*].path 已经不存在。只读 path 会读到空串，把全部工作区撞成一条（历史事故）。
@@ -337,12 +337,15 @@ function Sync-WorkspaceCapture {
   $manifest['unit'] = [ordered]@{ name = 'dsh-workspace-sync'; version = 1 }
   $manifest['workspaces'] = @($wsList)
   # 会话 id 集合里不能留 ""：$null 过管道会被 [string] 化成空串，DSH 那边不是合法会话 id
+  # 0.5.03：空集合也要写成 []，不能 `$(if …)` 包一层（空数组会被展开成 $null，落成 "pinnedSessionIds": null）
+  $repoPinned = @()
+  if ($g) { $repoPinned = @($g.pinnedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
   $manifest['global'] = [ordered]@{
     initialized        = $true
     defaultWorkspaceId = $gDefault
     workspaceIds       = $allIds
     archivedSessionIds = $repoGlobalArchived
-    pinnedSessionIds   = $(if ($g) { @($g.pinnedSessionIds   | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) } else { @() })
+    pinnedSessionIds   = @($repoPinned)
   }
   $manifestText = (($manifest | ConvertTo-Json -Depth 12) -replace "`r`n", "`n") + "`n"
   $manifestPath = Join-Path $wsDir 'workspace-registry.json'
@@ -559,11 +562,17 @@ function Sync-ConversationCapture {
   $defaultWsEnc = ''       # 本机默认工作区的会话目录编码名（路径由 defaultWorkspaceId 反查）
   $defaultWsPath = ''
   if (Test-Path -LiteralPath $regSrc) {
-    $reg = Get-Content -LiteralPath $regSrc -Raw -Encoding UTF8 | ConvertFrom-Json
+    $reg = Read-WorkspaceRegistryFile $regSrc
+    # 0.5.03：v3 登记表没有 workspaces[*].path（路径在 tables.environments[*].resources[dir]），
+    # 这里必须走 Get-WorkspacePathMap，否则每个工作区都拿到空串 → 会话目录名映射全空，
+    # 仓库里会退化成「A 机路径编码」的目录名，B 机照搬后 DSH 认不出（工作台里会话消失）。
+    $wsPathMap = Get-WorkspacePathMap $reg
     if ($reg.tables.workspaces) {
       foreach ($prop in $reg.tables.workspaces.PSObject.Properties) {
-        $wsEncToId[(Get-SessionDirName ([string]$prop.Value.path))] = $prop.Name
-        $wsPathById[[string]$prop.Name] = [string]$prop.Value.path
+        $wsId = [string]$prop.Name
+        $wsPath = [string]$wsPathMap[$wsId]
+        $wsPathById[$wsId] = $wsPath
+        if ($wsPath) { $wsEncToId[(Get-SessionDirName $wsPath)] = $wsId }
       }
     }
     # 默认工作区：ID 从 global 读，路径从登记表反查（各机的 ID 不同，但「本机这一个」是确定的）

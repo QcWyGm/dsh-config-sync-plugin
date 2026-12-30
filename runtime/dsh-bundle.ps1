@@ -562,12 +562,19 @@ function Add-BundleApplySkip([string]$Rel, [string]$Target, [string]$Why, [strin
   $dedupeKey = ([string]$Rel) + '|' + ([string]$Target)
   if ($script:BundleApplySkipKeys.ContainsKey($dedupeKey)) { return }
   $script:BundleApplySkipKeys[$dedupeKey] = $true
-  $msg = 'Windows Defender 拦截单个文件，已跳过并继续：' + $Rel + '（' + $Why + '）'
+  # 0.5.03：措辞跟真实原因走。走到这里的未必是 Defender（也可能是目标被占用/被文件占位），
+  # 一律写「Defender 拦截」会让用户按错误方向排查。$TargetFile 非空表示是真实落盘文件。
+  [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $Target; Rel = $Rel; Reason = $Why; TargetFile = $TargetFile })
+  $isDef = $false
+  try {
+    $isDef = [bool](Test-BundleDefenderBlock ([pscustomobject]@{ Exception = [pscustomobject]@{ Message = $Why; HResult = 0 } }))
+  } catch { $isDef = $false }
+  $head = if ($isDef) { '疑似 Windows Defender 拦截单个文件' } else { '单个文件写入失败' }
+  $msg = $head + '，已跳过并继续：' + $Rel + '（' + $Why + '）'
   if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn $msg } else { Write-Host ('  [!]  ' + $msg) -ForegroundColor Yellow }
   if (Get-Command Add-SyncNotice -ErrorAction SilentlyContinue) {
-    Add-SyncNotice -Kind 'skipped' -Path $Rel -Reason ('Windows Defender 拦截，文件未落地：' + $Why)
+    Add-SyncNotice -Kind 'skipped' -Path $Rel -Reason ($head + '，文件未落地：' + $Why)
   }
-  [void]$script:BundleApplySkipped.Add([pscustomobject]@{ Target = $Target; Rel = $Rel; Reason = $Why; TargetFile = $TargetFile })
 }
 function Get-BundleResidualsLedgerPath {
   # 0.4.111：台账落在 <DshHome>\bundle-expand-residuals.json；调用方 dot-source 时脚本作用域有 $DshHome，独立点源回退默认路径。

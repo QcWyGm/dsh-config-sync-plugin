@@ -130,7 +130,8 @@ if ($dataRootInfo.Path) {
     catch { Warn ('数据根目录不存在且建立失败：{0}（{1}）' -f $WorkspaceHome, $_.Exception.Message) }
   }
   if ($dataRootInfo.Source -ne 'panel') {
-    try { [void](Save-DataRoot $DshHome $WorkspaceHome $dataRootInfo.Source) } catch { Warn ('写 roots.json 失败：' + $_.Exception.Message) }
+    # 原面板值被判定非法时才允许覆盖（否则 guesses 会盖掉用户选择，见 Save-DataRoot）
+    try { [void](Save-DataRoot $DshHome $WorkspaceHome $dataRootInfo.Source -Force:$([bool]$dataRootInfo.PanelRejected)) } catch { Warn ('写 roots.json 失败：' + $_.Exception.Message) }
   }
 } else {
   Warn ('解析数据根失败（{0}），沿用 -WorkspaceHome={1}' -f (@($dataRootInfo.Rejected) -join '；'), $WorkspaceHome)
@@ -227,7 +228,7 @@ function Sync-WorkspaceApply {
     Warn ('仓库里没有 {0}，跳过工作区还原（仓库里没有工作区资料）' -f $manifestPath)
     return
   }
-  $mf = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+  $mf = Read-WorkspaceRegistryFile $manifestPath
   $appRootFwd = $AppRoot.Replace($BS,'/').TrimEnd('/')
   $wsHomeFwd  = $WorkspaceHome.Replace($BS,'/').TrimEnd('/')
 
@@ -235,7 +236,7 @@ function Sync-WorkspaceApply {
   $localRegPathEarly = Join-Path $DshHome 'storages/workspace.json'
   $localRegEarly = $null
   if (Test-Path -LiteralPath $localRegPathEarly) {
-    try { $localRegEarly = Get-Content -LiteralPath $localRegPathEarly -Raw -Encoding UTF8 | ConvertFrom-Json }
+    try { $localRegEarly = Read-WorkspaceRegistryFile $localRegPathEarly }
     catch { Warn ('本机 workspace.json 解析失败，落点退化为按仓库路径：' + $_.Exception.Message) }
   }
   $localPathById = @{}
@@ -298,6 +299,21 @@ function Sync-WorkspaceApply {
       Warn ('工作区「{0}」与「{1}」落点相同（{2}），已改到 {3}' -f $eP.Title, $seenPath[$kP], $eP.LocalPath, $alt)
       $eP.LocalPath = $alt
     } else { $seenPath[$kP] = [string]$eP.Title }
+  }
+  # 仓库每个工作区 id → 本机最终落点。合并/去重/写回三处都要用，提前算好。
+  $planPathById = @{}
+  foreach ($eP in $plan) { $planPathById[[string]$eP.Id] = [string]$eP.LocalPath }
+  # 0.5.03：合并时取「本机这条工作区的路径」。v3 登记表里没有 workspaces[*].path（在 environments），
+  # 只读 ['path'] 会全部拿到空串 → 同路径去重（579 起）与默认工作区收敛（629 起）双双失效，
+  # 结果是一张表里出现两条同路径 → DSH 启动 duplicate paths 校验失败 → 工作区列表与会话整片读不出。
+  $entryPathOf = {
+    param($wsId)
+    $idS = [string]$wsId
+    $p = ''
+    if ($localTable.Contains($idS) -and $localTable[$idS].Contains('path')) { $p = [string]$localTable[$idS]['path'] }
+    if (-not $p -and $localPathById.ContainsKey($idS)) { $p = [string]$localPathById[$idS] }
+    if (-not $p -and $planPathById.ContainsKey($idS)) { $p = [string]$planPathById[$idS] }
+    return $p
   }
 
   # 同步内容勾选：未勾选的工作区不还原资料，但仍并进本机 workspace.json ——
@@ -376,7 +392,15 @@ function Sync-WorkspaceApply {
     # 真正的回滚点只在文件「即将被覆盖」时逐个备份，见下方 if ($need) 分支。
     # 落点不可用（盘未挂载 / 只读 / 空间不足）只跳过这一槽，不让整次拉取回滚
     try {
-      if (-not (Test-Path -LiteralPath $e.LocalPath)) { New-Item -ItemType Directory -Path $e.LocalPath -Force -ErrorAction Stop | Out-Null }
+      $slotIt = Get-Item -LiteralPath $e.LocalPath -Force -ErrorAction SilentlyContinue
+      if ($slotIt -and -not $slotIt.PSIsContainer) {
+        # 0.5.03：目标路径被一个**同名文件**占住时，Test-Path 仍为真、New-Item 会抛
+        # "已存在同名项"，但原提示只写「目录无法创建」，看不出真实原因（S11 场景）。
+        Warn ('工作区「{0}」落点被同名文件占住，跳过本槽：{1}' -f $e.Title, $e.LocalPath)
+        Add-SyncNotice -Kind 'workspace-unavailable' -Path $e.LocalPath -Reason '目标路径被同名文件占住（不是目录），工作区无法落地'
+        continue
+      }
+      if (-not $slotIt) { New-Item -ItemType Directory -Path $e.LocalPath -Force -ErrorAction Stop | Out-Null }
     } catch {
       Warn ('工作区「{0}」落点不可用，跳过本槽：{1}（{2}）' -f $e.Title, $e.LocalPath, $_.Exception.Message)
       Add-SyncNotice -Kind 'workspace-unavailable' -Path $e.LocalPath -Reason ('目标目录无法创建：' + $_.Exception.Message)
@@ -451,7 +475,7 @@ function Sync-WorkspaceApply {
   $regObj = $null
   if (Test-Path -LiteralPath $registryDst) {
     Copy-Item -LiteralPath $registryDst -Destination (Join-Path $BackupDir 'workspace-registry-before.json') -Force
-    try { $regObj = Get-Content -LiteralPath $registryDst -Raw -Encoding UTF8 | ConvertFrom-Json }
+    try { $regObj = Read-WorkspaceRegistryFile $registryDst }
     catch {
       # 损坏不再让整轮 pull 失败：把坏文件留在原地旁证，按仓库登记表重建（会话都在 sessions\，不丢）
       $broken = $registryDst + '.broken-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
@@ -464,7 +488,13 @@ function Sync-WorkspaceApply {
   # 按本机结构决定怎么写：v2 只写 path，v3 只写 environments（绝不跨结构塞未知字段）
   $wsProfile = Get-WorkspaceStorageProfile $DshHome
   $wsSchema = $wsProfile.Schema
-  if ($wsSchema -eq 0) { $wsSchema = 2 }   # 全新机器按最低共同分母写 v2，v3 客户端会自动迁移
+  if ($wsSchema -eq 0) {
+    # 0.5.03：全新机器不再一律写 v2。写 v2 等于赌「v3 客户端启动时会自动迁移」——
+    # 一旦某版本不再迁移，新机器就是「工作区条目在、路径读不出」（工作台红字 working-directory 不存在）。
+    # 按客户端自身版本判定：4.x 起登记表是 v3，就直接建 v3 结构。
+    $wsSchema = Get-DshClientRegistrySchema $AppRoot
+    Say ('  =  本机没有 workspace.json，按客户端版本建 v{0} 登记表（{1}）' -f $wsSchema, $AppRoot)
+  }
   $localTable = [ordered]@{}
   $localGlobal = [ordered]@{}
   $unitObj = $null
@@ -481,7 +511,7 @@ function Sync-WorkspaceApply {
       }
     }
   }
-  if (-not $unitObj) { $unitObj = [ordered]@{ name = 'workspace'; version = 2 } }
+  if (-not $unitObj) { $unitObj = [ordered]@{ name = 'workspace'; version = [int]$wsSchema } }
   if ($ReplaceWorkspaceRegistry) {
     $localTable = [ordered]@{}
     $localGlobal = [ordered]@{}
@@ -576,7 +606,7 @@ function Sync-WorkspaceApply {
   # 所以这里按 path 收敛成一条，其余条目的会话并入保留者。
   $pathGroups = [ordered]@{}
   foreach ($id in @($localTable.Keys)) {
-    $p = [string]$localTable[$id]['path']
+    $p = [string](& $entryPathOf $id)
     if (-not $p) { continue }
     $key = $p.Replace('/', '\').TrimEnd('\').ToLowerInvariant()
     if (-not $pathGroups.Contains($key)) { $pathGroups[$key] = @() }
@@ -602,7 +632,7 @@ function Sync-WorkspaceApply {
       $localTable[$keeper]['sessionIds']         = @(@($localTable[$keeper]['sessionIds'])         + @($localTable[$other]['sessionIds'])         | Where-Object { $_ -ne '' } | Sort-Object -Unique)
       $localTable[$keeper]['archivedSessionIds'] = @(@($localTable[$keeper]['archivedSessionIds']) + @($localTable[$other]['archivedSessionIds']) | Where-Object { $_ -ne '' } | Sort-Object -Unique)
       $localTable[$keeper]['pinnedSessionIds']   = @(@($localTable[$keeper]['pinnedSessionIds'])   + @($localTable[$other]['pinnedSessionIds'])   | Where-Object { $_ -ne '' } | Sort-Object -Unique)
-      Warn ('同一路径撞了两个工作区，已合并为一条：{0}（ID {1} 的会话并入 ID {2}）' -f $localTable[$keeper]['path'], $other, $keeper)
+      Warn ('同一路径撞了两个工作区，已合并为一条：{0}（ID {1} 的会话并入 ID {2}）' -f (& $entryPathOf $keeper), $other, $keeper)
       $dropped[$other] = $true
       $localTable.Remove($other)
     }
@@ -626,7 +656,7 @@ function Sync-WorkspaceApply {
   }
   $localDefaultCands = @()
   foreach ($id in @($localTable.Keys)) {
-    if ($localIdSet.ContainsKey([string]$id) -and (& $isDefaultWsPath ([string]$localTable[$id]['path'])) -and -not $mfIdSet.ContainsKey([string]$id)) {
+    if ($localIdSet.ContainsKey([string]$id) -and (& $isDefaultWsPath ([string](& $entryPathOf $id))) -and -not $mfIdSet.ContainsKey([string]$id)) {
       $localDefaultCands += [string]$id
     }
   }
@@ -637,7 +667,7 @@ function Sync-WorkspaceApply {
     $localTable[$target]['sessionIds']         = @(@($localTable[$target]['sessionIds'])         + @($localTable[$rid]['sessionIds'])         | Where-Object { $_ -ne '' } | Sort-Object -Unique)
     $localTable[$target]['archivedSessionIds'] = @(@($localTable[$target]['archivedSessionIds']) + @($localTable[$rid]['archivedSessionIds']) | Where-Object { $_ -ne '' } | Sort-Object -Unique)
     $localTable[$target]['pinnedSessionIds']   = @(@($localTable[$target]['pinnedSessionIds'])   + @($localTable[$rid]['pinnedSessionIds'])   | Where-Object { $_ -ne '' } | Sort-Object -Unique)
-    Warn ('默认工作区跨机收敛：仓库条目 {0}（path {1}，本机不存在）已并入本机默认工作区 {2}（path {3}），丢弃仓库条目' -f $rid, $localTable[$rid]['path'], $target, $localTable[$target]['path'])
+    Warn ('默认工作区跨机收敛：仓库条目 {0}（path {1}，本机不存在）已并入本机默认工作区 {2}（path {3}），丢弃仓库条目' -f $rid, (& $entryPathOf $rid), $target, (& $entryPathOf $target))
     $dropped[$rid] = $true
     $localTable.Remove($rid)
   }
@@ -712,8 +742,6 @@ function Sync-WorkspaceApply {
     $tablesOut['environments'] = $envOut
   }
   $tablesOut['workspaces'] = $localTable
-  $planPathById = @{}
-  foreach ($eP in $plan) { $planPathById[$eP.Id] = [string]$eP.LocalPath }
   foreach ($idP in @($localTable.Keys)) {
     $pP = ''
     if ($planPathById.ContainsKey([string]$idP)) { $pP = [string]$planPathById[[string]$idP] }
@@ -875,11 +903,12 @@ function Sync-ConversationApply {
   $localWsReg = Join-Path $DshHome 'storages\workspace.json'
   if (Test-Path -LiteralPath $localWsReg) {
     try {
-      $lreg = Get-Content -LiteralPath $localWsReg -Raw -Encoding UTF8 | ConvertFrom-Json
+      $lreg = Read-WorkspaceRegistryFile $localWsReg
       $ldefId = if ($lreg.global) { [string]$lreg.global.defaultWorkspaceId } else { '' }
       if ($ldefId -and $lreg.tables -and $lreg.tables.workspaces) {
-        $lp = $lreg.tables.workspaces.PSObject.Properties[$ldefId]
-        if ($lp) { $localDefaultWsPath = [string]$lp.Value.path }
+        # v3 没有 path 字段，必须走 registry 感知的取路径，否则这里恒空 → 默认工作区会话
+        # 没法按本机路径重编码目录名，B 机认不出 --default-workspace-- 那段。
+        $localDefaultWsPath = [string](Get-WorkspacePathFromRegistry $lreg $ldefId)
       }
     } catch { }
   }
@@ -3001,11 +3030,13 @@ function Test-PullLanding {
       Add-SyncNotice -Kind 'landing' -Path 'global.defaultWorkspaceId' -Reason '默认工作区 ID 悬空，DSH 校验整张登记表失败。'
     }
     # 3) 无 duplicate path：DSH 启动校验 duplicate paths，同路径两条会整表判坏 → 列表全空
+    # 0.5.03：路径必须按登记表结构取（v3 在 tables.environments），只读 workspaces[*].path
+    # 在 v3 上恒为空，这条检查就成了永远通过的假绿灯。
     $seen = @{}
     $dup = @()
     if ($o.tables -and $o.tables.workspaces) {
       foreach ($p in $o.tables.workspaces.PSObject.Properties) {
-        $np = ([string]$p.Value.path).Replace('/', '\').TrimEnd('\').ToLowerInvariant()
+        $np = ([string](Get-WorkspacePathFromRegistry $o ([string]$p.Name))).Replace('/', '\').TrimEnd('\').ToLowerInvariant()
         if (-not $np) { continue }
         if ($seen.ContainsKey($np)) { $dup += $np } else { $seen[$np] = $true }
       }

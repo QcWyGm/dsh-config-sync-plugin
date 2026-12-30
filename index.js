@@ -1671,7 +1671,9 @@ function readAutoResult(dshHome) {
  * 就回落到 ~/.dsh/sync-notices.json。两种情况都做裁剪，避免一个几万文件的仓库把 /status 撑爆。
  */
 function readNoticeList(dshHome, fromResult) {
-  const KINDS = ['plugin-missing', 'context-state', 'history', 'too-large', 'failed', 'skipped', 'landing']
+  // 0.5.03：新 kind 必须三处同改——runtime 的 byKind 白名单、这里、以及 client.js 的文案表。
+  // 少一处就是「通知落了库但面板看不到/统计成 0」。
+  const KINDS = ['plugin-missing', 'context-state', 'history', 'too-large', 'failed', 'skipped', 'landing', 'in-app-root', 'outside-roots', 'workspace-unavailable']
   let raw = fromResult
   if (!raw || !Array.isArray(raw.items)) {
     try {
