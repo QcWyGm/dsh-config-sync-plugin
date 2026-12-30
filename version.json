@@ -12,7 +12,7 @@
   "npmTag": "test",
   "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.5.3-test.3.tgz",
   "npmBytes": 916661,
-  "npmSha256": "",
-  "npmShasum": "86e7d84f91893383fc7d0b9b3844ba28ded68ea1",
+  "npmSha256": "5cad61b5d809321453ab578c43c430ee0cdcfd25a5cf761c7bc987e485c453d2",
+  "npmShasum": "44ef11e8b1e45c8c4998c8203eb301af93834c2f",
   "npmPublishedAt": "2026-12-30"
 }
