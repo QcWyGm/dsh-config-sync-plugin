@@ -51,7 +51,10 @@ param(
   # 已废弃：0.4.10 起默认放行版本差异，此开关不参与判据，仅为兼容旧调用保留
   [switch]$AllowVersionDrift,
   [switch]$ForceBundles,
-  [string]$WorkspaceHome = $(Join-Path $env:USERPROFILE 'Documents\deepseek-harness'),
+  # 0.5.03：默认留空。以前默认成 %USERPROFILE%\Documents\deepseek-harness，这个「默认值」会被
+  # Resolve-DataRoot 当成用户显式传的 param（优先级高于 detected），导致工作区实际不在 Documents
+  # 的机器一拉取就被整体重建到 Documents 下；面板调 apply 时从不传这个参数，等于每台机器都中招。
+  [string]$WorkspaceHome = '',
   # sync.ps1 调起本脚本时必须传，否则会抹掉父进程已攒下的未同步清单
   [switch]$NoResetNotices
 )
@@ -119,10 +122,15 @@ $AppRoot = $resolvedRoot
 # 拉取时的落点必须和本机真实数据位置一致：面板 dataRoot → 本机工作区父目录众数 → roots.json → 派生。
 # 直接把派生值当落点会把老用户的工作区整体搬到另一个盘（换机后会话目录名全变）。
 $compatFlags = Get-CompatFlags $DshHome
-$dataRootInfo = Resolve-DataRoot $DshHome $AppRoot $WorkspaceHome
+# 0.5.03：只有「调用方真的显式传了 -WorkspaceHome」才算 param 候选；参数默认值绝不能再冒充用户选择，
+# 否则 Resolve-DataRoot 的 detected（本机工作区父目录）永远轮不到，工作区会被搬去 Documents。
+$paramWsHome = ''
+if ($PSBoundParameters.ContainsKey('WorkspaceHome') -and $WorkspaceHome) { $paramWsHome = $WorkspaceHome }
+$dataRootInfo = Resolve-DataRoot $DshHome $AppRoot $paramWsHome
 if ($dataRootInfo.Path) {
   if ($dataRootInfo.Path -ne $WorkspaceHome) {
-    Say ('  =  数据根：{0}（来源 {1}；传入参数 {2}）' -f $dataRootInfo.Path, $dataRootInfo.Source, $WorkspaceHome)
+    $wsArgShown = $(if ($paramWsHome) { $paramWsHome } else { '未传' })
+    Say ('  =  数据根：{0}（来源 {1}；传入参数 {2}）' -f $dataRootInfo.Path, $dataRootInfo.Source, $wsArgShown)
   }
   $WorkspaceHome = $dataRootInfo.Path
   if (-not (Test-Path -LiteralPath $WorkspaceHome)) {
@@ -134,7 +142,10 @@ if ($dataRootInfo.Path) {
     try { [void](Save-DataRoot $DshHome $WorkspaceHome $dataRootInfo.Source -Force:$([bool]$dataRootInfo.PanelRejected)) } catch { Warn ('写 roots.json 失败：' + $_.Exception.Message) }
   }
 } else {
-  Warn ('解析数据根失败（{0}），沿用 -WorkspaceHome={1}' -f (@($dataRootInfo.Rejected) -join '；'), $WorkspaceHome)
+  # 探测不出任何本机数据根：退回 DSH 自带默认位置。这是猜的，不是用户选择——不写 roots.json，
+  # 免得把 %USERPROFILE%\Documents\deepseek-harness 固化成 dataRoot（force 也只能靠面板改回来）。
+  $WorkspaceHome = Join-Path $env:USERPROFILE 'Documents\deepseek-harness'
+  Warn ('解析数据根失败（{0}），退回 DSH 默认位置 {1}' -f (@($dataRootInfo.Rejected) -join '；'), $WorkspaceHome)
 }
 
 # ---------- 客户端安装目录的路径归一化 ----------
@@ -926,6 +937,10 @@ function Sync-ConversationApply {
   # 0.4.56 sessions.applyCanonicalOnly（默认关）：开启后跳过无法重定位到本机注册工作区的孤儿 segment
   $applyCanonicalOnly = $false
   try { $applyCanonicalOnly = [bool](Test-SyncToggle (Get-SyncToggles $DshHome) 'sessions.applyCanonicalOnly') } catch { $applyCanonicalOnly = $false }
+  # 0.5.03 sessions.syncOrphanDirs（默认 false）：仓库里那些「源机路径式」的透传目录（--G-_xxx--）在本机
+  # 永远认不出，默认不铺回；要恢复旧行为（照旧铺）把它打开即可。
+  $syncOrphanDirs = $false
+  try { $syncOrphanDirs = [bool](Test-SyncToggle (Get-SyncToggles $DshHome) 'sessions.syncOrphanDirs') } catch { $syncOrphanDirs = $false }
   if (Test-Path -LiteralPath $indexPath) {
     $idx = Get-Content -LiteralPath $indexPath -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($e in @($idx.entries)) {
@@ -1101,7 +1116,7 @@ function Sync-ConversationApply {
         # 0.4.56 sessions.applyCanonicalOnly（默认关）：开启后，映射后仍为原名（无法重定位）的
         # 孤儿 segment 不铺回；仅拦「--ws-<id>-- 对应不到本机工作区」与「旧盘符路径式目录」，
         # im 等特殊透传名（如 --im-forward-confirm--）不匹配、保持放行，避免误伤有意透传。
-        if ($applyCanonicalOnly) {
+        if ($applyCanonicalOnly -or -not $syncOrphanDirs) {
           $seg0 = [string]$parts[0]
           $remapped = $dirMap.ContainsKey($seg0) -and ([string]$dirMap[$seg0] -ne $seg0)
           if (-not $remapped) {
@@ -1269,8 +1284,12 @@ function Sync-ConversationApply {
   } else {
     Say '  仓库里没有 billion-context 压缩状态（首次导出前为空，属正常）'
   }
-  if ($applyCanonicalOnly -and $nSkipOrphan -gt 0) {
-    Warn ('sessions.applyCanonicalOnly 已开启：跳过 {0} 个无法映射到本机工作区的孤儿会话目录（内容仍在仓库，关闭该开关后重新拉取可恢复）' -f $nSkipOrphan)
+  if ($nSkipOrphan -gt 0) {
+    if ($applyCanonicalOnly) {
+      Warn ('sessions.applyCanonicalOnly 已开启：跳过 {0} 个无法映射到本机工作区的孤儿会话目录（内容仍在仓库，关闭该开关后重新拉取可恢复）' -f $nSkipOrphan)
+    } else {
+      Warn ('跳过 {0} 个无法映射到本机工作区的孤儿会话目录（默认不再铺回；需要旧行为请打开 sessions.syncOrphanDirs）' -f $nSkipOrphan)
+    }
   }
   Ok ('会话数据全量还原：{0} 个目录映射，写入/更新 {1} 个文件、备份 {2} 个（四块数据字节保真，会话只增不删）' -f $dirMap.Count, $nAdd, $nBk)
 }

@@ -1,6 +1,12 @@
 # dsh-config-sync-plugin
 
-**Current version: 0.5.03-test.2 (Beta)** · GitHub prerelease tag `v0.5.03-test.2` plus npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`, npm normalizes the version to `0.5.3-test.2`); not listed in the plugin market (`latest` stays 0.5.1).
+**Current version: 0.5.03-test.3 (Beta)** · GitHub prerelease tag `v0.5.03-test.3` plus npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`, npm normalizes the version to `0.5.3-test.3`); not listed in the plugin market (`latest` stays 0.5.1).
+
+### 0.5.03-test.3 additions
+
+1. **Pull data root can no longer be hijacked by a parameter default**: `apply.ps1` used to default `-WorkspaceHome` to `%USERPROFILE%\Documents\deepseek-harness`. That default was fed into data-root resolution as if the caller had chosen it (ranked above "parent folder of local workspaces"), while the panel never passes the flag — so any machine whose workspaces live elsewhere had every pulled workspace recreated under Documents, and the guessed path was written back to `roots.json`. Now only an explicitly passed value counts, and the DSH default location is used (without persisting it) only when every candidate fails.
+2. **Orphan session dirs are no longer synced by default** (toggle `sessions.syncOrphanDirs`, default off): dirs that match no registered workspace (their names are the source machine's path encoding) are neither captured nor restored, so the repo and every machine's `sessions` no longer fill up with dirs nothing can resolve. Turn the toggle on to restore the old behavior.
+3. **Toggle docs regenerated**: `docs/TOGGLES.md` / `docs/TOGGLES.en.md` (12 groups, 83 entries).
 
 ### 0.5.03-test.2 Beta (registry v3 fixes: session folder naming, same-path dedupe, data-root order, fresh-machine schema, migration junction)
 

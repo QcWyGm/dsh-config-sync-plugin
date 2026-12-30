@@ -1502,6 +1502,9 @@ $SyncToggleDefaults = [ordered]@{
   # 存量重复的备份隔离走面板「会话重复与工作区健康」卡手动执行（可回滚）。
   'sessions.duplicateDetect'      = $true
   'sessions.captureDedup'         = $true
+  # 0.5.03：对不上已登记工作区的「孤儿」会话目录（目录名是源机路径编码）默认不收、也不铺回，
+  # 避免仓库和每台机器被这类永远认不出的死目录撑脏；需要旧行为时打开。
+  'sessions.syncOrphanDirs'       = $false
   'sessions.applyCanonicalOnly'   = $false
   'sessions.autoRepairDuplicates' = $false
   'notices.emitSkipped'           = $true

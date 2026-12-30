@@ -596,6 +596,12 @@ function Sync-ConversationCapture {
   }
   $idxEntries = @()
   $dirRemap = @{}      # 本机编码目录名 → 仓库稳定目录名
+  # 0.5.03：对不上已登记工作区的「孤儿」会话目录默认不入库（sessions.syncOrphanDirs 默认 false）。
+  # 这类目录名是源机路径编码，跨机永远认不出，收进仓库只会把仓库和每台机器的 sessions 撑脏。
+  $syncOrphanDirs = $false
+  try { $syncOrphanDirs = [bool](Test-SyncToggle $T 'sessions.syncOrphanDirs') } catch { $syncOrphanDirs = $false }
+  $skipOrphanDirs = @{}
+  $orphanNames = @()
   $cwdToken = @{}      # 仓库稳定目录名 → 归一后的 cwd 占位符（让仓库内容与机器无关）
   $skipSessDirs = @{}  # 被“同步内容”取消勾选的工作区目录名（其会话不抓、也不入库）
   # 0.4.56 sessions.captureDedup（默认开）：采集前让 repair 脚本给出「同一 sid 的权威 segment/sidDir」，
@@ -665,10 +671,18 @@ function Sync-ConversationCapture {
         $dirRemap[$d.Name] = $repoDir
         $idxEntries += [ordered]@{ dir = $repoDir; special = 'im' }
       } else {
-        $idxEntries += [ordered]@{ dir = $d.Name; passthrough = $true }
-        Warn ('会话目录无法对应到已登记工作区，按原名保留（B 机不重编码）：{0}' -f $d.Name)
+        if (-not $syncOrphanDirs) {
+          $skipOrphanDirs[$d.Name] = $true
+          $orphanNames += $d.Name
+        } else {
+          $idxEntries += [ordered]@{ dir = $d.Name; passthrough = $true }
+          Warn ('会话目录无法对应到已登记工作区，按原名保留（B 机不重编码）：{0}' -f $d.Name)
+        }
       }
     }
+  }
+  if ($orphanNames.Count -gt 0) {
+    Warn ('跳过 {0} 个对不上已登记工作区的会话目录（开关 sessions.syncOrphanDirs 打开后可照旧同步）：{1}' -f $orphanNames.Count, ($orphanNames -join ', '))
   }
   # 已登记工作区的 cwd 归一：本机绝对路径 → {{APP_ROOT}}/xxx 这类占位符，apply 时再展开成本机路径。
   # 不归一的话，仓库里这条 cwd 永远是「最后推上来的那台机器」的路径，两台机器互推时每次都改这批文件。
@@ -740,6 +754,8 @@ function Sync-ConversationCapture {
       if ((-not $b.Remap) -and (Test-DefaultWorkspaceDir $parts[0])) { $blockedDirs[$parts[0]] = $true; continue }
       # 该工作区的会话被取消勾选：整块不抓（目录名保持本机编码，绝不能原样入库）
       if ($b.Remap -and $skipSessDirs.ContainsKey($parts[0])) { $blockedDirs[$parts[0]] = $true; continue }
+      # 孤儿会话目录默认不入库（0.5.03）
+      if ($b.Remap -and $skipOrphanDirs.ContainsKey($parts[0])) { $blockedDirs[$parts[0]] = $true; continue }
       if ($b.Remap -and $dirRemap.ContainsKey($parts[0])) { $parts[0] = $dirRemap[$parts[0]] }
       # 0.4.56 sessions.captureDedup：同一 sid 跨 segment 时只采权威副本（plan 由 repair 脚本给出）
       if ($b.Remap -and $b.Dst -eq 'sessions' -and $authBySid.Count -gt 0 -and $parts.Count -ge 2) {

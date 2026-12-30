@@ -849,6 +849,18 @@
           "wired": "capture.ps1 Sync-ConversationCapture"
         },
         {
+          "id": "sessions.syncOrphanDirs",
+          "type": "bool",
+          "default": false,
+          "sync": true,
+          "labelZh": "同步孤儿会话目录",
+          "labelEn": "Sync orphan session dirs",
+          "descZh": "对不上任何已登记工作区的会话目录（目录名是源机路径编码，如 --G-_work-proj--）默认既不入库也不铺回。这类目录在任何别的机器上都认不出，收进仓库只会把仓库和每台机器的 sessions 撑脏。打开后恢复旧行为：按原名收进仓库、并在拉取时原样铺出。",
+          "descEn": "Session dirs that match no registered workspace (their names are the source machine's path encoding, e.g. --G-_work-proj--) are neither captured nor restored by default: no other machine can resolve them, so syncing them only bloats the repo and every machine's sessions folder. Turn on to restore the old behavior (capture as-is and lay them out on pull).",
+          "riskZh": "打开后仓库会持续累积无法重定位的死目录，拉取方的 sessions 下也会多出 DSH 认不出的目录。",
+          "riskEn": "On, the repo keeps accumulating dirs no machine can relocate, and pull targets get session dirs DSH cannot resolve.",
+          "wired": "capture.ps1 Sync-ConversationCapture / apply.ps1 Sync-ConversationApply"
+        },        {
           "id": "sessions.applyCanonicalOnly",
           "type": "bool",
           "default": false,

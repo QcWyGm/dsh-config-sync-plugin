@@ -441,6 +441,7 @@ The same session id across multiple workspace segments fails DSH's workspace ser
 |---|---|---|---|---|
 | `sessions.duplicateDetect` | bool | on | — | **synced** |
 | `sessions.captureDedup` | bool | on | — | **synced** |
+| `sessions.syncOrphanDirs` | bool | off | — | **synced** |
 | `sessions.applyCanonicalOnly` | bool | off | — | **synced** |
 | `sessions.autoRepairDuplicates` | bool | off | — | **synced** |
 | `sessions.autoHideCapture` | bool | on | — | **synced** |
@@ -457,6 +458,12 @@ The same session id across multiple workspace segments fails DSH's workspace ser
 - **What it does**：During capture, store each session id from only its authoritative segment (registry ownership or first-frame cwd match), so multiple on-disk copies are not all pushed and later restored as duplicates on another machine.
 - **⚠ Risk (what happens if you set it the other way)**：Off captures every segment copy of a sid; cross-machine restore may reintroduce duplicates.
 - **Wired in**：`capture.ps1 Sync-ConversationCapture`
+
+### `sessions.syncOrphanDirs` — Sync orphan session dirs
+
+- **What it does**：Session dirs that match no registered workspace (their names are the source machine's path encoding, e.g. --G-_work-proj--) are neither captured nor restored by default: no other machine can resolve them, so syncing them only bloats the repo and every machine's sessions folder. Turn on to restore the old behavior (capture as-is and lay them out on pull).
+- **⚠ Risk (what happens if you set it the other way)**：On, the repo keeps accumulating dirs no machine can relocate, and pull targets get session dirs DSH cannot resolve.
+- **Wired in**：`capture.ps1 Sync-ConversationCapture / apply.ps1 Sync-ConversationApply`
 
 ### `sessions.applyCanonicalOnly` — Restore only to local canonical segments
 
@@ -664,7 +671,7 @@ Which paths/files stay out of the sync repo. Since 0.4.94 the exclusions once sc
 | `exclude.conversationsFiles` | bool | on | — | **synced** |
 | `exclude.repoPaths` | list | 3 entries | — | **synced** |
 | `exclude.pluginDataPatterns` | list | 56 entries | — | **synced** |
-| `exclude.pluginDataSkipDirs` | list | 2 entries (backups, sessions) | — | **synced** |
+| `exclude.pluginDataSkipDirs` | list | 2 entries | — | **synced** |
 | `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **synced** |
 
 ### `exclude.conversationsFiles` — Exclude per-file conversation copies
@@ -685,7 +692,7 @@ Which paths/files stay out of the sync repo. Since 0.4.94 the exclusions once sc
 - **⚠ Risk (what happens if you set it the other way)**：Wholesale-replace semantics: deleting an entry stops excluding it and can pull secrets or caches into the repo.
 - **Wired in**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip`
 
-### `exclude.pluginDataSkipDirs` — Plugin-data top-level skip dirs
+### `exclude.pluginDataSkipDirs` — Plugin-data top-level skip dirs (sessions via dedicated conv pipeline)
 
 - **What it does**：These top-level <DshHome> directories are skipped during plugin-data enumeration (formerly config-sync-extra.json's skipDirs). sessions is synced by the dedicated conversations pipeline (normalization + dedupe + seq guard + cross-machine mapping); its raw byte copies are skipped here to keep duplicate/corrupt copies out of the repo. Still editable in the panel.
 - **⚠ Risk (what happens if you set it the other way)**：Removing a system dir pulls it into plugin-data, producing duplicate or oversized copies; in particular keep sessions, or raw byte copies will double-write with the conversations bundle and may corrupt.

@@ -2,9 +2,14 @@
 
 中文 | [English](README.en.md)
 
-**当前版本：0.5.03-test.2（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前版本：0.5.03-test.3（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
-> ⚠️ 0.5.03-test.2 是**测试版本**（Beta）：在 GitHub Release 预发布（tag `v0.5.03-test.2`），同时发到 npm 的 `test` 标签（`npm i dsh-config-sync-plugin@test`，npm 会把版本号规范化成 `0.5.3-test.2`），**不进插件市场**（`latest` 仍指向 0.5.1）。本版修 0.5.02 在 DSH 4.x（登记表 v3）下的同步缺陷：会话目录名按目标机路径重编码、同路径去重与落地自检真正读到 v3 路径、数据根不再被单工作区父目录带偏、全新机器按客户端版本建 v3 登记表、迁移时旧目录先让位再建链接。
+> ⚠️ 0.5.03-test.3 是**测试版本**（Beta）：在 GitHub Release 预发布（tag `v0.5.03-test.3`），同时发到 npm 的 `test` 标签（`npm i dsh-config-sync-plugin@test`，npm 会把版本号规范化成 `0.5.3-test.3`），**不进插件市场**（`latest` 仍指向 0.5.1）。本版修 0.5.02 在 DSH 4.x（登记表 v3）下的同步缺陷：会话目录名按目标机路径重编码、同路径去重与落地自检真正读到 v3 路径、数据根不再被单工作区父目录带偏、全新机器按客户端版本建 v3 登记表、迁移时旧目录先让位再建链接。
+>
+> **0.5.03-test.3 追加（本轮修的 3 处）**：
+> 1. **拉取数据根不再被参数默认值抢走**：`apply.ps1` 的 `-WorkspaceHome` 默认值原本写死成 `%USERPROFILE%\Documents\deepseek-harness`，这个「默认值」会被数据根解析当成用户显式传入（优先级高于「本机工作区父目录」），面板调用时又从不传该参数——结果工作区实际不在 Documents 的机器一拉取就把工作区整体重建到 Documents 下，并把猜出来的位置写回 `roots.json`。现在只有**真正传了**才算数，全部候选都失败时才退回 DSH 默认位置且不写配置。
+> 2. **孤儿会话目录默认不同步**（开关 `sessions.syncOrphanDirs`，默认关）：对不上任何已登记工作区的会话目录（目录名是源机路径编码）既不入库也不铺回，避免仓库和每台机器的 `sessions` 被永远认不出的死目录撑脏；打开开关即恢复旧行为。
+> 3. **开关文档同步**：`docs/TOGGLES.md` / `docs/TOGGLES.en.md` 已重新生成（12 类 83 项）。
 
 ![panel](docs/panel-1.png)
 

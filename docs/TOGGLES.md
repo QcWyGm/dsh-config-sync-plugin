@@ -441,6 +441,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 |---|---|---|---|---|
 | `sessions.duplicateDetect` | bool | 开 | — | **随同步** |
 | `sessions.captureDedup` | bool | 开 | — | **随同步** |
+| `sessions.syncOrphanDirs` | bool | 关 | — | **随同步** |
 | `sessions.applyCanonicalOnly` | bool | 关 | — | **随同步** |
 | `sessions.autoRepairDuplicates` | bool | 关 | — | **随同步** |
 | `sessions.autoHideCapture` | bool | 开 | — | **随同步** |
@@ -457,6 +458,12 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 - **作用**：capture 采集 conversations 时，同一 session id 只从权威 segment（注册表归属或首帧 cwd 匹配的工作区目录）入库，避免把跨目录的多份副本都同步到仓库、再在另一台机还原出重复。
 - **⚠ 风险（反着设会怎样）**：关闭后同一 sid 的多个目录副本都会被采集，跨机还原可能重新产生重复。
 - **生效位置**：`capture.ps1 Sync-ConversationCapture`
+
+### `sessions.syncOrphanDirs` — 同步孤儿会话目录
+
+- **作用**：对不上任何已登记工作区的会话目录（目录名是源机路径编码，如 --G-_work-proj--）默认既不入库也不铺回。这类目录在任何别的机器上都认不出，收进仓库只会把仓库和每台机器的 sessions 撑脏。打开后恢复旧行为：按原名收进仓库、并在拉取时原样铺出。
+- **⚠ 风险（反着设会怎样）**：打开后仓库会持续累积无法重定位的死目录，拉取方的 sessions 下也会多出 DSH 认不出的目录。
+- **生效位置**：`capture.ps1 Sync-ConversationCapture / apply.ps1 Sync-ConversationApply`
 
 ### `sessions.applyCanonicalOnly` — 还原只写本机权威目录
 
@@ -664,7 +671,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 | `exclude.conversationsFiles` | bool | 开 | — | **随同步** |
 | `exclude.repoPaths` | list | 3 项 | — | **随同步** |
 | `exclude.pluginDataPatterns` | list | 56 项 | — | **随同步** |
-| `exclude.pluginDataSkipDirs` | list | 2 项（backups、sessions） | — | **随同步** |
+| `exclude.pluginDataSkipDirs` | list | 2 项 | — | **随同步** |
 | `exclude.pluginDataMaxFileBytes` | number | 104857600 | 1048576–104857600 | **随同步** |
 
 ### `exclude.conversationsFiles` — 排除会话逐文件副本
@@ -685,7 +692,7 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 - **⚠ 风险（反着设会怎样）**：整份替换语义：面板里删掉一条就不再排除，可能把密钥/缓存收进仓库。
 - **生效位置**：`dsh-sync-common.ps1 Get-SyncExtraConfig / Test-SyncExtraSkip`
 
-### `exclude.pluginDataSkipDirs` — 插件数据一级目录跳过
+### `exclude.pluginDataSkipDirs` — 插件数据一级目录跳过（sessions 走会话专用链路）
 
 - **作用**：插件数据自动枚举 <DshHome> 一级目录时，跳过这些目录（原 config-sync-extra.json 的 skipDirs）。sessions 由 conversations 专用链路同步（归一化+去重+seq 护栏+跨机映射），此处跳过其原始字节副本，避免重复/损坏副本进仓库；仍可在面板增删。
 - **⚠ 风险（反着设会怎样）**：删掉系统目录会把它收进插件数据，产生重复/超大副本；尤其不要删 sessions，否则原始字节副本会与 conversations 包双写并可能损坏。
