@@ -1,10 +1,21 @@
 # dsh-config-sync-plugin
 
-**Current stable: 0.5.6** · **Beta line: 0.5.6-test.1**
+**Current stable: 0.5.6** · **Beta line: 0.5.6-test.2**
+
+### 0.5.6-test.2 (Beta) — sessions heal themselves
+
+Once the data root or a workspace moves (an over-the-top upgrade wipes and recreates the data root, workspaces are migrated to `G:\DSH-Workspaces`, or you switch drives/machines), the folders under `sessions\` still carry the **old** path encoding and the session headers still carry the old `cwd`. The UI then shows "the workspace is there but empty" and "my history is gone", and sync treats those folders as orphans (`sessions.syncOrphanDirs` is off by default). Previously this needed a human to rename folders and hand-build a spec file; this release makes it an automatic part of the plugin:
+
+1. **Folder realignment** — 20s after boot the plugin derives the canonical folder name for every workspace from the registry and renames any folder whose *contents* belong to a workspace but whose *name* does not. If the target already exists the sessions are merged one by one; when the same session exists on both sides the target copy wins and the source copy is moved to `sessions\_conflicts\<old-folder>\` for the record (**no session data is ever deleted**).
+2. **Header cwd repair** — reuses `runtime\tools\fix-session-cwd.mjs` to rewrite the `cwd` in the first frame of each session log plus `identity.cwd` in the projection cache. Only the first frame is rewritten; body frames are never touched (multi-frame zstd is not recompressed, so files neither bloat nor lose frames).
+3. **Safety rails** — only folders that can be attributed through the registry `sessionIds` are touched; anything unrecognised (the two `dsh-im` folders, for instance) is left alone and reported; when running inside a live DSH `minAgeMs=120s` keeps it away from sessions being appended to; the whole pass is idempotent and never throws.
+4. **Optional and inspectable** — set `sessionSelfHeal: false` in `<DshHome>\config-sync.json` to turn it off; `GET/POST /config-sync/session-align` (`plan` dry-run, `run` execute, `toggle`) reports go to `<DshHome>\session-align-report.json` and `logs\session-align.log`.
+
+Measured on a real machine: **1741** session headers and **189** projection caches repaired in one pass, 0 failures; synthetic self-test 11/11 (rename, merge-conflict quarantine, body frames intact, idempotent re-run).
 
 ### 0.5.6 — fix for issue #11
 
-The 0.5.1 package declared version `0.5.01` (leading zero, not valid SemVer). npm normalizes that to `0.5.1`, so once installed DSH compares `name@version`, finds a mismatch, rejects the install as `unexpected-package` and rolls back — users could never upgrade. 0.5.6 is **byte-identical to 0.5.1** (per-file SHA256; only the `version` field in `package.json` differs) and declares a valid SemVer. 0.5.1 is deprecated on npm; upgrade straight to 0.5.6, no uninstall needed. `tools\pack-plugin.ps1` now aborts packaging when any version segment carries a leading zero. This release carries no data-root, session-folder or workspace-migration changes — those stay on the 0.5.7-test.x line.
+The 0.5.1 package declared version `0.5.01` (leading zero, not valid SemVer). npm normalizes that to `0.5.1`, so once installed DSH compares `name@version`, finds a mismatch, rejects the install as `unexpected-package` and rolls back — users could never upgrade. 0.5.6 is **byte-identical to 0.5.1** (per-file SHA256; only the `version` field in `package.json` differs) and declares a valid SemVer. 0.5.1 is deprecated on npm; upgrade straight to 0.5.6, no uninstall needed. `tools\pack-plugin.ps1` now aborts packaging when any version segment carries a leading zero. This release carries no data-root, session-folder or workspace-migration changes — those stay on the 0.5.6-test.x line.
 
 ### 0.5.6-test.1 (Beta)
 
