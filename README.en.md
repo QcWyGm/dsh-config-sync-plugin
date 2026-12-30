@@ -1,6 +1,10 @@
 # dsh-config-sync-plugin
 
-**Current version: 0.5.03-test.3 (Beta)** · GitHub prerelease tag `v0.5.03-test.3` plus npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`, npm normalizes the version to `0.5.3-test.3`); not listed in the plugin market (`latest` stays 0.5.1).
+**Current version: 0.5.03-test.4 (Beta)** · GitHub prerelease tag `v0.5.03-test.4` plus npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`, npm normalizes the version to `0.5.3-test.4`); not listed in the plugin market (`latest` stays 0.5.1).
+
+### 0.5.03-test.4 additions
+
+**Packaging whitelist tightened: historical backups and test leftovers no longer ship.** Earlier tgz/npm packages carried `runtime\_bak-0462*.ps1`, `runtime\Docs\...\mine.txt`, empty `runtime\{appD,dsh-home,ws}` trees and `tools\_verify_ps1.cjs` - files left over from test runs with no use on a user machine. `tools\pack-plugin.ps1` now excludes by both file name and relative path, prunes directories left empty, and self-checks the archive after packing (any hit aborts the release). Entries drop from 92 to 60 and the package from 916661 to 841782 bytes, **with no functional code changed**.
 
 ### 0.5.03-test.3 additions
 

@@ -46,18 +46,32 @@ try {
       Copy-Item -LiteralPath $from -Destination $dstPath -Recurse
     }
   }
-  # 排除 .git 与临时/备份目录、文件（避免把仓库对象、历史或 apply.ps1.bak-0410 之类临时备份打进 tgz）
-  $excludedDirNames = @('.git', '_stage-*', '_v4*', '_refactor-*', '_local-backup-*', '_pre-sync-*')
-  $excludedFilePatterns = @('*.bak*', '*.tmp')
+  # 排除 .git 与临时/备份/测试残留（避免把仓库对象、历史备份、跑完即删的验证脚本打进 tgz）
+  # 0.5.03-test.4：备份（_bak-*、*.bak-*）与测试残留（_verify*、runtime 下的沙箱目录）默认不进包，
+  # 这类文件曾随 0.5.03-test.3 一起发布出去（runtime/_bak-0462*.ps1、runtime/Docs/…/mine.txt、
+  # runtime/{appD,dsh-home,ws} 空树、tools/_verify_ps1.cjs），装到用户机上没有任何用途。
+  $excludedDirNames = @('.git', '_stage-*', '_v4*', '_refactor-*', '_local-backup-*', '_pre-sync-*', '_bak*', '_verify*', '_final-unpack-*', '_npm-stage-*', '_diff*')
+  $excludedFilePatterns = @('*.bak', '*.bak-*', '*.bak.*', '*.tmp', '_bak-*', '_verify-*', '_verify_ps1.cjs')
+  # 相对包根的具体路径（历史沙箱/自测产物目录，名字太通用不能按名字全局排除）
+  $excludedRelPaths = @('runtime/Docs', 'runtime/appD', 'runtime/dsh-home', 'runtime/ws')
   Get-ChildItem -LiteralPath $pkgDir -Recurse -Force -ErrorAction SilentlyContinue |
     Where-Object {
+      $rel = $_.FullName.Substring($pkgDir.Length + 1).Replace('\', '/')
+      $hitRel = $false
+      foreach ($p in $excludedRelPaths) { if ($rel -eq $p -or $rel.StartsWith($p + '/')) { $hitRel = $true; break } }
       $hitDir = $false
       foreach ($pattern in $excludedDirNames) { if ($_.PSIsContainer -and $_.Name -like $pattern) { $hitDir = $true; break } }
       $hitFile = $false
       foreach ($pattern in $excludedFilePatterns) { if (-not $_.PSIsContainer -and $_.Name -like $pattern) { $hitFile = $true; break } }
-      $hitDir -or $hitFile
+      $hitRel -or $hitDir -or $hitFile
     } |
     ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force -ErrorAction SilentlyContinue }
+  # 排完可能留下空目录（tar 会把空目录也打进去），自底向上清一遍
+  do {
+    $empties = @(Get-ChildItem -LiteralPath $pkgDir -Recurse -Force -Directory -ErrorAction SilentlyContinue |
+      Where-Object { @(Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0 })
+    foreach ($d in $empties) { Remove-Item -LiteralPath $d.FullName -Force -Recurse -ErrorAction SilentlyContinue }
+  } while ($empties.Count -gt 0)
   # package.json 必须带进包（npm 装包靠它认入口）
   Copy-Item -LiteralPath $pkgFile -Destination (Join-Path $pkgDir 'package.json') -Force
 
@@ -70,7 +84,12 @@ try {
 
   $size = (Get-Item -LiteralPath $outFull).Length
   $sha = (Get-FileHash -LiteralPath $outFull -Algorithm SHA256).Hash.ToLower()
-  $count = (& $tar -tzf $outFull | Measure-Object).Count
+  $entries = @(& $tar -tzf $outFull)
+  $count = ($entries | Measure-Object).Count
+  $residue = @($entries | Where-Object { $_ -match '(^|/)_bak|\.bak($|[-.])|(^|/)_verify|^package/runtime/(Docs|appD|dsh-home|ws)(/|$)|\.tmp$' })
+  if ($residue.Count -gt 0) {
+    throw ("包内仍有备份/测试残留，已中止发布：" + ($residue -join '; '))
+  }
   "已打包：$outFull（$size 字节，$count 个条目，版本 $version）"
   "sha256：$sha"
 
