@@ -25,6 +25,14 @@ $pkgFile = Join-Path $RepoRoot 'package.json'
 if (-not (Test-Path -LiteralPath $pkgFile)) { throw "不是插件仓库根（缺 package.json）：$RepoRoot" }
 $pkg = Get-Content -LiteralPath $pkgFile -Raw -Encoding utf8 | ConvertFrom-Json
 $version = [string]$pkg.version
+# 0.5.6：版本号必须是严格 SemVer，且各数字段不能带前导零。
+# 0.5.01 这种写法 npm 会规范化成 0.5.1，而包内 package.json 仍写着 0.5.01，
+# DSH 安装后按 name@version 比对发现不一致，判 unexpected-package 拒绝并回滚（issue #11）。
+# 发出去之前就拦住，别等用户装不上再回头查。
+$semverPattern = '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+if ($version -notmatch $semverPattern) {
+  throw ("package.json 的 version「{0}」不是合法 SemVer（数字段不能带前导零，例如 0.5.01 应写成 0.5.1）。npm 会把 0.5.01 规范化成 0.5.1，包内仍写 0.5.01 会导致 DSH 安装校验失败并回滚（issue #11）。" -f $version)
+}
 if (-not $Output) { $Output = Join-Path $RepoRoot ("releases\dsh-config-sync-plugin-{0}.tgz" -f $version) }
 $outFull = [IO.Path]::GetFullPath($Output)
 $outName = Split-Path -Leaf $outFull

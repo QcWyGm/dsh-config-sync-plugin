@@ -1,8 +1,16 @@
 # dsh-config-sync-plugin
 
-**Current version: 0.5.03-test.4 (Beta)** · GitHub prerelease tag `v0.5.03-test.4` plus npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`, npm normalizes the version to `0.5.3-test.4`); not listed in the plugin market (`latest` stays 0.5.1).
+**Current stable: 0.5.6** · **Beta line: 0.5.7-test.1**
 
-### 0.5.03-test.4 additions
+### 0.5.6 — fix for issue #11
+
+The 0.5.1 package declared version `0.5.01` (leading zero, not valid SemVer). npm normalizes that to `0.5.1`, so once installed DSH compares `name@version`, finds a mismatch, rejects the install as `unexpected-package` and rolls back — users could never upgrade. 0.5.6 is **byte-identical to 0.5.1** (per-file SHA256; only the `version` field in `package.json` differs) and declares a valid SemVer. 0.5.1 is deprecated on npm; upgrade straight to 0.5.6, no uninstall needed. `tools\pack-plugin.ps1` now aborts packaging when any version segment carries a leading zero. This release carries no data-root, session-folder or workspace-migration changes — those stay on the 0.5.7-test.x line.
+
+### 0.5.7-test.1 (Beta)
+
+Beta line: only the version string changed (from the invalid `0.5.03-test.4` to `0.5.7-test.1`); the code is identical to 0.5.03-test.4. Published as a GitHub prerelease and on npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`); not listed in the plugin market. It fixes the 0.5.02 sync defects under DSH 4.x (registry v3): session folders are renamed after the target machine path, same-path dedupe and the landing self-check really read v3 paths, the data root is no longer hijacked by a single workspace's parent folder, fresh machines build a v3 registry from the client version, and migration renames the old folder aside before creating the link.
+
+### 0.5.03-test.4 additions (previous round)
 
 **Packaging whitelist tightened: historical backups and test leftovers no longer ship.** Earlier tgz/npm packages carried `runtime\_bak-0462*.ps1`, `runtime\Docs\...\mine.txt`, empty `runtime\{appD,dsh-home,ws}` trees and `tools\_verify_ps1.cjs` - files left over from test runs with no use on a user machine. `tools\pack-plugin.ps1` now excludes by both file name and relative path, prunes directories left empty, and self-checks the archive after packing (any hit aborts the release). Entries drop from 92 to 60 and the package from 916661 to 841782 bytes, **with no functional code changed**.
 
