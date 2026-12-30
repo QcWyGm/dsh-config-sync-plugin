@@ -47,6 +47,9 @@ const ROUTE_FEEDBACK = '/config-sync/feedback'
 const ROUTE_CACHE_GUARD = '/config-sync/cache-guard'
 // 0.3.76：工作区显示状态（GET 读 / POST workspace 三态 | session 独立隐藏）
 const ROUTE_WORKSPACE_VIEW = '/config-sync/workspace-view'
+// 0.5.02：工作区存储（GET inspect 体检 / POST migrate 迁移 | setpolicy 默认工作区策略 | setcompat 兼容开关）
+// 后端是 runtime\workspace-storage.ps1，stdout 只吐一行 JSON，这里解析后原样回给面板。
+const ROUTE_WORKSPACE_STORAGE = '/config-sync/workspace-storage'
 // 0.3.96：页面卸载信标（pagehide/beforeunload 的 navigator.sendBeacon）。
 // 不依赖 Electron 的 closed 事件——插件跑在 host 子进程里拿不到 app，且 browser-window-created 在插件 apply 时早就错过了。
 const ROUTE_AUTO_EXIT = '/config-sync/auto-exit'
@@ -1172,18 +1175,13 @@ function probeBundleCandidates(config) {
 
   // 收集本机源目录：{ partition, slot, key, src }
   const sources = []
-  // 1) workspace：storages/workspace.json 的 tables.workspaces（title + path）
+  // 1) workspace：storages/workspace.json 的 tables.workspaces（title + path；v3 路径在 environments 里）
   try {
     const reg = readJson(join(dshHome, 'storages', 'workspace.json')) || {}
-    const table = (reg.tables && reg.tables.workspaces) || reg.workspaces || {}
-    const items = Array.isArray(table)
-      ? table.map((w, i) => [String((w && w.id) || i), w])
-      : Object.keys(table).map((id) => [id, table[id]])
-    for (const [id, w] of items) {
-      if (!w || typeof w.path !== 'string' || !w.path) continue
-      const title = typeof w.title === 'string' && w.title.trim() ? w.title.trim() : id
-      const slot = slotNameLikeCapture(title, id)
-      sources.push({ partition: 'workspace', slot, key: slot, src: w.path })
+    for (const ent of workspaceEntriesOfRegistry(reg)) {
+      if (!ent.path) continue
+      const slot = slotNameLikeCapture(ent.title, ent.id)
+      sources.push({ partition: 'workspace', slot, key: slot, src: ent.path })
     }
   } catch { }
   // 2) plugin-data：DshHome 一级目录，排除 skipDirs（与 dsh-sync-common Get-PluginDataSlots 一致）
@@ -2155,13 +2153,59 @@ function readSyncState(dshHome) {
   }
 }
 
+/**
+ * 工作区路径的**唯一读法**（0.5.02）。
+ *
+ * v2 的 workspace.json 把路径直接放在 tables.workspaces[id].path；
+ * DSH 44.11 起升到 v3：workspaces[id] 只剩 { title, defaultEnvironmentId, sessionIds, ... }，
+ * 真路径在 tables.environments[defaultEnvironmentId].resources[] 里 kind='dir' 的那一条。
+ * 只读 w.path 的老写法在 v3 上拿到空串 —— 工作区会被当成「没有路径」，
+ * 面板待推送统计、分包候选、会话归属全都跟着错。
+ */
+function workspacePathOfEntry(id, w, reg) {
+  if (w && typeof w.path === 'string' && w.path.trim()) return w.path
+  const envs = reg && reg.tables && reg.tables.environments
+  const pick = (env) => {
+    if (!env) return ''
+    const res = Array.isArray(env.resources) ? env.resources : []
+    for (const r of res) {
+      if (r && typeof r.path === 'string' && r.path.trim() && (!r.kind || r.kind === 'dir')) return r.path
+    }
+    return ''
+  }
+  const envId = w && w.defaultEnvironmentId
+  const direct = envId && envs ? pick(envs[envId]) : ''
+  if (direct) return direct
+  // 兜底：有的版本没写 defaultEnvironmentId，就按会话/工作区 id 找唯一那条指向它的环境
+  if (envs && typeof envs === 'object') {
+    for (const env of Object.values(envs)) {
+      const p = pick(env)
+      if (p) return p
+    }
+  }
+  return ''
+}
+
+/** 登记表里的全部工作区条目：[{ id, title, path }]（v2 / v3 都认） */
+function workspaceEntriesOfRegistry(reg) {
+  const r = reg || {}
+  const table = (r.tables && r.tables.workspaces) || r.workspaces || {}
+  const items = Array.isArray(table)
+    ? table.map((w, i) => [String((w && w.id) || i), w])
+    : Object.keys(table).map((id) => [id, table[id]])
+  return items.map(([id, w]) => ({
+    id,
+    title: (w && typeof w.title === 'string' && w.title.trim()) ? w.title.trim() : id,
+    path: workspacePathOfEntry(id, w, r),
+  }))
+}
+
 /** 本机登记的工作区目录（capture 会把它们镜像进仓库，所以它们变了也算待推送）。 */
 function workspaceRoots(dshHome) {
-  const reg = readJson(join(dshHome, 'storages', 'workspace.json')) || {}
-  const list = (reg.tables && reg.tables.workspaces) || reg.workspaces || []
-  return Array.isArray(list)
-    ? list.map((w) => (w && typeof w.path === 'string' ? w.path : '')).filter(Boolean)
-    : []
+  try {
+    const reg = readJson(join(dshHome, 'storages', 'workspace.json')) || {}
+    return workspaceEntriesOfRegistry(reg).map((x) => x.path).filter(Boolean)
+  } catch { return [] }
 }
 
 // 本机待推送文件按「同步内容」的分组归类；标签与 collectScopeGroups 的 titleZh/titleEn 对齐
@@ -4322,13 +4366,8 @@ function resolveProfileDir(dshHome) {
 function listWorkspaceEntries(dshHome) {
   try {
     const reg = readJson(join(dshHome, 'storages', 'workspace.json'))
-    const table = reg && reg.tables && reg.tables.workspaces
-    if (!table || typeof table !== 'object') return []
-    return Object.keys(table).sort().map((id) => {
-      const w = table[id] || {}
-      const title = typeof w.title === 'string' && w.title.trim() ? w.title.trim() : id
-      return { id, title, path: typeof w.path === 'string' ? w.path : '' }
-    })
+    // 0.5.02：v3 的路径在 tables.environments 里，统一交给 workspaceEntriesOfRegistry 解析
+    return workspaceEntriesOfRegistry(reg).sort((a, b) => a.id.localeCompare(b.id))
   } catch {
     return []
   }
@@ -6303,6 +6342,65 @@ function tokenHint(token) {
   return t(`自选目录：${name} —— 这台机器上对应的路径由你来定`, `Custom folder "${name}" — pick the matching path on this machine`)
 }
 
+/**
+ * 数据根：用户可配置，默认是「安装目录的父级\DSH-Workspaces」。
+ * 和 runtime\dsh-sync-common.ps1 的 Resolve-DataRoot 同一个口径（这里只做面板展示与校验，
+ * 真正落地时以脚本的判定为准，避免两套逻辑打架）。
+ * 拒绝：等于/位于安装目录之下、等于/位于 .dsh 之下、盘符根。
+ */
+function defaultDataRootFor(appRoot) {
+  const ar = String(appRoot || '').trim()
+  if (!ar) return ''
+  try { return join(dirname(ar.replace(/[\\/]+$/, '')), 'DSH-Workspaces') } catch { return '' }
+}
+
+function checkDataRoot(value, appRoot, dshHome) {
+  const v = String(value || '').trim().replace(/[\\/]+$/, '')
+  if (!v) return { ok: false, reason: t('数据根不能为空', 'The data root cannot be empty') }
+  if (!isAbsolute(v)) return { ok: false, reason: t('数据根要填绝对路径', 'The data root must be an absolute path') }
+  if (/^[A-Za-z]:$/.test(v) || v === '/') return { ok: false, reason: t('数据根不能是盘符根目录', 'The data root cannot be a drive root') }
+  const k = pathKeyOf(v)
+  const inside = (base) => {
+    const b = pathKeyOf(base)
+    return Boolean(b) && (k === b || k.startsWith(`${b}/`))
+  }
+  if (inside(appRoot)) return { ok: false, reason: t('数据根不能放在客户端安装目录里（覆盖升级会整目录替换）', 'The data root cannot live inside the client install folder (an in-place upgrade replaces that whole folder)') }
+  if (inside(dshHome)) return { ok: false, reason: t('数据根不能放在 .dsh 目录里', 'The data root cannot live inside the .dsh folder') }
+  return { ok: true, reason: '' }
+}
+
+/** 面板首屏用的轻量存储信息：不扫目录、不数文件（那是「工作区存储」卡的活） */
+function lightStorageInfo(dshHome, appRoot) {
+  const saved = readJson(rootsPathOf(dshHome)) || {}
+  const dataRoot = String(saved.dataRoot || '').trim() || defaultDataRootFor(appRoot)
+  const compat = (saved.compat && typeof saved.compat === 'object') ? saved.compat : {}
+  const compatOut = {}
+  for (const k of ['roots.v3Adapter', 'roots.dataRootFromPanel', 'roots.mnemonFromConfig', 'roots.autoHealLinks', 'roots.preferLocalPath', 'roots.atomicWrite']) {
+    compatOut[k] = Object.prototype.hasOwnProperty.call(compat, k) ? compat[k] !== false : true
+  }
+  // 记忆目录：环境变量 → 本机 cordis.patch.yml 里 mnemon 的 dataDir → 安装目录\mnemon
+  let mnemonDir = String(process.env.MNEMON_DATA_DIR || '').trim()
+  let mnemonSource = mnemonDir ? 'env' : ''
+  if (!mnemonDir) {
+    try {
+      const yml = join(dshHome, 'profiles', 'desktop', 'cordis.patch.yml')
+      const text = isFile(yml) ? readFileSync(yml, 'utf8') : ''
+      const m = text.match(/^\s*dataDir:\s*['"]?([^'"\r\n#]+)['"]?\s*$/m)
+      if (m && m[1] && m[1].trim()) { mnemonDir = m[1].trim().replace(/\//g, '\\'); mnemonSource = 'config' }
+    } catch { }
+  }
+  if (!mnemonDir) { mnemonDir = join(appRoot || dshHome, 'mnemon'); mnemonSource = 'derived' }
+  return {
+    dataRoot,
+    dataRootSource: String(saved.dataRoot ? (saved.dataRootSource || 'roots') : 'derived'),
+    defaultDataRoot: defaultDataRootFor(appRoot),
+    mnemonDir,
+    mnemonSource,
+    compat: compatOut,
+    defaultWsPolicy: saved.migrateDefaultWorkspace === true ? 'unify' : 'keep',
+  }
+}
+
 async function handleRoots(req, res, config) {
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   if (req.method === 'GET') {
@@ -6335,6 +6433,8 @@ async function handleRoots(req, res, config) {
       invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         roots: localRoots,
+        // 0.5.02：数据根 / 记忆目录 / 默认工作区策略 / 兼容开关（面板「路径」卡里一并展示）
+        storage: lightStorageInfo(dshHome, localRoots.appRoot),
         confirmed: Array.isArray(saved.confirmed) ? saved.confirmed : [],
         updatedAt: saved.updatedAt || '',
         detected,
@@ -6371,7 +6471,10 @@ async function handleRoots(req, res, config) {
       return String(v == null ? '' : v).trim() || String(fallback || '').trim()
     }
     const next = {
-      version: 1,
+      // 0.5.02：先把旧文件里不认识的键原样带过来（dataRoot / dataRootSource / migrateDefaultWorkspace /
+      // compat ...）。老写法是重建一个 version:1 的新对象，保存一次路径就把数据根和兼容开关全丢了。
+      ...prev,
+      version: 2,
       appRoot: pick('appRoot', resolveAppRoot(config?.appRoot) || ''),
       dshHome: pick('dshHome', dshHome),
       workspaceHome: pick('workspaceHome', guessWorkspaceHome(dshHome)),
@@ -6406,6 +6509,25 @@ async function handleRoots(req, res, config) {
       if (!isAbsolute(v)) throw new Error(t(`自选目录要填绝对路径：${k} = ${v}`, `Custom folder must be an absolute path: ${k} = ${v}`))
       if (!existsSync(v)) warns.push(t(`目录还不存在：${v}`, `Folder does not exist yet: ${v}`))
     }
+    // 0.5.02：数据根。面板可以改，也可以留空（回落到「安装目录父级\DSH-Workspaces」）。
+    // 合法就写进文件并标记来源 panel；不合法直接拒，不静默纠正 —— 用户会以为改动生效了。
+    if (Object.prototype.hasOwnProperty.call(input, 'dataRoot')) {
+      const want = String(input.dataRoot == null ? '' : input.dataRoot).trim()
+      if (!want) {
+        delete next.dataRoot
+        next.dataRootSource = 'derived'
+      } else {
+        const chkRoot = checkDataRoot(want, next.appRoot, next.dshHome)
+        if (!chkRoot.ok) throw new Error(chkRoot.reason)
+        next.dataRoot = want.replace(/[\\/]+$/, '')
+        next.dataRootSource = 'panel'
+        if (!existsSync(next.dataRoot)) warns.push(t(`数据根还不存在（拉取时会自动创建）：${next.dataRoot}`, `The data root does not exist yet (created on pull): ${next.dataRoot}`))
+      }
+    }
+    // 0.5.02：默认工作区策略 keep|unify（只在这一版面板里出现过就更新，没传就保留原值）
+    if (Object.prototype.hasOwnProperty.call(input, 'defaultWsPolicy')) {
+      next.migrateDefaultWorkspace = String(input.defaultWsPolicy || '') === 'unify'
+    }
     const confirmed = new Set(Array.isArray(prev.confirmed) ? prev.confirmed : [])
     for (const key of ['appRoot', 'dshHome', 'workspaceHome']) confirmed.add(key)
     for (const k of Object.keys(next.custom)) confirmed.add(`ROOT:${k}`)
@@ -6419,6 +6541,7 @@ async function handleRoots(req, res, config) {
     invalidateStatusCache(); sendJson(res, 200, {
       ok: true,
       roots: next,
+      storage: lightStorageInfo(dshHome, next.appRoot),
       warns,
       note: t(
         '已保存本机路径。接着点一次「拉取」（或退出后用拉取脚本），配置就会按这台机器的路径重新落地。',
@@ -6883,6 +7006,95 @@ async function handleWorkspaceView(req, res, config) {
   }
 }
 
+/**
+ * 工作区存储（0.5.02）。
+ *
+ * 为什么单独一个接口：数据根、记忆目录、工作区落点这三件事互相关联，体检必须一起看，
+ * 否则面板只能给出"路径不在数据根里"这种没法行动的结论。
+ * 真正干活的是 runtime\workspace-storage.ps1（inspect / migrate / setpolicy / setcompat），
+ * 它在 stdout 只输出一行 JSON，人类可读进度走 stderr，所以这里只看 stdout 的最后一行。
+ */
+function runWorkspaceStorage(args) {
+  const script = join(PLUGIN_DIR, 'runtime', 'workspace-storage.ps1')
+  if (!isFile(script)) return Promise.resolve({ ok: false, error: t('插件目录里没有 runtime\\workspace-storage.ps1', 'runtime\\workspace-storage.ps1 is missing from the plugin directory') })
+  const ps = powershellExe()
+  return new Promise((resolve) => {
+    execFile(ps, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args], {
+      windowsHide: true,
+      timeout: 10 * 60 * 1000,
+      maxBuffer: 16 * 1024 * 1024,
+    }, (err, stdout, stderr) => {
+      const text = String(stdout || '').trim()
+      const line = text.split(/\r?\n/).filter((l) => l.trim().startsWith('{')).pop()
+      if (!line) {
+        const tail = (String(stderr || '') || String((err && err.message) || '')).trim().slice(-400)
+        resolve({ ok: false, error: t('体检脚本没有返回结果：', 'The storage script returned no result: ') + (tail || t('（无输出）', '(no output)')) })
+        return
+      }
+      try {
+        const parsed = JSON.parse(line)
+        // stderr 是进度：迁移时把最后几行带回去，面板能在失败时说明停在哪一步
+        if (stderr) parsed.progress = String(stderr).trim().split(/\r?\n/).slice(-12)
+        resolve(parsed)
+      } catch {
+        resolve({ ok: false, error: t('体检脚本返回的不是合法 JSON', 'The storage script did not return valid JSON') })
+      }
+    })
+  })
+}
+
+async function handleWorkspaceStorage(req, res, config) {
+  const dshHome = dshHomeOf(config)
+  const appRoot = resolveAppRoot(config?.appRoot) || ''
+  const base = ['-DshHome', dshHome, '-AppRoot', appRoot, '-ProfileName', String(config?.profileName || 'desktop')]
+  if (req.method === 'GET') {
+    try {
+      const out = await runWorkspaceStorage([...base, '-Action', 'inspect'])
+      invalidateStatusCache()
+      sendJson(res, 200, out)
+    } catch (error) {
+      sendJson(res, 500, { ok: false, error: String((error && error.message) || error) })
+    }
+    return
+  }
+  if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'GET/POST only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  try {
+    const raw = await readBody(req)
+    const body = raw.trim() ? JSON.parse(raw) : {}
+    const action = String(body.action || '')
+    if (action === 'migrate') {
+      const ids = Array.isArray(body.ids) ? body.ids.map((x) => String(x || '').trim()).filter(Boolean) : []
+      if (!ids.length) throw new Error(t('没有选中要迁移的工作区', 'No workspace was selected'))
+      const args = [...base, '-Action', 'migrate', '-Ids', ids.join(',')]
+      const root = String(body.dataRoot || '').trim()
+      if (root) args.push('-DataRoot', root)
+      if (body.keepLink === true) args.push('-KeepLink')
+      const out = await runWorkspaceStorage(args)
+      invalidateStatusCache()
+      sendJson(res, 200, out)
+      return
+    }
+    if (action === 'setpolicy') {
+      const policy = String(body.policy || '') === 'unify' ? 'unify' : 'keep'
+      const out = await runWorkspaceStorage([...base, '-Action', 'setpolicy', '-Policy', policy])
+      invalidateStatusCache()
+      sendJson(res, 200, out)
+      return
+    }
+    if (action === 'setcompat') {
+      const patch = (body.compat && typeof body.compat === 'object') ? body.compat : {}
+      const out = await runWorkspaceStorage([...base, '-Action', 'setcompat', '-Compat', JSON.stringify(patch)])
+      invalidateStatusCache()
+      sendJson(res, 200, out)
+      return
+    }
+    throw new Error(t('action 只能是 migrate / setpolicy / setcompat', 'action must be migrate / setpolicy / setcompat'))
+  } catch (error) {
+    sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
 async function handleFeedback(req, res, config) {
   const dshHome = config?.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
   const url = new URL(req.url || '/', 'http://127.0.0.1')
@@ -7183,6 +7395,12 @@ export function apply(ctx, config) {
         kind: 'exact',
         path: ROUTE_WORKSPACE_VIEW,
         handler: withLang(handleWorkspaceView),
+      }))
+      // 0.5.02：工作区存储卡（数据根 / 记忆目录 / 落点迁移 / 默认工作区策略 / 兼容开关）
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_WORKSPACE_STORAGE,
+        handler: withLang(handleWorkspaceStorage),
       }))
     })
     // 开关打开才排一次启动检查（默认关 = 什么都不做）

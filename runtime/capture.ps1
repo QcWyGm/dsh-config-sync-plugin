@@ -170,6 +170,28 @@ if (-not $resolvedRoot) {
 if ($AppRoot -and ($resolvedRoot -ne $AppRoot.TrimEnd('\', '/'))) { Warn "参数里的 -AppRoot（$AppRoot）对不上，已自动改用：$resolvedRoot" }
 $AppRoot = $resolvedRoot
 
+# ---------- 0.5.02 数据根（工作区 + 记忆） ----------
+# 本机工作区可能已经搬出安装目录（覆盖安装不会清空），也可能仍在安装目录内。
+# 取值优先级见 Resolve-DataRoot：面板 dataRoot → 工作区父目录众数 → roots.json → 派生 → %LOCALAPPDATA%。
+# 注意：派生值只是最后手段，绝不能盖掉「本机工作区实际所在目录」——否则老用户的路径会被整体改写。
+$compatFlags = Get-CompatFlags $DshHome
+$dataRootInfo = Resolve-DataRoot $DshHome $AppRoot $WorkspaceHome
+if ($dataRootInfo.Path) {
+  if ($dataRootInfo.Path -ne $WorkspaceHome) {
+    Say ('  =  数据根：{0}（来源 {1}；传入参数 {2}）' -f $dataRootInfo.Path, $dataRootInfo.Source, $WorkspaceHome)
+  }
+  $WorkspaceHome = $dataRootInfo.Path
+  if (-not (Test-Path -LiteralPath $WorkspaceHome)) {
+    try { New-Item -ItemType Directory -Path $WorkspaceHome -Force | Out-Null; Ok ('已建立数据根目录：' + $WorkspaceHome) }
+    catch { Warn ('数据根目录不存在且建立失败：{0}（{1}）' -f $WorkspaceHome, $_.Exception.Message) }
+  }
+  if ($dataRootInfo.Source -ne 'panel') {
+    try { [void](Save-DataRoot $DshHome $WorkspaceHome $dataRootInfo.Source) } catch { Warn ('写 roots.json 失败：' + $_.Exception.Message) }
+  }
+} else {
+  Warn ('解析数据根失败（{0}），沿用 -WorkspaceHome={1}' -f (@($dataRootInfo.Rejected) -join '；'), $WorkspaceHome)
+}
+
 # ---------- 工作区资料同步 ----------
 # 用户资料必须字节保真：绝不走 NormalizeTree(CRLF→LF) 或 CopyTracked(占位符文本替换)，
 # 一律 Copy-Item -LiteralPath 原样拷；.gitattributes 的 workspace/** -text 让 git 也别改字节。
@@ -184,19 +206,27 @@ function Get-SlotName([string]$title, [string]$id) {
 }
 
 function ConvertTo-WorkspaceToken([string]$path) {
-  # 把本机绝对路径换成占位符前缀：客户端目录下→{{APP_ROOT}}，其余→{{WORKSPACE_HOME}}
-  $p = $path.Replace($BS,'/')
-  $ar = $AppRoot.Replace($BS,'/').TrimEnd('/')
-  if ($p -ieq $ar -or $p.StartsWith($ar + '/', [System.StringComparison]::OrdinalIgnoreCase)) {
-    return ($AppRootToken + '/' + $p.Substring($ar.Length).TrimStart('/'))
-  }
+  # 把本机绝对路径换成占位符前缀：数据根下→{{WORKSPACE_HOME}}（保留完整子层级），
+  # 客户端目录下→{{APP_ROOT}}（历史遗留，仅兼容用），都不在则兜底 + 明确告警。
+  $p = $path.Replace($BS,'/').TrimEnd('/')
+  # ① 数据根优先：多层嵌套（D:\WS\proj\app）也要原样保留层级，不能只留末段
   $wh = $WorkspaceHome.Replace($BS,'/').TrimEnd('/')
   if ($wh -and ($p -ieq $wh -or $p.StartsWith($wh + '/', [System.StringComparison]::OrdinalIgnoreCase))) {
-    return ($WorkspaceHomeToken + '/' + $p.Substring($wh.Length).TrimStart('/'))
+    $rel = $p.Substring($wh.Length).TrimStart('/')
+    if (-not $rel) { return $WorkspaceHomeToken }
+    return ($WorkspaceHomeToken + '/' + $rel)
   }
-  # 兜底：既不在 AppRoot 也不在 WorkspaceHome 之下，就把父目录整体当 {{WORKSPACE_HOME}}，只留末段
-  $leaf = @($p.TrimEnd('/') -split '/')[-1]
-  Warn ('工作区路径不在 -AppRoot / -WorkspaceHome 之下，按父目录归一：{0} → {1}/{2}' -f $path, $WorkspaceHomeToken, $leaf)
+  # ② 安装目录下：能归一，但这是「下次覆盖安装会清空」的高风险位置，必须在面板上看得见
+  $ar = $AppRoot.Replace($BS,'/').TrimEnd('/')
+  if ($p -ieq $ar -or $p.StartsWith($ar + '/', [System.StringComparison]::OrdinalIgnoreCase)) {
+    Warn ('工作区位于客户端安装目录内（覆盖安装会清空，请在面板「工作区存储」里迁移到数据根）：{0}' -f $path)
+    Add-SyncNotice -Kind 'in-app-root' -Path $path -Reason '工作区在安装目录内，升级/覆盖安装会清空，建议迁移到数据根'
+    return ($AppRootToken + '/' + $p.Substring($ar.Length).TrimStart('/'))
+  }
+  # ③ 兜底：不在任何已确认根下。保留末段是历史行为，但必须让用户看到这条提示
+  $leaf = @($p -split '/')[-1]
+  Warn ('工作区路径不在数据根 / 安装目录下，按数据根末段归一：{0} → {1}/{2}（如需保留完整层级，请在面板把它所在的盘加为自选目录）' -f $path, $WorkspaceHomeToken, $leaf)
+  Add-SyncNotice -Kind 'outside-roots' -Path $path -Reason ('工作区不在数据根 {0} 下，跨机会被归一为末段目录名' -f $WorkspaceHome)
   return ($WorkspaceHomeToken + '/' + $leaf)
 }
 
@@ -210,6 +240,12 @@ function Sync-WorkspaceCapture {
   }
   $reg = Get-Content -LiteralPath $registrySrc -Raw -Encoding UTF8 | ConvertFrom-Json
   $table = $reg.tables.workspaces
+  # 0.5.02：DSH 44.11.5 起 workspace.json 是 v3——路径在 tables.environments[*].resources[dir].path，
+  # workspaces[*].path 已经不存在。只读 path 会读到空串，把全部工作区撞成一条（历史事故）。
+  $wsPathMap = Get-WorkspacePathMap $reg
+  $wsProfile = Get-WorkspaceStorageProfile $DshHome
+  Say ('  =  工作区登记表结构：v{0}（environments {1} 条{2}）' -f $wsProfile.Schema, $wsProfile.EnvCount, $(if (@($wsProfile.Gaps).Count -gt 0) { '，缺口 ' + @($wsProfile.Gaps).Count + ' 项' } else { '' }))
+  foreach ($g in @($wsProfile.Gaps)) { Warn ('工作区登记表缺口：' + $g) }
   $entries = @()
   if ($table) {
     foreach ($prop in $table.PSObject.Properties) {
@@ -218,7 +254,7 @@ function Sync-WorkspaceCapture {
       $entries += [pscustomobject]@{
         Id                 = $prop.Name
         Title              = $title
-        LocalPath          = [string]$w.path
+        LocalPath          = [string]$wsPathMap[[string]$prop.Name]
         Slot               = ''
         SessionIds         = @($w.sessionIds         | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
         ArchivedSessionIds = @($w.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
@@ -1459,8 +1495,19 @@ $PluginReg = Get-PluginRegistry $AppRoot $DshHome
 $pdRoots = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
 if (Test-SyncGroupEnabled $Scope 'mnemon') {
 # 0.4.31：分区判定统一由 Test-MnemonRelEnabled 薄封装转调 registry，保留 0.4.30 的源码契约。
-$mnemonSrc = Join-Path $AppRoot 'mnemon'
+# 0.5.02：记忆目录不再硬编码 <APP_ROOT>\mnemon。取值链：环境变量 → 本机 cordis.patch.yml 的 dataDir
+# → 退回 <APP_ROOT>\mnemon（0.5.01 行为）。插件数据目录也跟着一起外置的人，靠这条才不会抓空。
+$mnemonDirInfo = Get-MnemonDataDirInfo $AppRoot $DshHome $ProfileName
+$mnemonSrc = [string]$mnemonDirInfo.Path
 $mnemonDst = Join-Path $RepoRoot 'mnemon'
+if ($mnemonDirInfo.Source -eq 'default') {
+  if (Test-Path -LiteralPath $mnemonSrc) {
+    Warn ('记忆目录取自默认位置（{0}），它位于客户端安装目录内，覆盖安装会清空。建议在面板把记忆目录改到数据根。' -f $mnemonSrc)
+    Add-SyncNotice -Kind 'in-app-root' -Path $mnemonSrc -Reason '记忆数据在安装目录内，升级会清空'
+  }
+} else {
+  Say ('  =  记忆目录：{0}（来源 {1}）' -f $mnemonSrc, $mnemonDirInfo.Source)
+}
 if (Test-Path -LiteralPath $mnemonSrc) {
   # 0.4.28：逐目录枚举（长路径不打死整轮）
   $mnAllFiles = @(Get-TreeFiles -Root $mnemonSrc -Label '记忆数据 mnemon')

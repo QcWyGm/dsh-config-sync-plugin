@@ -1,5 +1,18 @@
 # dsh-config-sync-plugin
 
+**Current version: 0.5.02-test.1 (Beta)** · GitHub prerelease only: not listed in the plugin market, not published to npm.
+
+### 0.5.02-test.1 Beta (workspace data root / registry v3 / memory folder follows config / migration panel)
+
+**The failure it fixes**: an in-place DSH upgrade replaces the whole install folder, wiping any workspace stored inside it together with its sessions. 0.5.01 and earlier could not even see those paths on a v3 registry, and did not flag "data lives inside the install folder" at all.
+
+- **Registry v3 support**: DSH 4.x moved the path from `workspaces[id].path` to `tables.environments[envId].resources[{kind:'dir',path}]`. `capture` no longer reads an empty string (which used to collapse every workspace into one), `apply` writes each schema natively (never both), and `index.js` gained `workspacePathOfEntry` / `workspaceEntriesOfRegistry` so pending counts, bundle candidates and session ownership all read paths the same way.
+- **Configurable data root `<DATA_ROOT>`**: defaults to `parent of the install folder\DSH-Workspaces`, editable in the panel. Rejected: inside the install folder, inside `.dsh`, or a drive root. Resolution order: panel value → most common parent of local workspaces (keeps existing layouts) → derived default → `%LOCALAPPDATA%` fallback.
+- **Memory folder follows config**: mnemon `dataDir` is no longer hard-coded to `<APP_ROOT>\mnemon` (`MNEMON_DATA_DIR` → local `cordis.patch.yml` → default), and after a pull the config is realigned to the real local folder so mixed versions never read an empty memory.
+- **New "Workspace storage" card**: per-workspace path, risk tag (inside install dir / in data root / outside / missing), file count and size; tick and "Move to data root" copies, verifies file count and bytes, re-points the registry and leaves a junction behind — **sources are never deleted**, and a second confirmation is required. The default workspace has its own choice (keep local / unify into the data root), plus a "Compatibility" fold-out with six switches (v3 adapter, panel data root, memory realign, link healing, prefer local path, atomic writes), all on by default.
+- **Path decision table before landing**: existing local folder wins (warning if it differs from the repo; the default workspace always takes this branch, fixing OneDrive-redirected ghost folders); otherwise the repo path; empty or trailing-slash-only repo paths become `<data root>\<slot>` with a warning (no more collapsing into one folder); two workspaces landing on the same folder move the second one to `<data root>\<slot>`.
+- **Robustness**: registry writes are atomic; a single failing file records a notice and continues instead of aborting the pull; a corrupt registry is renamed `.broken-<ts>` and rebuilt from the repo; saving local paths no longer drops unknown keys (it used to wipe the data root and compat switches).
+
 ### 0.5.01 Stable release (promotes 0.4.107–0.4.111 test fixes)
 
 - Consolidates all fixes from five isolated test/audit rounds: binary fidelity (5171/5171 runtime files byte-identical), runtime capture completion, landing verification and Defender post-delete recheck, AppRoot guard, restore crash fixes, capture Defender degradation, .bundle-expand-* residual governance, remoteUrl redaction, .sh LF normalization, and timing-drift reporting.

@@ -1,15 +1,11 @@
 {
-  "version": "0.5.01",
-  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.5.01/dsh-config-sync-plugin-0.5.01.tgz",
-  "releasedAt": "2026-12-28",
-  "prerelease": false,
-  "notes": "0.5.01 正式版：0.4.107–0.4.111 测试轮次全部缺陷修复转正——二进制字节保真（严格 UTF-8 探测、CopyTrackedTokens dead-store 修复、codecVersion=0.4.109-binary-faithful，运行时 5171/5171 逐字节一致，node v24.22.3 / Python 3.12.14 可执行）；运行时采集补全（dsh-runtimes 槽精确白名单 + ** 子树剪枝与 Deny 表、bundle.hardMB 94、主运行时引导复核）；落地核对口径（BundleApplyLanded、defenderMissing/defenderIssues 单列、延迟 8s 事后删除复核、最小 Defender 排除目录与一键建议命令）；AppRoot 防误回落（显式无效默认终止，-AllowAppRootFallback 才能回落）；restore -FromCommit 临时快照与写后校验 ArrayList + token 归一（仅校验差异退出码 3）；capture Defender 降级与 .bundle-expand-* 残留台账/清理/遍历排除；remoteUrl userinfo 脱敏、.sh 仓库副本 LF、externalModified 时点差提示。selftest/clientcheck/BOM/Parser 全绿。",
-  "notesEn": "0.5.01 stable release: promotes all fixes from the 0.4.107–0.4.111 test rounds — binary fidelity (strict UTF-8 probes, CopyTrackedTokens dead-store fix, codecVersion=0.4.109-binary-faithful; 5171/5171 runtime files byte-identical, node v24.22.3 / Python 3.12.14 executable); runtime capture completion (dsh-runtimes slot whitelist with ** subtree pruning and Deny table, bundle.hardMB 94, primary-runtime bootstrap check); landing verification (BundleApplyLanded, separate defenderMissing/defenderIssues, 8s deferred post-delete recheck, minimal Defender exclusion directory list with ready-to-copy command); AppRoot guard (invalid explicit value stops by default, -AllowAppRootFallback required); restore -FromCommit temporary snapshot and write-verify ArrayList + token normalization (exit 3 for verify-only differences); capture Defender degradation and .bundle-expand-* residual ledger/cleanup/traversal exclusion; remoteUrl userinfo redaction, .sh LF normalization in repo copies, and externalModified timing-drift reporting. Full selftest/clientcheck/BOM/Parser checks pass.",
+  "version": "0.5.02-test.1",
+  "tgz": "https://github.com/QcWyGm/dsh-config-sync-plugin/releases/download/v0.5.02-test.1/dsh-config-sync-plugin-0.5.02-test.1.tgz",
+  "releasedAt": "2026-12-30",
+  "prerelease": true,
+  "notes": "0.5.02-test.1 测试版：工作区数据适配 DSH 4.x 登记表 v3（路径在 tables.environments）；新增可配置数据根 <DATA_ROOT>（默认安装目录父级\\DSH-Workspaces，拒绝装进安装目录/.dsh/盘符根）；记忆目录跟随配置并在拉取后对齐本机；新面板卡「工作区存储」支持一键迁移到数据根（复制→校验→改登记表→旧位置留链接，不删源）与默认工作区策略、6 个兼容开关；apply 增加路径决策表与落点撞车保护、登记表原子写、单文件失败不中断。仅 GitHub 预发布，不进插件市场。",
+  "notesEn": "0.5.02-test.1 beta: workspace data now understands DSH 4.x registry v3 (paths live in tables.environments); new configurable data root <DATA_ROOT> (defaults to parent of the install folder + \\DSH-Workspaces; refuses install folder, .dsh and drive roots); the memory folder follows config and is realigned after each pull; new \"Workspace storage\" panel card moves workspaces into the data root in one click (copy, verify, re-point, leave a junction, never delete sources) with a default-workspace policy and six compatibility switches; apply gains a path decision table, landing-collision guard, atomic registry writes and per-file tolerance. GitHub prerelease only, not listed in the plugin market.",
   "minClient": "0.2.2-rc.2",
-  "tgzBytes": 793637,
-  "sha256": "2789c92c033ee8b3129f5f61fe25f05f38f05f55889bdc00a895abb40f7d1727",
-  "npmVersion": "0.5.1",
-  "npmSha256": "f3ee8771f47b4e3da67f09e944176840c0dbef11128243e202181355b4a35a44",
-  "npmBytes": 794914,
-  "npmShasum": "987e2e35aa6c7413f9d8e0aa9b6e2502d6b0ff1d"
+  "tgzBytes": 908324,
+  "sha256": "b79981575af94218eeafe3bc2537397faee9e53f1ddd083508b83fe8519c645e"
 }

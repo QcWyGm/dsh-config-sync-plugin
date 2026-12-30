@@ -2174,10 +2174,12 @@ function Get-PathVariants([string]$p) {
 
 function Get-SyncRoots([string]$DshHome, [string]$AppRoot = '', [string]$WorkspaceHome = '') {
   $o = [ordered]@{
-    version       = 1
+    version       = 2
     appRoot       = ''
     dshHome       = $DshHome
     workspaceHome = ''
+    dataRoot      = ''
+    dataRootSource = ''
     custom        = [ordered]@{}
     confirmed     = @()
     updatedAt     = ''
@@ -2189,6 +2191,9 @@ function Get-SyncRoots([string]$DshHome, [string]$AppRoot = '', [string]$Workspa
       if ($j.appRoot) { $o.appRoot = [string]$j.appRoot }
       if ($j.dshHome) { $o.dshHome = [string]$j.dshHome }
       if ($j.workspaceHome) { $o.workspaceHome = [string]$j.workspaceHome }
+      # 0.5.02：dataRoot 是本机数据根（工作区 + 记忆），与 workspaceHome 双键同值；老面板丢键时靠它恢复
+      if ($null -ne $j.PSObject.Properties['dataRoot']) { $o.dataRoot = [string]$j.dataRoot }
+      if ($null -ne $j.PSObject.Properties['dataRootSource']) { $o.dataRootSource = [string]$j.dataRootSource }
       if ($j.custom) { foreach ($k in @($j.custom.PSObject.Properties.Name | Where-Object { $_ })) { $o.custom[$k] = [string]$j.custom.$k } }
       if ($j.confirmed) { $o.confirmed = @($j.confirmed) }
       $o.updatedAt = [string]$j.updatedAt
@@ -2196,6 +2201,8 @@ function Get-SyncRoots([string]$DshHome, [string]$AppRoot = '', [string]$Workspa
   }
   # roots.json 是用户确认过的值，优先；没有才用本次探测/传参
   if (-not $o.appRoot -and $AppRoot) { $o.appRoot = $AppRoot }
+  if (-not $o.workspaceHome -and $o.dataRoot) { $o.workspaceHome = $o.dataRoot }
+  if (-not $o.dataRoot -and $o.workspaceHome) { $o.dataRoot = $o.workspaceHome }
   if (-not $o.workspaceHome -and $WorkspaceHome) { $o.workspaceHome = $WorkspaceHome }
   # 用户主目录也能自动探测，不用问人：有些配置把工作区建在 Documents\deepseek-harness 下，
   # 那个路径既不在安装目录也不在 .dsh / 工作区根里，不归一就会把老机器的用户名带过去。
@@ -2206,16 +2213,32 @@ function Get-SyncRoots([string]$DshHome, [string]$AppRoot = '', [string]$Workspa
 function Save-SyncRoots([string]$DshHome, $roots) {
   $roots.updatedAt = (Get-Date).ToString('s')
   $f = Get-SyncRootsPath $DshHome
+  # 0.5.02：dataRoot / dataRootSource / migrateDefaultWorkspace / compat 必须原样保留——
+  # 面板保存路径时会整份重写 roots.json，丢掉 dataRoot 就等于把用户选的数据根清空。
+  $prevDataRoot = ''; $prevSource = ''; $prevMigrate = $null; $prevCompat = $null
+  if (Test-Path -LiteralPath $f) {
+    try {
+      $e = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
+      if ($null -ne $e.PSObject.Properties['dataRoot']) { $prevDataRoot = [string]$e.dataRoot }
+      if ($null -ne $e.PSObject.Properties['dataRootSource']) { $prevSource = [string]$e.dataRootSource }
+      if ($null -ne $e.PSObject.Properties['migrateDefaultWorkspace']) { $prevMigrate = [bool]$e.migrateDefaultWorkspace }
+      if ($null -ne $e.PSObject.Properties['compat']) { $prevCompat = $e.compat }
+    } catch { }
+  }
   $j = [ordered]@{
-    version       = 1
+    version       = 2
     appRoot       = [string]$roots.appRoot
     dshHome       = [string]$roots.dshHome
     workspaceHome = [string]$roots.workspaceHome
+    dataRoot      = $(if ($null -ne $roots.PSObject.Properties['dataRoot'] -and $roots.dataRoot) { [string]$roots.dataRoot } elseif ($prevDataRoot) { $prevDataRoot } else { [string]$roots.workspaceHome })
+    dataRootSource = $(if ($null -ne $roots.PSObject.Properties['dataRootSource'] -and $roots.dataRootSource) { [string]$roots.dataRootSource } elseif ($prevSource) { $prevSource } else { 'panel' })
     custom        = $(if ($roots.custom) { $roots.custom } else { [ordered]@{} })
     confirmed     = @($roots.confirmed)
     updatedAt     = $roots.updatedAt
   }
-  [IO.File]::WriteAllText($f, ($j | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
+  if ($null -ne $prevMigrate) { $j['migrateDefaultWorkspace'] = $prevMigrate }
+  if ($null -ne $prevCompat) { $j['compat'] = $prevCompat }
+  Write-TextAtomic $f (($j | ConvertTo-Json -Depth 8) + "`n")
   return $f
 }
 
@@ -3167,4 +3190,483 @@ function Invoke-GiteeCleanupOldRepos {
     RemovedNames = $removedNames
     Errors       = $errors
   }
+}
+
+# ============================================================
+# 0.5.02：工作区存储结构适配（v2 / v3）、数据根、记忆目录、原子写、链接与迁移
+# 设计原则（与 dsh-plugin-backward-compatible-conditional-fix 经验一致）：
+#   1) 只读结构不猜版本号：有 environments 就按 v3，有 path 就按 v2；
+#   2) 写的时候各写本机结构原生字段，绝不跨结构塞未知字段；
+#   3) 数据根优先用「本机真实工作区位置」反推，派生只是最后手段；
+#   4) 每个开关都能退回 0.5.01 行为（roots.json 的 compat 段）。
+# ============================================================
+
+function Get-WorkspaceRegistryFilePath([string]$DshHome) { return (Join-Path $DshHome 'storages/workspace.json') }
+
+# 返回 { Ok, Broken, Path, Schema(0 无文件/2/3), UnitVersion, HasPath, HasEnvironments, EnvCount, Gaps }
+function Get-WorkspaceStorageProfile([string]$DshHome) {
+  $res = [ordered]@{
+    Ok = $true; Broken = $false; Path = (Get-WorkspaceRegistryFilePath $DshHome); Schema = 0
+    UnitVersion = 0; HasPath = $false; HasEnvironments = $false; EnvCount = 0; Gaps = @()
+  }
+  if (-not (Test-Path -LiteralPath $res.Path)) { return [pscustomobject]$res }
+  $obj = $null
+  try { $obj = Get-Content -LiteralPath $res.Path -Raw -Encoding UTF8 | ConvertFrom-Json }
+  catch {
+    $res.Broken = $true; $res.Ok = $false
+    $res.Gaps = @('workspace.json 不是合法 JSON：' + $_.Exception.Message)
+    return [pscustomobject]$res
+  }
+  if ($obj.unit -and ($null -ne $obj.unit.PSObject.Properties['version'])) {
+    try { $res.UnitVersion = [int]$obj.unit.version } catch { $res.UnitVersion = 0 }
+  }
+  $envCount = 0
+  if ($obj.tables -and $obj.tables.environments) { $envCount = @($obj.tables.environments.PSObject.Properties).Count }
+  $res.EnvCount = $envCount
+  $res.HasEnvironments = ($envCount -gt 0)
+  $hasPath = $false
+  if ($obj.tables -and $obj.tables.workspaces) {
+    foreach ($w in $obj.tables.workspaces.PSObject.Properties) {
+      if (($null -ne $w.Value.PSObject.Properties['path']) -and [string]$w.Value.path) { $hasPath = $true; break }
+    }
+  }
+  $res.HasPath = $hasPath
+  if ($envCount -gt 0) { $res.Schema = 3 }
+  elseif ($hasPath) { $res.Schema = 2 }
+  elseif ($res.UnitVersion -ge 3) { $res.Schema = 3 }
+  else { $res.Schema = 2 }
+  # 半残缺口：v3 但某工作区 defaultEnvironmentId 为空 / 指向不存在的 env / env 里没有 dir 资源
+  if ($res.Schema -eq 3 -and $obj.tables -and $obj.tables.workspaces) {
+    $gaps = New-Object System.Collections.ArrayList
+    foreach ($w in $obj.tables.workspaces.PSObject.Properties) {
+      $envId = ''
+      if ($null -ne $w.Value.PSObject.Properties['defaultEnvironmentId']) { $envId = [string]$w.Value.defaultEnvironmentId }
+      if (-not $envId) { [void]$gaps.Add(('{0}: 缺 defaultEnvironmentId' -f $w.Name)); continue }
+      $env = $null
+      if ($obj.tables.environments) { $env = $obj.tables.environments.PSObject.Properties[$envId] }
+      if (-not $env) { [void]$gaps.Add(('{0}: 环境 {1} 不存在' -f $w.Name, $envId)); continue }
+      $hasDir = $false
+      foreach ($r in @($env.Value.resources)) { if ([string]$r.kind -eq 'dir' -and [string]$r.path) { $hasDir = $true; break } }
+      if (-not $hasDir) { [void]$gaps.Add(('{0}: 环境里没有 dir 资源' -f $w.Name)) }
+    }
+    $res.Gaps = @($gaps)
+  }
+  return [pscustomobject]$res
+}
+
+# 读一个工作区的本机路径：v3 走 defaultEnvironmentId → resources[dir]，再退回 path（原逻辑）
+function Get-WorkspacePathFromRegistry($reg, [string]$wsId) {
+  if (-not $reg -or -not $reg.tables -or -not $reg.tables.workspaces) { return '' }
+  $w = $reg.tables.workspaces.PSObject.Properties[$wsId]
+  if (-not $w) { return '' }
+  $p = ''
+  $envId = ''
+  if ($null -ne $w.Value.PSObject.Properties['defaultEnvironmentId']) { $envId = [string]$w.Value.defaultEnvironmentId }
+  if ($envId -and $reg.tables.environments) {
+    $env = $reg.tables.environments.PSObject.Properties[$envId]
+    if ($env -and $env.Value.resources) {
+      foreach ($r in @($env.Value.resources)) {
+        if (([string]$r.kind -eq 'dir') -and [string]$r.path) { $p = [string]$r.path; break }
+      }
+    }
+  }
+  if (-not $p -and ($null -ne $w.Value.PSObject.Properties['path'])) { $p = [string]$w.Value.path }
+  return $p
+}
+
+function Get-WorkspacePathMap($reg) {
+  $map = @{}
+  if (-not $reg -or -not $reg.tables -or -not $reg.tables.workspaces) { return $map }
+  foreach ($w in $reg.tables.workspaces.PSObject.Properties) { $map[[string]$w.Name] = (Get-WorkspacePathFromRegistry $reg ([string]$w.Name)) }
+  return $map
+}
+
+function New-DeterministicGuid([string]$seed) {
+  $md5 = [Security.Cryptography.MD5]::Create()
+  try { $b = $md5.ComputeHash([Text.Encoding]::UTF8.GetBytes([string]$seed)) } finally { $md5.Dispose() }
+  $s = [BitConverter]::ToString($b).Replace('-', '').ToLowerInvariant()
+  return ('{0}-{1}-{2}-{3}-{4}' -f $s.Substring(0, 8), $s.Substring(8, 4), $s.Substring(12, 4), $s.Substring(16, 4), $s.Substring(20, 12))
+}
+
+# ---------- 原子写 ----------
+function Write-TextAtomic([string]$Path, [string]$Text) {
+  $dir = Split-Path -Parent $Path
+  if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+  $tmp = $Path + '.tmp-sync'
+  [IO.File]::WriteAllText($tmp, $Text, (New-Object Text.UTF8Encoding($false)))
+  if (Test-Path -LiteralPath $Path) {
+    try { Move-Item -LiteralPath $tmp -Destination $Path -Force -ErrorAction Stop }
+    catch {
+      Copy-Item -LiteralPath $tmp -Destination $Path -Force
+      Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+    }
+  } else {
+    Move-Item -LiteralPath $tmp -Destination $Path -Force
+  }
+  return $Path
+}
+
+# ---------- 数据根 ----------
+function Test-DataRootPath([string]$Path, [string]$AppRoot, [string]$DshHome) {
+  $r = [ordered]@{ Ok = $false; Reason = '' }
+  if (-not $Path) { $r.Reason = '空路径'; return [pscustomobject]$r }
+  $p = ([string]$Path).TrimEnd('\', '/')
+  if ($p -match '^[A-Za-z]:$') { $r.Reason = '不能是盘符根'; return [pscustomobject]$r }
+  $fwd = $p.Replace('\', '/')
+  $cmp = [System.StringComparison]::OrdinalIgnoreCase
+  if ($AppRoot) {
+    $ar = $AppRoot.Replace('\', '/').TrimEnd('/')
+    if (($fwd -ieq $ar) -or $fwd.StartsWith($ar + '/', $cmp)) {
+      $r.Reason = '不能位于客户端安装目录内（覆盖安装会整目录替换）'
+      return [pscustomobject]$r
+    }
+  }
+  if ($DshHome) {
+    $dh = $DshHome.Replace('\', '/').TrimEnd('/')
+    if (($fwd -ieq $dh) -or $fwd.StartsWith($dh + '/', $cmp)) {
+      $r.Reason = '不能位于 .dsh 目录内（会和同步内容互相嵌套）'
+      return [pscustomobject]$r
+    }
+  }
+  $r.Ok = $true
+  return [pscustomobject]$r
+}
+
+# 本机已有工作区路径的父目录众数（默认工作区不参与，避免把数据根定到 Documents）
+function Get-WorkspaceParentMode([string]$DshHome) {
+  $p = Get-WorkspaceRegistryFilePath $DshHome
+  if (-not (Test-Path -LiteralPath $p)) { return '' }
+  $reg = $null
+  try { $reg = Get-Content -LiteralPath $p -Raw -Encoding UTF8 | ConvertFrom-Json } catch { return '' }
+  $map = Get-WorkspacePathMap $reg
+  $counts = @{}
+  foreach ($k in @($map.Keys)) {
+    $v = [string]$map[$k]
+    if (-not $v) { continue }
+    $v = $v.TrimEnd('\', '/')
+    if ((Split-Path -Leaf $v) -ieq 'default-workspace') { continue }
+    if ($v -match '^[A-Za-z]:$') { continue }
+    $parent = Split-Path -Parent $v
+    if (-not $parent) { continue }
+    if (-not $counts.ContainsKey($parent)) { $counts[$parent] = 0 }
+    $counts[$parent] = [int]$counts[$parent] + 1
+  }
+  $best = ''; $bestN = 0
+  foreach ($k in @($counts.Keys)) { if ([int]$counts[$k] -gt $bestN) { $best = [string]$k; $bestN = [int]$counts[$k] } }
+  return $best
+}
+
+# 数据根解析：① 面板 dataRoot ② 本机工作区父目录众数 ③ roots.json workspaceHome ④ parent(APP_ROOT)\DSH-Workspaces ⑤ %LOCALAPPDATA%
+function Resolve-DataRoot([string]$DshHome, [string]$AppRoot, [string]$ParamWorkspaceHome = '') {
+  $out = [ordered]@{ Path = ''; Source = ''; Rejected = @() }
+  $panelRoot = ''
+  $f = Get-SyncRootsPath $DshHome
+  if (Test-Path -LiteralPath $f) {
+    try {
+      $j = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
+      if ($null -ne $j.PSObject.Properties['dataRoot']) { $panelRoot = [string]$j.dataRoot }
+    } catch { }
+  }
+  $roots = Get-SyncRoots $DshHome $AppRoot $ParamWorkspaceHome
+  $cands = New-Object System.Collections.ArrayList
+  if ($panelRoot) { [void]$cands.Add([pscustomobject]@{ P = $panelRoot; S = 'panel' }) }
+  $mode = Get-WorkspaceParentMode $DshHome
+  if ($mode) { [void]$cands.Add([pscustomobject]@{ P = $mode; S = 'detected' }) }
+  if ($roots.workspaceHome) { [void]$cands.Add([pscustomobject]@{ P = [string]$roots.workspaceHome; S = 'roots' }) }
+  if ($AppRoot) {
+    $parent = Split-Path -Parent ($AppRoot.TrimEnd('\', '/'))
+    if ($parent) { [void]$cands.Add([pscustomobject]@{ P = (Join-Path $parent 'DSH-Workspaces'); S = 'derived' }) }
+  }
+  if ($env:LOCALAPPDATA) { [void]$cands.Add([pscustomobject]@{ P = (Join-Path $env:LOCALAPPDATA 'DSH-Workspaces'); S = 'localappdata' }) }
+  if ($ParamWorkspaceHome) { [void]$cands.Add([pscustomobject]@{ P = $ParamWorkspaceHome; S = 'param' }) }
+  foreach ($c in $cands) {
+    $chk = Test-DataRootPath ([string]$c.P) $AppRoot $DshHome
+    if ($chk.Ok) { $out.Path = ([string]$c.P).TrimEnd('\', '/'); $out.Source = [string]$c.S; break }
+    $out.Rejected += ('{0}（{1}）：{2}' -f $c.P, $c.S, $chk.Reason)
+  }
+  return [pscustomobject]$out
+}
+
+# 把数据根写进 roots.json：dataRoot 与 workspaceHome 双键同值（老版本 pick() 丢未知键时靠 workspaceHome 兜住）
+function Save-DataRoot([string]$DshHome, [string]$DataRoot, [string]$Source = 'panel') {
+  $f = Get-SyncRootsPath $DshHome
+  $j = [ordered]@{ version = 2; appRoot = ''; dshHome = $DshHome; workspaceHome = ''; dataRoot = ''; dataRootSource = ''; custom = [ordered]@{}; confirmed = @(); updatedAt = '' }
+  if (Test-Path -LiteralPath $f) {
+    try {
+      $e = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
+      if ($e.appRoot) { $j.appRoot = [string]$e.appRoot }
+      if ($e.dshHome) { $j.dshHome = [string]$e.dshHome }
+      if ($e.custom) { foreach ($k in @($e.custom.PSObject.Properties.Name)) { $j.custom[$k] = [string]$e.custom.$k } }
+      if ($e.confirmed) { $j.confirmed = @($e.confirmed) }
+      if ($null -ne $e.PSObject.Properties['migrateDefaultWorkspace']) { $j['migrateDefaultWorkspace'] = [bool]$e.migrateDefaultWorkspace }
+      if ($null -ne $e.PSObject.Properties['compat']) { $j['compat'] = $e.compat }
+    } catch { }
+  }
+  $j.workspaceHome = $DataRoot
+  $j.dataRoot = $DataRoot
+  $j.dataRootSource = $Source
+  $j.updatedAt = (Get-Date).ToString('s')
+  Write-TextAtomic $f (($j | ConvertTo-Json -Depth 6) + "`n")
+  return $f
+}
+
+# ---------- 记忆目录 ----------
+# 优先环境变量，其次本机 cordis.patch.yml 里 mnemon 的 dataDir，最后退回 <APP_ROOT>\mnemon（0.5.01 行为）
+function Get-MnemonDataDirInfo([string]$AppRoot, [string]$DshHome, [string]$ProfileName = 'desktop') {
+  $out = [ordered]@{ Path = ''; Source = 'default' }
+  if ($env:MNEMON_DATA_DIR) { $out.Path = ([string]$env:MNEMON_DATA_DIR).TrimEnd('\', '/'); $out.Source = 'env'; return [pscustomobject]$out }
+  $patch = Join-Path $DshHome ('profiles\' + $ProfileName + '\cordis.patch.yml')
+  if (Test-Path -LiteralPath $patch) {
+    foreach ($d in @(Get-CordisDataDirs $patch)) {
+      if ([string]$d.id -ine 'mnemon') { continue }
+      $v = [string]$d.dataDir
+      $roots = Get-SyncRoots $DshHome $AppRoot ''
+      $v = $v.Replace('{{APP_ROOT}}', (ConvertTo-FwdPath $AppRoot)).Replace('{{DSH_HOME}}', (ConvertTo-FwdPath $DshHome)).Replace('{{WORKSPACE_HOME}}', (ConvertTo-FwdPath ([string]$roots.workspaceHome)))
+      if ($v -and ($v -notmatch '\{\{')) { $out.Path = $v.TrimEnd('\', '/').Replace('/', '\'); $out.Source = 'config'; return [pscustomobject]$out }
+    }
+  }
+  $out.Path = (Join-Path $AppRoot 'mnemon')
+  $out.Source = 'default'
+  return [pscustomobject]$out
+}
+
+# 改写 cordis.patch.yml 里 mnemon 的 dataDir 行（保持其它内容与 BOM 原样）
+function Set-CordisDataDir([string]$PatchPath, [string]$Id, [string]$NewDir) {
+  if (-not (Test-Path -LiteralPath $PatchPath)) { return $false }
+  $bytes = [IO.File]::ReadAllBytes($PatchPath)
+  $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+  $enc = New-Object Text.UTF8Encoding($false)
+  $text = $enc.GetString($bytes)
+  if ($bom -and $text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) { $text = $text.Substring(1) }
+  $lines = $text -split "`r?`n"
+  $curId = ''
+  $hit = $false
+  for ($i = 0; $i -lt $lines.Count; $i++) {
+    if ($lines[$i] -match '^\s*-\s*id:\s*(.+?)\s*$') { $curId = $matches[1].Trim().Trim('"', "'"); continue }
+    if ($curId -ieq $Id -and $lines[$i] -match '^(\s*dataDir:\s*)(.+?)(\s*)$') {
+      $lines[$i] = $matches[1] + $NewDir.Replace('\', '/') + $matches[3]
+      $hit = $true
+      $curId = ''
+    }
+  }
+  if (-not $hit) { return $false }
+  $newText = ($lines -join "`r`n")
+  [IO.File]::WriteAllText($PatchPath, $newText, (New-Object Text.UTF8Encoding($bom)))
+  return $true
+}
+
+# ---------- 兼容开关（roots.json 的 compat 段，默认全开） ----------
+$script:CompatDefaults = [ordered]@{
+  'roots.v3Adapter'        = $true
+  'roots.dataRootFromPanel' = $true
+  'roots.mnemonFromConfig' = $true
+  'roots.autoHealLinks'    = $true
+  'roots.preferLocalPath'  = $true
+  'roots.atomicWrite'      = $true
+}
+function Get-CompatFlags([string]$DshHome) {
+  $o = [ordered]@{}
+  foreach ($k in $script:CompatDefaults.Keys) { $o[$k] = [bool]$script:CompatDefaults[$k] }
+  $f = Get-SyncRootsPath $DshHome
+  if (Test-Path -LiteralPath $f) {
+    try {
+      $j = Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json
+      if ($j.compat) {
+        foreach ($p in $j.compat.PSObject.Properties) {
+          if ($o.Contains($p.Name)) { $o[$p.Name] = [bool]$p.Value }
+        }
+      }
+    } catch { }
+  }
+  return $o
+}
+function Test-CompatFlag([string]$DshHome, [string]$Id) {
+  $f = Get-CompatFlags $DshHome
+  if ($f.Contains($Id)) { return [bool]$f[$Id] }
+  return $true
+}
+
+# ---------- 目录链接（兼容层） ----------
+function Get-DirectoryLinkState([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return 'missing' }
+  try {
+    $it = Get-Item -LiteralPath $Path -Force
+    if ($it.LinkType) { return 'link' }
+    $child = @(Get-ChildItem -LiteralPath $Path -Force -ErrorAction SilentlyContinue)
+    if ($child.Count -eq 0) { return 'emptydir' }
+    return 'realdir'
+  } catch { return 'unknown' }
+}
+
+function Ensure-DirectoryJunction([string]$LinkPath, [string]$Target) {
+  $r = [ordered]@{ Ok = $false; Action = 'none'; Reason = '' }
+  if (-not $Target) { $r.Reason = '目标为空'; return [pscustomobject]$r }
+  if ($Target -match '^\\\\') { $r.Reason = 'UNC 目标不支持目录链接'; return [pscustomobject]$r }
+  if (-not (Test-Path -LiteralPath $Target)) { $r.Reason = '目标不存在'; return [pscustomobject]$r }
+  $state = Get-DirectoryLinkState $LinkPath
+  if ($state -eq 'link') {
+    try {
+      $it = Get-Item -LiteralPath $LinkPath -Force
+      $tgt = @($it.Target)[0]
+      if ($tgt -and ([string]$tgt).TrimEnd('\', '/') -ieq $Target.TrimEnd('\', '/')) { $r.Ok = $true; $r.Action = 'already'; return [pscustomobject]$r }
+      $r.Ok = $true; $r.Action = 'other-link'; $r.Reason = ('已是指向 {0} 的链接，未改动' -f $tgt)
+      return [pscustomobject]$r
+    } catch { $r.Ok = $true; $r.Action = 'link-unknown'; return [pscustomobject]$r }
+  }
+  if ($state -eq 'realdir') { $r.Reason = '本机是非空真实目录，绝不覆盖'; return [pscustomobject]$r }
+  if ($state -eq 'emptydir') {
+    try { Remove-Item -LiteralPath $LinkPath -Force -Recurse -ErrorAction Stop } catch { $r.Reason = '无法移除空目录：' + $_.Exception.Message; return [pscustomobject]$r }
+  }
+  $parent = Split-Path -Parent $LinkPath
+  if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+  try {
+    New-Item -ItemType Junction -Path $LinkPath -Target $Target -ErrorAction Stop | Out-Null
+    $r.Ok = $true; $r.Action = 'created'
+  } catch {
+    $r.Reason = '建链接失败（可能需要管理员）：' + $_.Exception.Message
+  }
+  return [pscustomobject]$r
+}
+
+# ---------- 登记表写路径（按结构写原生字段） ----------
+# $tables 是 [ordered] 字典：tables['workspaces'] / tables['environments'] 都是 [ordered] 字典
+function Set-WorkspacePathInTables($tables, [string]$wsId, [string]$NewPath, [int]$Schema) {
+  if (-not $tables -or -not $tables.Contains('workspaces')) { return $false }
+  $ws = $tables['workspaces']
+  if (-not $ws.Contains($wsId)) { return $false }
+  $rec = $ws[$wsId]
+  $stamp = (Get-Date).ToString('o')
+  if ($Schema -eq 3) {
+    if (-not $tables.Contains('environments') -or $null -eq $tables['environments']) { $tables['environments'] = [ordered]@{} }
+    $envs = $tables['environments']
+    $envId = ''
+    if ($rec.Contains('defaultEnvironmentId')) { $envId = [string]$rec['defaultEnvironmentId'] }
+    if (-not $envId -or -not $envs.Contains($envId)) {
+      $envId = New-DeterministicGuid ('dsh-workspace-env:' + $wsId)
+      $rec['defaultEnvironmentId'] = $envId
+      $envs[$envId] = [ordered]@{ resources = @(); createdAt = $stamp; updatedAt = $stamp }
+    }
+    $env = $envs[$envId]
+    $res = @()
+    if ($env.Contains('resources') -and $env['resources']) {
+      foreach ($r in @($env['resources'])) {
+        $rr = [ordered]@{}
+        if ($r -is [System.Collections.IDictionary]) { foreach ($k in @($r.Keys)) { $rr[$k] = $r[$k] } }
+        else { foreach ($q in $r.PSObject.Properties) { $rr[$q.Name] = $q.Value } }
+        if ([string]$rr['kind'] -eq 'dir') { $rr['path'] = $NewPath }
+        $res += $rr
+      }
+    }
+    if ($res.Count -eq 0) { $res = @([ordered]@{ kind = 'dir'; path = $NewPath }) }
+    $env['resources'] = $res
+    $env['updatedAt'] = $stamp
+    return $true
+  }
+  $rec['path'] = $NewPath
+  return $true
+}
+
+# 把 workspace.json 读成「保持顺序的字典树」，供读-改-写使用（未知字段/未知表原样保留）
+function ConvertTo-OrderedRegistry($obj) {
+  $tables = [ordered]@{}
+  if ($obj.tables) {
+    foreach ($p in $obj.tables.PSObject.Properties) {
+      if ($p.Name -eq 'workspaces') { continue }
+      if ($p.Name -eq 'environments') {
+        $envs = [ordered]@{}
+        foreach ($q in $p.Value.PSObject.Properties) {
+          $rec = [ordered]@{}
+          foreach ($z in $q.Value.PSObject.Properties) {
+            if ($z.Name -eq 'resources') {
+              $arr = @()
+              foreach ($r in @($z.Value)) {
+                $rr = [ordered]@{}
+                foreach ($y in $r.PSObject.Properties) { $rr[$y.Name] = $y.Value }
+                $arr += $rr
+              }
+              $rec['resources'] = $arr
+            } else { $rec[$z.Name] = $z.Value }
+          }
+          $envs[$q.Name] = $rec
+        }
+        $tables['environments'] = $envs
+        continue
+      }
+      $tables[$p.Name] = $p.Value
+    }
+  }
+  $wsOut = [ordered]@{}
+  if ($obj.tables -and $obj.tables.workspaces) {
+    foreach ($p in $obj.tables.workspaces.PSObject.Properties) {
+      $rec = [ordered]@{}
+      foreach ($q in $p.Value.PSObject.Properties) { $rec[$q.Name] = $q.Value }
+      $wsOut[$p.Name] = $rec
+    }
+  }
+  $tables['workspaces'] = $wsOut
+  return $tables
+}
+
+# ---------- 工作区迁移（把安装目录内的工作区搬到数据根） ----------
+# 只做「复制 → 校验 → 改登记 → 旧位置留链接」，绝不删源目录；失败保持原状可重试。
+function Move-WorkspaceToDataRoot([string]$DshHome, [string]$DataRoot, [string]$WsId, [string]$Slot, [switch]$KeepLink) {
+  $r = [ordered]@{ Ok = $false; Id = $WsId; Slot = $Slot; From = ''; To = ''; Files = 0; Bytes = 0; Link = 'none'; Reason = '' }
+  $regPath = Get-WorkspaceRegistryFilePath $DshHome
+  if (-not (Test-Path -LiteralPath $regPath)) { $r.Reason = '本机没有 workspace.json'; return [pscustomobject]$r }
+  $profile = Get-WorkspaceStorageProfile $DshHome
+  if ($profile.Broken) { $r.Reason = 'workspace.json 已损坏，先修复再迁移'; return [pscustomobject]$r }
+  $reg = $null
+  try { $reg = Get-Content -LiteralPath $regPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { $r.Reason = ('读登记表失败：' + $_.Exception.Message); return [pscustomobject]$r }
+  $src = Get-WorkspacePathFromRegistry $reg $WsId
+  $r.From = $src
+  if (-not $src) { $r.Reason = '登记表里读不到这个工作区的路径'; return [pscustomobject]$r }
+  $leaf = if ($Slot) { $Slot } else { Split-Path -Leaf ($src.TrimEnd('\', '/')) }
+  $dst = Join-Path $DataRoot $leaf
+  $r.To = $dst
+  $chk = Test-DataRootPath $dst '' $DshHome
+  if (-not $chk.Ok) { $r.Reason = ('目标不合法：' + $chk.Reason); return [pscustomobject]$r }
+  if ($src.TrimEnd('\', '/') -ieq $dst.TrimEnd('\', '/')) { $r.Ok = $true; $r.Reason = '已在数据根内'; return [pscustomobject]$r }
+  if (Test-Path -LiteralPath $dst) {
+    $child = @(Get-ChildItem -LiteralPath $dst -Force -ErrorAction SilentlyContinue)
+    if ($child.Count -gt 0) { $r.Reason = ('目标已存在且非空：{0}' -f $dst); return [pscustomobject]$r }
+  }
+  $srcExists = Test-Path -LiteralPath $src
+  if ($srcExists) {
+    $files = @(Get-TreeFiles -Root $src -Quiet -SkipReparse)
+    $r.Files = $files.Count
+    foreach ($f in $files) { $r.Bytes += [long]$f.Length }
+    $free = 0
+    try { $free = [long](Get-PSDrive -Name ([IO.Path]::GetPathRoot($dst).TrimEnd(':', '\'))).Free } catch { $free = 0 }
+    if ($free -gt 0 -and $free -lt [long]($r.Bytes * 1.2)) { $r.Reason = ('目标盘空间不足：需约 {0:N0} MB，剩余 {1:N0} MB' -f ($r.Bytes * 1.2 / 1MB), ($free / 1MB)); return [pscustomobject]$r }
+    if (-not (Test-Path -LiteralPath $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
+    $rc = Start-Process -FilePath 'robocopy.exe' -ArgumentList @(('"' + $src + '"'), ('"' + $dst + '"'), '/E', '/COPY:DAT', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NJS', '/NP') -Wait -PassThru -WindowStyle Hidden
+    if ($rc.ExitCode -ge 8) { $r.Reason = ('robocopy 失败，退出码 {0}' -f $rc.ExitCode); return [pscustomobject]$r }
+    $dstFiles = @(Get-TreeFiles -Root $dst -Quiet -SkipReparse)
+    $dstBytes = [long]0
+    foreach ($f in $dstFiles) { $dstBytes += [long]$f.Length }
+    if ($dstFiles.Count -ne $r.Files -or $dstBytes -ne $r.Bytes) {
+      $r.Reason = ('复制校验不一致：源 {0} 文件/{1} 字节，目标 {2} 文件/{3} 字节（源目录未动，可重试）' -f $r.Files, $r.Bytes, $dstFiles.Count, $dstBytes)
+      return [pscustomobject]$r
+    }
+  } else {
+    if (-not (Test-Path -LiteralPath $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
+  }
+  # 改登记表（读-改-写 + 原子写）
+  $backup = Join-Path $DshHome ('backups\config-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+  New-Item -ItemType Directory -Path $backup -Force | Out-Null
+  Copy-Item -LiteralPath $regPath -Destination (Join-Path $backup 'workspace-registry-before.json') -Force
+  $tables = ConvertTo-OrderedRegistry $reg
+  $schema = $profile.Schema
+  [void](Set-WorkspacePathInTables $tables $WsId $dst $schema)
+  $newReg = [ordered]@{}
+  if ($reg.unit) { $newReg['unit'] = $reg.unit }
+  if ($reg.global) { $newReg['global'] = $reg.global }
+  $newReg['tables'] = $tables
+  Write-TextAtomic $regPath (((($newReg | ConvertTo-Json -Depth 20) -replace "`r`n", "`n")) + "`n")
+  if ($srcExists -and $KeepLink) {
+    $lk = Ensure-DirectoryJunction $src $dst
+    $r.Link = $(if ($lk.Ok) { [string]$lk.Action } else { 'failed: ' + [string]$lk.Reason })
+  }
+  $r.Ok = $true
+  return [pscustomobject]$r
 }

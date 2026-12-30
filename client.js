@@ -251,7 +251,7 @@ window.__ModuleLoader__.load({
       workspace: ['09 · 工作区', '09 · Workspace'],
       feedback: ['10 · 反馈', '10 · Feedback'],
     }
-    const SECTION_SEQ = ['overview', 'conflict', 'roots', 'targets', 'automation', 'restore', 'scope', 'extra', 'workspace', 'feedback']
+    const SECTION_SEQ = ['overview', 'conflict', 'roots', 'targets', 'automation', 'restore', 'scope', 'storage', 'extra', 'workspace', 'feedback']
     const chapterOf = (id) => { const pair = CHAPTER_LABEL[id]; return pair ? M(pair[0], pair[1]) : '' }
 
     /**
@@ -881,6 +881,243 @@ window.__ModuleLoader__.load({
       try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
       if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
       return body
+    }
+
+    /** 工作区存储：GET 体检（数据根 / 记忆目录 / 逐条落点），POST migrate|setpolicy|setcompat。 */
+    async function callWorkspaceStorage(payload) {
+      const res = await fetch('/config-sync/workspace-storage', payload
+        ? {
+          method: 'POST',
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: jsonHeaders(),
+          body: JSON.stringify(payload),
+        }
+        : { cache: 'no-store', credentials: 'same-origin', headers: langHeaders() })
+      const text = await res.text()
+      let body
+      try { body = text ? JSON.parse(text) : null } catch { throw badJson(res) }
+      if (!res.ok || !body || body.ok !== true) throw new Error((body && body.error) || `${res.status}`)
+      return body
+    }
+
+    /**
+     * 工作区存储卡（0.5.02）。
+     *
+     * 解决的问题：工作区建在安装目录里，DSH 覆盖升级会整目录替换 → 工作区连同会话一起没了。
+     * 这张卡把「数据根 / 记忆目录 / 每个工作区的落点」摊开，并把迁移做成一次点击：
+     * 复制 → 校验 → 改登记表 → 旧位置留链接，绝不删源（搬完还能手动回退）。
+     */
+    function WorkspaceStorageCard() {
+      const [data, setData] = react.useState(null)
+      const [busy, setBusy] = react.useState(false)
+      const [err, setErr] = react.useState('')
+      const [msg, setMsg] = react.useState('')
+      const [sel, setSel] = react.useState({})
+      const [keepLink, setKeepLink] = react.useState(true)
+      const [confirming, setConfirming] = react.useState(false)
+      const [showCompat, setShowCompat] = react.useState(false)
+
+      const load = async () => {
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          const r = await callWorkspaceStorage()
+          setData(r)
+          // 默认勾选：不在数据根里、且目录真实存在的那些（已经就位的没必要勾）
+          const nextSel = {}
+          for (const row of (r.rows || [])) {
+            nextSel[row.id] = row.exists && !row.inDataRoot
+          }
+          setSel(nextSel)
+        } catch (e) {
+          setErr(String((e && e.message) || e))
+        } finally { setBusy(false) }
+      }
+      react.useEffect(() => { load() }, [])
+
+      const rows = (data && data.rows) || []
+      const selected = rows.filter((r) => sel[r.id])
+      const inApp = rows.filter((r) => r.tag === 'in-app-root')
+      const missing = rows.filter((r) => r.tag === 'missing')
+      const mono = { fontFamily: 'var(--cs-font-mono)', wordBreak: 'break-all' }
+      const tagOf = (t) => ({
+        'in-app-root': { text: M('在安装目录里（危险）', 'inside install dir (risky)'), color: 'var(--dsw-alias-state-error-primary)' },
+        'in-data-root': { text: M('已在数据根', 'in data root'), color: 'var(--dsw-alias-state-success-primary, #2e7d32)' },
+        other: { text: M('数据根之外', 'outside data root'), color: 'var(--dsw-alias-state-warn-primary)' },
+        missing: { text: M('目录不存在', 'folder missing'), color: 'var(--dsw-alias-state-error-primary)' },
+      })[t] || { text: t, color: 'inherit' }
+      const fmtSize = (n) => {
+        const v = Number(n) || 0
+        if (v > 1024 * 1024 * 1024) return `${(v / 1024 / 1024 / 1024).toFixed(1)} GB`
+        if (v > 1024 * 1024) return `${(v / 1024 / 1024).toFixed(1)} MB`
+        if (v > 1024) return `${(v / 1024).toFixed(0)} KB`
+        return `${v} B`
+      }
+
+      const doMigrate = async () => {
+        const ids = selected.map((r) => r.id)
+        if (!ids.length) { setErr(M('先勾选要迁移的工作区', 'Select the workspaces to move first')); return }
+        setBusy(true); setErr(''); setMsg(''); setConfirming(false)
+        try {
+          const r = await callWorkspaceStorage({ action: 'migrate', ids, keepLink })
+          const done = (r.results || []).filter((x) => x.ok)
+          const fail = (r.results || []).filter((x) => !x.ok)
+          setMsg([
+            done.length ? M(`已迁移 ${done.length} 个工作区（原数据仍保留在原位置）`, `Moved ${done.length} workspace(s); the original data is still in place`) : '',
+            ...done.map((x) => `· ${x.slot} → ${x.to}（${x.files} 个文件）`),
+            ...fail.map((x) => `⚠ ${x.slot}：${x.reason}`),
+          ].filter(Boolean).join(' '))
+          await load()
+        } catch (e) {
+          setErr(String((e && e.message) || e))
+        } finally { setBusy(false) }
+      }
+
+      const setPolicy = async (policy) => {
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          await callWorkspaceStorage({ action: 'setpolicy', policy })
+          setMsg(policy === 'unify'
+            ? M('已设为「统一到数据根」：拉取时默认工作区也会落到数据根', 'Set to "unify": the default workspace will also live in the data root on pull')
+            : M('已设为「保留本机」：默认工作区留在它现在的位置', 'Set to "keep": the default workspace stays where it is'))
+          await load()
+        } catch (e) {
+          setErr(String((e && e.message) || e))
+        } finally { setBusy(false) }
+      }
+
+      const setCompat = async (key, value) => {
+        setBusy(true); setErr(''); setMsg('')
+        try {
+          const r = await callWorkspaceStorage({ action: 'setcompat', compat: { [key]: value } })
+          setData((d) => ({ ...(d || {}), compat: r.compat || (d && d.compat) || {} }))
+        } catch (e) {
+          setErr(String((e && e.message) || e))
+        } finally { setBusy(false) }
+      }
+
+      const compatItems = [
+        { key: 'roots.v3Adapter', label: M('读写工作区登记表 v3 结构', 'Read/write registry schema v3'), hint: M('新版 DSH 把工作区路径存在 environments 表里，关掉会读不到路径', 'Newer DSH keeps workspace paths in the environments table; turning this off loses them') },
+        { key: 'roots.dataRootFromPanel', label: M('以面板设置的数据根为准', 'Honour the data root set in the panel'), hint: M('关掉就只用自动探测出来的目录', 'Off = only use the auto-detected folder') },
+        { key: 'roots.mnemonFromConfig', label: M('记忆目录按本机配置对齐', 'Realign the memory folder from local config'), hint: M('拉取后把 cordis.patch.yml 的 dataDir 改成本机实际位置', 'After a pull, point cordis.patch.yml dataDir at the real local folder') },
+        { key: 'roots.autoHealLinks', label: M('自动补安装目录里的链接', 'Auto-heal links in the install folder'), hint: M('旧会话记着的是安装目录里的路径，覆盖升级后会失效', 'Old sessions remember install-folder paths, which an in-place upgrade wipes') },
+        { key: 'roots.preferLocalPath', label: M('优先本机已有路径', 'Prefer the existing local path'), hint: M('本机目录已存在就沿用，不按仓库里的值重指', 'Keep the existing local folder instead of re-pointing to the repo value') },
+        { key: 'roots.atomicWrite', label: M('登记表原子写入', 'Atomic registry writes'), hint: M('先写临时文件再替换，避免写一半断电留下坏文件', 'Write to a temp file first so a crash cannot leave a broken file') },
+      ]
+
+      return h('div', { className: 'cs-card', style: S.card },
+        h('div', { style: S.cardHead },
+          h('div', { style: S.cardTitle }, M('工作区存储', 'Workspace storage')),
+          h('div', { style: { flex: 1 } }, null),
+          inApp.length
+            ? h('span', { style: { ...S.chip, color: 'var(--dsw-alias-state-error-primary)' } }, M(`${inApp.length} 个在安装目录里`, `${inApp.length} inside install dir`))
+            : (data ? h('span', { style: { ...S.chip, color: 'var(--dsw-alias-state-success-primary, #2e7d32)' } }, M('落点正常', 'All good')) : null),
+          h('div', { style: S.actions },
+            h('button', { type: 'button', style: S.btn, disabled: busy, onClick: load },
+              busy ? M('体检中…', 'Checking…') : M('重新体检', 'Re-check')))),
+        data
+          ? h('div', { style: S.kvRow },
+            h('div', { style: S.kvKey }, M('数据根', 'Data root')),
+            h('div', { style: S.kvVal },
+              h('div', { style: mono }, data.dataRoot || '—'),
+              h('div', { style: S.footnote },
+                M(`来源 ${data.dataRootSource || '?'} · 登记表结构 v${data.schema || '?'}${data.schemaBroken ? '（读坏了）' : ''}`,
+                  `Source ${data.dataRootSource || '?'} · registry schema v${data.schema || '?'}${data.schemaBroken ? ' (unreadable)' : ''}`))))
+          : h('div', { style: S.hint }, M('读取中…', 'Loading…')),
+        // 危险提示：工作区还在安装目录里
+        inApp.length
+          ? h('div', { style: { ...S.panel, gap: '4px' } },
+            h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } },
+              M(`有 ${inApp.length} 个工作区建在客户端安装目录里：DSH 覆盖升级会把整个安装目录替换掉，这些工作区和里面的会话会一起消失。勾选它们、点「迁移到数据根」即可。`,
+                `${inApp.length} workspace(s) live inside the client install folder. An in-place DSH upgrade replaces that whole folder and takes the workspaces (and their sessions) with it. Tick them and click "Move to data root".`)))
+          : null,
+        missing.length
+          ? h('div', { style: { ...S.panel, gap: '4px' } },
+            h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-warn-primary)' } },
+              M(`${missing.length} 个工作区的目录本机不存在：拉取时插件会按数据根重建空目录（内容不在本机，需要从别的机器/旧副本恢复）。`,
+                `${missing.length} workspace folder(s) do not exist here. A pull recreates empty folders; the content itself must come from another machine or an older copy.`)))
+          : null,
+        rows.length
+          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '2px' } },
+            rows.map((row) => {
+              const tg = tagOf(row.tag)
+              return h('div', { key: row.id, style: S.kvRow },
+                h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', minWidth: '190px' } },
+                  h('input', {
+                    type: 'checkbox', checked: !!sel[row.id], disabled: busy || !row.exists,
+                    onChange: (e) => setSel((s) => ({ ...s, [row.id]: e.target.checked })),
+                  }),
+                  h('span', { style: { fontWeight: 500 } }, row.title || row.id),
+                  row.isDefault ? h('span', { style: { ...S.chip, fontSize: '10px' } }, M('默认', 'default')) : null),
+                h('div', { style: S.kvVal },
+                  h('div', { style: mono }, row.path || M('（空）', '(empty)')),
+                  h('div', { style: { ...S.footnote, color: tg.color } },
+                    `${tg.text} · ${row.files} ${M('个文件', 'files')} · ${fmtSize(row.sizeBytes)}`)))
+            }))
+          : null,
+        // 迁移操作区
+        h('div', { style: { display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' } },
+          h('button', {
+            type: 'button', style: S.btnPrimary, disabled: busy || !selected.length,
+            onClick: () => setConfirming(true),
+          }, busy ? M('处理中…', 'Working…') : M(`迁移到数据根（${selected.length}）`, `Move to data root (${selected.length})`)),
+          h('label', { style: { ...S.hint, display: 'flex', gap: '6px', alignItems: 'center' } },
+            h('input', { type: 'checkbox', checked: keepLink, disabled: busy, onChange: (e) => setKeepLink(e.target.checked) }),
+            M('在旧位置留链接（旧会话还能打开）', 'Leave a link at the old location (old sessions still open)'))),
+        confirming
+          ? h('div', { style: { ...S.panel, gap: '6px' } },
+            h('div', { style: S.hint },
+              M(`将把 ${selected.length} 个工作区复制到数据根，校验文件数与体积后再改登记表；原数据不删除${keepLink ? '，旧位置留一个指向新位置的链接' : ''}。迁移期间请不要在 DSH 里操作这些工作区。`,
+                `${selected.length} workspace(s) will be copied into the data root, verified (file count and size) and then re-pointed in the registry. The original data is not deleted${keepLink ? '; a link to the new location stays behind' : ''}. Avoid touching these workspaces in DSH while it runs.`)),
+            h('div', { style: { display: 'flex', gap: '8px' } },
+              h('button', { type: 'button', style: S.btnPrimary, disabled: busy, onClick: doMigrate }, M('确认迁移', 'Confirm')),
+              h('button', { type: 'button', style: S.btn, disabled: busy, onClick: () => setConfirming(false) }, M('取消', 'Cancel'))))
+          : null,
+        // 默认工作区策略
+        data
+          ? h('div', { style: S.kvRow },
+            h('div', { style: S.kvKey }, M('默认工作区', 'Default workspace')),
+            h('div', { style: { display: 'flex', gap: '14px', alignItems: 'center', flexWrap: 'wrap' } },
+              h('label', { style: { ...S.hint, display: 'flex', gap: '6px', alignItems: 'center' } },
+                h('input', {
+                  type: 'radio', checked: (data.defaultWsPolicy || 'keep') !== 'unify', disabled: busy,
+                  onChange: () => setPolicy('keep'),
+                }),
+                M('保留本机（它在 Documents 下）', 'Keep local (it lives under Documents)')),
+              h('label', { style: { ...S.hint, display: 'flex', gap: '6px', alignItems: 'center' } },
+                h('input', {
+                  type: 'radio', checked: (data.defaultWsPolicy || 'keep') === 'unify', disabled: busy,
+                  onChange: () => setPolicy('unify'),
+                }),
+                M('也统一到数据根', 'Also unify into the data root'))))
+          : null,
+        // 高级兼容（折叠）
+        data
+          ? h('div', null,
+            h('button', {
+              type: 'button', style: { ...S.btn, alignSelf: 'flex-start' },
+              onClick: () => setShowCompat((v) => !v),
+            }, showCompat ? M('收起高级兼容', 'Hide compatibility') : M('高级兼容（6 项）', 'Compatibility (6)')),
+            showCompat
+              ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px', marginTop: '6px' } },
+                compatItems.map((it) => h('label', { key: it.key, style: { display: 'flex', gap: '8px', alignItems: 'flex-start' } },
+                  h('input', {
+                    type: 'checkbox', checked: (data.compat || {})[it.key] !== false, disabled: busy,
+                    onChange: (e) => setCompat(it.key, e.target.checked),
+                  }),
+                  h('span', null,
+                    h('div', { style: S.hint }, it.label),
+                    h('div', { style: S.footnote }, it.hint)))))
+              : null)
+          : null,
+        msg ? h('div', { style: S.hint }, msg) : null,
+        err ? h('div', { style: { ...S.hint, color: 'var(--dsw-alias-state-error-primary)' } }, M(`失败：${err}`, `Failed: ${err}`)) : null,
+        data
+          ? h('div', { style: S.footnote }, M(
+            '迁移只改「本机登记表 + 文件位置」，不动仓库里存的路径模板；推送时按数据根重新编码为 {{WORKSPACE_HOME}}（每台机器展开成自己的数据根）。',
+            'Moving only changes the local registry and file locations; the path templates stored in the repo are untouched and are re-encoded as {{WORKSPACE_HOME}} on push (each machine expands it to its own data root).'))
+          : null,
+      )
     }
 
     /** 问题反馈：GET 读 GitHub Issue 列表，POST 建 issue / 存令牌 / 补发队列，PATCH 改状态。 */
@@ -4572,6 +4809,7 @@ window.__ModuleLoader__.load({
 
                 ['restore', M('还原备份', 'Restore backup')],
                 ['scope', M('同步内容', 'Sync content')],
+                ['storage', M('工作区存储', 'Workspace storage')],
                 ['extra', M('插件数据与额外路径', 'Plugin data & extra paths')],
                 ['workspace', M('工作区显示', 'Workspace visibility')],
                 ['feedback', M('问题反馈', 'Feedback')],
@@ -4629,6 +4867,9 @@ window.__ModuleLoader__.load({
           Section(M('同步目标', 'Sync targets'), M('仓库与远端都是本机设置，改完即生效', 'Repo and remote are local settings, applied at once'), [repoCard, remoteCard].filter(Boolean), 'targets'),
           Section(M('还原备份', 'Restore backup'), M('点快照 → 确认差异 → 排队还原（退出客户端后执行）', 'Pick a snapshot → confirm the diff → queued restore (runs after the client quits)'), [restoreCard].filter(Boolean), 'restore'),
           Section(M('同步内容', 'Sync content'), M('全部同步组默认全勾；必需组锁定', 'All sync groups are checked by default; required groups are locked'), [scopeCard], 'scope'),
+          // 0.5.02：工作区存储（数据根 / 记忆目录 / 落点迁移）。放在「同步内容」之后：
+          // 先看同步什么，再看这些东西落在哪、会不会被升级清掉。
+          Section(M('工作区存储', 'Workspace storage'), M('工作区与记忆落在哪、会不会被覆盖升级清掉；一键迁到数据根（不删源）', 'Where workspaces and memory live, whether an in-place upgrade wipes them, and a one-click move into the data root (source kept)'), [h(WorkspaceStorageCard, {})], 'storage'),
           Section(M('插件数据与额外路径', 'Plugin data & extra paths'), M('插件自己的配置与数据：默认自动收，可改排除名单与体积上限', 'A plugin\'s own config and data: collected automatically, with editable exclusions and a size cap'), [extraCard], 'extra'),
           // 高级开关不再是页面分区：入口固定在页头右上角，点开是弹窗（见 togglesModal）
           // 需求4：工作区显示卡片移到「问题反馈」前
@@ -4690,6 +4931,9 @@ window.__ModuleLoader__.load({
         appRoot: (r && r.roots && r.roots.appRoot) || '',
         dshHome: (r && r.roots && r.roots.dshHome) || '',
         workspaceHome: (r && r.roots && r.roots.workspaceHome) || '',
+        // 0.5.02：数据根（工作区/记忆的落脚地）。空 = 用默认值（安装目录的父级\DSH-Workspaces）
+        dataRoot: (r && r.storage && r.storage.dataRoot) || '',
+        defaultWsPolicy: (r && r.storage && r.storage.defaultWsPolicy) || 'keep',
         custom: { ...((r && r.roots && r.roots.custom) || {}) },
       })
 
@@ -4816,6 +5060,41 @@ window.__ModuleLoader__.load({
         shown
           ? rootRows.map(rootRow)
           : h('div', { style: S.hint }, M('读取中…', 'Loading…')),
+        // 0.5.02：数据根 —— 工作区与记忆的落脚地。默认「安装目录的父级\DSH-Workspaces」，
+        // 放进安装目录里会在覆盖升级时被整目录替换（这次丢数据就是这么来的）。
+        data
+          ? h('div', { style: S.kvRow },
+            h('div', { style: S.kvKey }, M('数据根', 'Data root')),
+            isEditing
+              ? h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', flex: 1 } },
+                h('input', {
+                  type: 'text', style: S.input, value: (shown && shown.dataRoot) || '', spellCheck: false,
+                  placeholder: (data.storage && data.storage.defaultDataRoot) || 'G:\\DSH-Workspaces',
+                  onChange: (e) => setField('dataRoot', e.target.value),
+                }),
+                h('button', {
+                  type: 'button', style: S.btn, disabled: busy,
+                  title: M('填回默认值（安装目录的父级\\DSH-Workspaces）', 'Fill in the default (parent of the install folder + \\DSH-Workspaces)'),
+                  onClick: () => setField('dataRoot', (data.storage && data.storage.defaultDataRoot) || ''),
+                }, M('用默认值', 'Default')))
+              : h('div', { style: S.kvVal },
+                h('div', { style: mono }, (shown && shown.dataRoot) || M('（未设置，用默认值）', '(not set - default is used)')),
+                h('div', { style: S.footnote },
+                  M(
+                    `来源：${(data.storage && data.storage.dataRootSource) || 'derived'} · 默认 ${(data.storage && data.storage.defaultDataRoot) || '（安装目录父级\\DSH-Workspaces）'}`,
+                    `Source: ${(data.storage && data.storage.dataRootSource) || 'derived'} · default ${(data.storage && data.storage.defaultDataRoot) || '(parent of the install folder + \\DSH-Workspaces)'}`))))
+          : null,
+        // 记忆（mnemon）目录：跟着数据走，换机器由插件按本机实际位置对齐
+        data && data.storage
+          ? h('div', { style: S.kvRow },
+            h('div', { style: S.kvKey }, M('记忆目录', 'Memory folder')),
+            h('div', { style: S.kvVal },
+              h('div', { style: mono }, data.storage.mnemonDir || M('（没解析到）', '(not resolved)')),
+              h('div', { style: S.footnote },
+                M(
+                  `来源：${({ env: '环境变量 MNEMON_DATA_DIR', config: '本机 cordis.patch.yml', derived: '默认（安装目录\\mnemon）' })[data.storage.mnemonSource] || data.storage.mnemonSource || '?'} · 拉取时自动对齐到本机`,
+                  `Source: ${({ env: 'MNEMON_DATA_DIR', config: 'local cordis.patch.yml', derived: 'default (install folder\\mnemon)' })[data.storage.mnemonSource] || data.storage.mnemonSource || '?'} · realigned on every pull`))))
+          : null,
         shown && customKeys.length
           ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: '4px' } },
             h('div', { style: S.footnote }, M('自选目录（插件装在别处时要指定）', 'Custom folders (needed when plugins live elsewhere)')),

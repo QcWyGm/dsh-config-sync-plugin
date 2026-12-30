@@ -115,6 +115,27 @@ if (-not $resolvedRoot) {
 if ($AppRoot -and ($resolvedRoot -ne $AppRoot.TrimEnd('\', '/'))) { Warn "参数里的 -AppRoot（$AppRoot）对不上，已自动改用：$resolvedRoot" }
 $AppRoot = $resolvedRoot
 
+# ---------- 0.5.02 数据根（工作区 + 记忆） ----------
+# 拉取时的落点必须和本机真实数据位置一致：面板 dataRoot → 本机工作区父目录众数 → roots.json → 派生。
+# 直接把派生值当落点会把老用户的工作区整体搬到另一个盘（换机后会话目录名全变）。
+$compatFlags = Get-CompatFlags $DshHome
+$dataRootInfo = Resolve-DataRoot $DshHome $AppRoot $WorkspaceHome
+if ($dataRootInfo.Path) {
+  if ($dataRootInfo.Path -ne $WorkspaceHome) {
+    Say ('  =  数据根：{0}（来源 {1}；传入参数 {2}）' -f $dataRootInfo.Path, $dataRootInfo.Source, $WorkspaceHome)
+  }
+  $WorkspaceHome = $dataRootInfo.Path
+  if (-not (Test-Path -LiteralPath $WorkspaceHome)) {
+    try { New-Item -ItemType Directory -Path $WorkspaceHome -Force | Out-Null; Ok ('已建立数据根目录：' + $WorkspaceHome) }
+    catch { Warn ('数据根目录不存在且建立失败：{0}（{1}）' -f $WorkspaceHome, $_.Exception.Message) }
+  }
+  if ($dataRootInfo.Source -ne 'panel') {
+    try { [void](Save-DataRoot $DshHome $WorkspaceHome $dataRootInfo.Source) } catch { Warn ('写 roots.json 失败：' + $_.Exception.Message) }
+  }
+} else {
+  Warn ('解析数据根失败（{0}），沿用 -WorkspaceHome={1}' -f (@($dataRootInfo.Rejected) -join '；'), $WorkspaceHome)
+}
+
 # ---------- 客户端安装目录的路径归一化 ----------
 # 仓库里凡是「客户端安装目录」的绝对路径，一律存成 {{APP_ROOT}}/ 前缀。
 # 展开规则由 dsh-sync-common.ps1 的 Convert-AppRootText 提供：按本机 -AppRoot 的实际目录名匹配，
@@ -210,13 +231,51 @@ function Sync-WorkspaceApply {
   $appRootFwd = $AppRoot.Replace($BS,'/').TrimEnd('/')
   $wsHomeFwd  = $WorkspaceHome.Replace($BS,'/').TrimEnd('/')
 
+  # 先读本机登记表现状（v2/v3 都按结构读路径）：落点决策要用它，不能等到写回时才有
+  $localRegPathEarly = Join-Path $DshHome 'storages/workspace.json'
+  $localRegEarly = $null
+  if (Test-Path -LiteralPath $localRegPathEarly) {
+    try { $localRegEarly = Get-Content -LiteralPath $localRegPathEarly -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch { Warn ('本机 workspace.json 解析失败，落点退化为按仓库路径：' + $_.Exception.Message) }
+  }
+  $localPathById = @{}
+  $localDefaultWsId = ''
+  $localDefaultWsPath = ''
+  if ($localRegEarly) {
+    $localPathById = Get-WorkspacePathMap $localRegEarly
+    if ($localRegEarly.global) { $localDefaultWsId = [string]$localRegEarly.global.defaultWorkspaceId }
+    if ($localDefaultWsId -and $localPathById.ContainsKey($localDefaultWsId)) { $localDefaultWsPath = [string]$localPathById[$localDefaultWsId] }
+  }
+  $preferLocal = $true
+  try { $preferLocal = [bool]$compatFlags['roots.preferLocalPath'] } catch { $preferLocal = $true }
+
   # 先算好每个工作区的本机落点：{{APP_ROOT}} / {{WORKSPACE_HOME}} → 本机绝对路径
+  # 0.5.02 路径决策表（顺序不能换）：
+  #   ① 本机该工作区已有路径且目录存在 → 用本机（默认工作区永远走这条）
+  #   ② 仓库展开路径 → 用仓库
+  #   ③ 仓库路径为空/只剩尾斜杠 → <数据根>\<slot>（绝不落成数据根本身）
   # 同时带上仓库里的会话与时间戳：B 机工作台要靠这些 sessionIds 才能列出/打开历史对话
   $plan = @()
   foreach ($w in @($mf.workspaces)) {
     $p = ([string]$w.path).Replace($BS,'/')
     $p = $p.Replace($AppRootToken, $appRootFwd).Replace($WorkspaceHomeToken, $wsHomeFwd)
-    $localPath = $p.TrimEnd('/').Replace('/', $BS)
+    $repoPath = $p.TrimEnd('/').Replace('/', $BS)
+    $localExisting = [string]$localPathById[[string]$w.id]
+    $localPath = $repoPath
+    $emptyTail = (-not $repoPath) -or ($repoPath -match '[\\/]$')
+    if ($emptyTail) {
+      if ($localExisting) { $localPath = $localExisting }
+      else { $localPath = (Join-Path $WorkspaceHome $(if ([string]$w.slot) { [string]$w.slot } else { [string]$w.id })) }
+      Warn ('仓库里工作区「{0}」的路径为空（{1}），已改用 {2}' -f $w.title, [string]$w.path, $localPath)
+    } elseif ($localExisting -and (Test-Path -LiteralPath $localExisting)) {
+      if ($localExisting.TrimEnd('\','/') -ine $repoPath.TrimEnd('\','/')) {
+        Warn ('保留本机路径（与仓库不同）：{0} → {1}（仓库为 {2}）' -f $w.title, $localExisting, $repoPath)
+      }
+      $localPath = $localExisting
+      if ([string]$w.id -eq $localDefaultWsId) { Say ('  =  默认工作区以本机为准：' + $localExisting) }
+    } elseif (-not $preferLocal -and $repoPath) {
+      $localPath = $repoPath
+    }
     $plan += [pscustomobject]@{
       Id                 = [string]$w.id
       Title              = [string]$w.title
@@ -228,6 +287,17 @@ function Sync-WorkspaceApply {
       CreatedAt          = [string]$w.createdAt
       UpdatedAt          = [string]$w.updatedAt
     }
+  }
+  # 撞车保护：两个工作区落到同一路径仍会触发 DSH 的 duplicate paths 校验，先把仓库侧落点拆开
+  $seenPath = @{}
+  foreach ($eP in $plan) {
+    $kP = ([string]$eP.LocalPath).Replace('/', '\').TrimEnd('\').ToLowerInvariant()
+    if (-not $kP) { continue }
+    if ($seenPath.ContainsKey($kP)) {
+      $alt = Join-Path $WorkspaceHome $(if ($eP.Slot) { $eP.Slot } else { $eP.Id })
+      Warn ('工作区「{0}」与「{1}」落点相同（{2}），已改到 {3}' -f $eP.Title, $seenPath[$kP], $eP.LocalPath, $alt)
+      $eP.LocalPath = $alt
+    } else { $seenPath[$kP] = [string]$eP.Title }
   }
 
   # 同步内容勾选：未勾选的工作区不还原资料，但仍并进本机 workspace.json ——
@@ -304,7 +374,14 @@ function Sync-WorkspaceApply {
     }
     # 备份策略：不再无条件全量备份整个工作区（二次拉取 4.9 万文件全量备份白耗 ~100 秒）。
     # 真正的回滚点只在文件「即将被覆盖」时逐个备份，见下方 if ($need) 分支。
-    if (-not (Test-Path -LiteralPath $e.LocalPath)) { New-Item -ItemType Directory -Path $e.LocalPath -Force | Out-Null }
+    # 落点不可用（盘未挂载 / 只读 / 空间不足）只跳过这一槽，不让整次拉取回滚
+    try {
+      if (-not (Test-Path -LiteralPath $e.LocalPath)) { New-Item -ItemType Directory -Path $e.LocalPath -Force -ErrorAction Stop | Out-Null }
+    } catch {
+      Warn ('工作区「{0}」落点不可用，跳过本槽：{1}（{2}）' -f $e.Title, $e.LocalPath, $_.Exception.Message)
+      Add-SyncNotice -Kind 'workspace-unavailable' -Path $e.LocalPath -Reason ('目标目录无法创建：' + $_.Exception.Message)
+      continue
+    }
     foreach ($rel in @($repoRels.Keys)) {
       $s = $repoRels[$rel]
       $d = Join-Path $e.LocalPath $rel
@@ -329,8 +406,11 @@ function Sync-WorkspaceApply {
         try {
           Copy-Item -LiteralPath $s -Destination $d -Force -ErrorAction Stop; $nAdd++
         } catch {
-          if (-not (Test-BundleDefenderBlock $_)) { throw }
-          Add-BundleApplySkip -Rel $rel -Target $e.LocalPath -Why ([string]$_.Exception.Message)
+          # 单个文件失败不再让整轮 pull 回滚：记 notice 继续下一个（0.5.02 逐条容错）
+          $why = [string]$_.Exception.Message
+          Add-BundleApplySkip -Rel $rel -Target $e.LocalPath -Why $why
+          Add-SyncNotice -Kind 'workspace-unavailable' -Path (Join-Path $e.LocalPath $rel) -Reason ('写入失败，已跳过：' + $why)
+          Warn ('跳过（写入失败）：{0} —— {1}' -f $rel, $why)
           continue
         }
       }
@@ -371,8 +451,20 @@ function Sync-WorkspaceApply {
   $regObj = $null
   if (Test-Path -LiteralPath $registryDst) {
     Copy-Item -LiteralPath $registryDst -Destination (Join-Path $BackupDir 'workspace-registry-before.json') -Force
-    $regObj = Get-Content -LiteralPath $registryDst -Raw -Encoding UTF8 | ConvertFrom-Json
+    try { $regObj = Get-Content -LiteralPath $registryDst -Raw -Encoding UTF8 | ConvertFrom-Json }
+    catch {
+      # 损坏不再让整轮 pull 失败：把坏文件留在原地旁证，按仓库登记表重建（会话都在 sessions\，不丢）
+      $broken = $registryDst + '.broken-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+      try { Move-Item -LiteralPath $registryDst -Destination $broken -Force } catch { }
+      Warn ('本机 workspace.json 已损坏（{0}），已改名保留为 {1}，将按仓库登记表重建' -f $_.Exception.Message, $broken)
+      Add-SyncNotice -Kind 'invalid-json' -Path $registryDst -Reason ('workspace.json 损坏，已备份并重建：' + $broken)
+      $regObj = $null
+    }
   }
+  # 按本机结构决定怎么写：v2 只写 path，v3 只写 environments（绝不跨结构塞未知字段）
+  $wsProfile = Get-WorkspaceStorageProfile $DshHome
+  $wsSchema = $wsProfile.Schema
+  if ($wsSchema -eq 0) { $wsSchema = 2 }   # 全新机器按最低共同分母写 v2，v3 客户端会自动迁移
   $localTable = [ordered]@{}
   $localGlobal = [ordered]@{}
   $unitObj = $null
@@ -462,15 +554,20 @@ function Sync-WorkspaceApply {
       if ($prev.Contains('createdAt')) { $created = [string]$prev['createdAt'] }
       if ($prev.Contains('updatedAt')) { $updated = [string]$prev['updatedAt'] }
     }
-    $entry = [ordered]@{
-      path               = $e.LocalPath
-      title              = $e.Title
-      sessionIds         = @($repoSess | Where-Object { $_ -ne '' } | Sort-Object -Unique)
-      archivedSessionIds = @($repoArch | Where-Object { $_ -ne '' } | Sort-Object -Unique)
-      pinnedSessionIds   = @($repoPin  | Where-Object { $_ -ne '' } | Sort-Object -Unique)
-      createdAt          = $created
-      updatedAt          = $updated
+    $entry = [ordered]@{}
+    # 已有条目先整份复制：v3 的 defaultEnvironmentId 和其它未知字段必须原样带过去
+    if ($localTable.Contains($e.Id)) {
+      $prevAll = $localTable[$e.Id]
+      foreach ($kA in @($prevAll.Keys)) { $entry[$kA] = $prevAll[$kA] }
     }
+    $entry['title']              = $e.Title
+    $entry['sessionIds']         = @($repoSess | Where-Object { $_ -ne '' } | Sort-Object -Unique)
+    $entry['archivedSessionIds'] = @($repoArch | Where-Object { $_ -ne '' } | Sort-Object -Unique)
+    $entry['pinnedSessionIds']   = @($repoPin  | Where-Object { $_ -ne '' } | Sort-Object -Unique)
+    $entry['createdAt']          = $created
+    $entry['updatedAt']          = $updated
+    # v2 才写 path；v3 的路径在 tables.environments 里，由下面的 Set-WorkspacePathInTables 统一写
+    if ($wsSchema -eq 2) { $entry['path'] = $e.LocalPath }
     $localTable[$e.Id] = $entry
   }
   # 同一路径只能登记一个工作区：DSH 启动时会校验 duplicate paths，一张表里出现重复即
@@ -584,14 +681,56 @@ function Sync-WorkspaceApply {
   $localGlobal['workspaceIds'] = $ids
   $localGlobal['archivedSessionIds'] = @($gArchAll | Sort-Object -Unique)
   $localGlobal['pinnedSessionIds']   = @($gPinAll  | Sort-Object -Unique)
+  # 组装 tables：未知表原样保留；路径按本机结构写原生字段
+  $tablesOut = [ordered]@{}
+  if ($regObj -and $regObj.tables) {
+    foreach ($p in $regObj.tables.PSObject.Properties) {
+      if ($p.Name -eq 'workspaces' -or $p.Name -eq 'environments') { continue }
+      $tablesOut[$p.Name] = $p.Value
+    }
+  }
+  if ($wsSchema -eq 3) {
+    # environments 逐条复制（保 resources 之外字段），路径由 Set-WorkspacePathInTables 改
+    $envOut = [ordered]@{}
+    if ($regObj -and $regObj.tables -and $regObj.tables.environments) {
+      foreach ($p in $regObj.tables.environments.PSObject.Properties) {
+        $recE = [ordered]@{}
+        foreach ($q in $p.Value.PSObject.Properties) {
+          if ($q.Name -eq 'resources') {
+            $arrE = @()
+            foreach ($r in @($q.Value)) {
+              $rrE = [ordered]@{}
+              foreach ($y in $r.PSObject.Properties) { $rrE[$y.Name] = $y.Value }
+              $arrE += $rrE
+            }
+            $recE['resources'] = $arrE
+          } else { $recE[$q.Name] = $q.Value }
+        }
+        $envOut[$p.Name] = $recE
+      }
+    }
+    $tablesOut['environments'] = $envOut
+  }
+  $tablesOut['workspaces'] = $localTable
+  $planPathById = @{}
+  foreach ($eP in $plan) { $planPathById[$eP.Id] = [string]$eP.LocalPath }
+  foreach ($idP in @($localTable.Keys)) {
+    $pP = ''
+    if ($planPathById.ContainsKey([string]$idP)) { $pP = [string]$planPathById[[string]$idP] }
+    elseif ($localPathById.ContainsKey([string]$idP)) { $pP = [string]$localPathById[[string]$idP] }
+    if (-not $pP) { continue }
+    [void](Set-WorkspacePathInTables $tablesOut $idP $pP $wsSchema)
+  }
   $newReg = [ordered]@{}
   $newReg['unit'] = $unitObj
   $newReg['global'] = $localGlobal
-  $newReg['tables'] = [ordered]@{ workspaces = $localTable }
-  $regText = (($newReg | ConvertTo-Json -Depth 12) -replace "`r`n", "`n") + "`n"
+  $newReg['tables'] = $tablesOut
+  $regText = (($newReg | ConvertTo-Json -Depth 20) -replace "`r`n", "`n") + "`n"
   $regParent = Split-Path -Parent $registryDst
   if (-not (Test-Path -LiteralPath $regParent)) { New-Item -ItemType Directory -Path $regParent -Force | Out-Null }
-  [IO.File]::WriteAllText($registryDst, $regText, (New-Object Text.UTF8Encoding($false, $false)))
+  # 原子写：断电/被杀时最多留下 .tmp-sync，不会写出半截登记表
+  Write-TextAtomic $registryDst $regText
+  Ok ('工作区登记表已写入（结构 v{0}）：{1}' -f $wsSchema, $registryDst)
   Ok ('工作区登记表已' + $(if ($ReplaceWorkspaceRegistry) { '整份覆盖' } else { '按 ID 合并' }) + " → $registryDst（$($plan.Count) 个工作区）")
 
   # 0.4.57：可选对齐 session-manager 工作区归档通道（sessions.smArchiveAlign，默认关）。
@@ -648,12 +787,13 @@ function Sync-WorkspaceApply {
   # （表现为工作区点不开/新建会话报错）。所以这里按刚写出的登记表把缺的目录补出来。
   # 读文件而不是读内存里的 $localTable：那份还是占位符形态，直接 New-Item 会报 "path's format is not supported"。
   $written = Get-Content -LiteralPath $registryDst -Raw -Encoding UTF8 | ConvertFrom-Json
-  foreach ($w in @($written.tables.workspaces.PSObject.Properties)) {
-    $wp = [string]$w.Value.path
+  $writtenPaths = Get-WorkspacePathMap $written
+  foreach ($wId in @($writtenPaths.Keys)) {
+    $wp = [string]$writtenPaths[$wId]
     if (-not $wp) { continue }
     if (-not (Test-Path -LiteralPath $wp)) {
-      New-Item -ItemType Directory -Path $wp -Force | Out-Null
-      Ok ('已补建空工作区目录：{0}' -f $wp)
+      try { New-Item -ItemType Directory -Path $wp -Force -ErrorAction Stop | Out-Null; Ok ('已补建空工作区目录：{0}' -f $wp) }
+      catch { Warn ('补建空工作区目录失败（不影响登记表）：{0}（{1}）' -f $wp, $_.Exception.Message) }
     }
   }
 
@@ -1257,6 +1397,10 @@ if (-not $SkipWorkspace) {
 
 # ---------- 2. 铺 profile 配置（把 {{APP_ROOT}} 展开成本机客户端路径） ----------
 $appRootFwd = ($AppRoot -replace '\\', '/').TrimEnd('/')
+# 0.5.02：记忆目录「配置随数据走」。仓库里的 dataDir 可能是 {{APP_ROOT}}/mnemon（旧默认），
+# 而本机已经把记忆搬到数据根——这时铺完配置必须改回本机实际位置，否则记忆立刻读空。
+# 先记下铺配置之前的本机真实记忆目录。
+$mnemonDirBefore = Get-MnemonDataDirInfo $AppRoot $DshHome $ProfileName
 if (Test-SyncGroupEnabled $Scope 'profile') {
 foreach ($f in @('cordis.yml', 'cordis.patch.yml', 'pnpm-workspace.yaml', 'pnpm-lock.yaml')) {
   $src = Join-Path $RepoRoot "profile\$f"
@@ -1286,6 +1430,19 @@ foreach ($f in @('cordis.yml', 'cordis.patch.yml', 'pnpm-workspace.yaml', 'pnpm-
   Write-TextPreserveBom (Join-Path $ProfileDir $f) $raw
 }
 Ok "已写入 cordis.yml / cordis.patch.yml / pnpm-workspace.yaml / pnpm-lock.yaml（路径指向 $appRootFwd）"
+
+# 记忆目录对齐（0.5.02）：本机原本就把 mnemon 放在别处时，铺完配置再改回本机位置。
+if ($mnemonDirBefore.Source -ne 'default') {
+  $patchWritten = Join-Path $ProfileDir 'cordis.patch.yml'
+  $nowInfo = Get-MnemonDataDirInfo $AppRoot $DshHome $ProfileName
+  if (([string]$nowInfo.Path).TrimEnd('\','/') -ine ([string]$mnemonDirBefore.Path).TrimEnd('\','/')) {
+    if (Set-CordisDataDir $patchWritten 'mnemon' ([string]$mnemonDirBefore.Path)) {
+      Ok ('记忆目录已按本机实际位置对齐：{0}（仓库值 {1} 不覆盖本机配置；来源 {2}）' -f $mnemonDirBefore.Path, $nowInfo.Path, $mnemonDirBefore.Source)
+    } else {
+      Warn ('记忆目录对齐失败：cordis.patch.yml 里没找到 mnemon 的 dataDir 行（本机实际 {0}）' -f $mnemonDirBefore.Path)
+    }
+  }
+}
 
 $pkgRaw = Expand-AppRoot (Read-TextPreserveBom (Join-Path $RepoRoot 'profile\package.json')) $appRootFwd
 
@@ -1623,7 +1780,17 @@ if ($overwriteItems.Count -gt 0) {
 # 0.4.31：分区判定走通用 registry，结果必须与 0.4.29 完全一致。
 $PluginReg = Get-PluginRegistry $AppRoot $DshHome
 $mnemonSrc = Join-Path $RepoRoot 'mnemon'
-$mnemonDst = Join-Path $AppRoot 'mnemon'
+# 0.5.02：记忆目录取本机配置（环境变量 → cordis.patch.yml dataDir → 默认 <APP_ROOT>\mnemon）
+$mnemonDirInfo = Get-MnemonDataDirInfo $AppRoot $DshHome $ProfileName
+$mnemonDst = [string]$mnemonDirInfo.Path
+if ($mnemonDirInfo.Source -eq 'default') {
+  if (Test-Path -LiteralPath $mnemonDst) {
+    Warn ('记忆目录是默认位置（{0}）：它在客户端安装目录内，覆盖安装会清空。建议在面板把它改到数据根。' -f $mnemonDst)
+    Add-SyncNotice -Kind 'in-app-root' -Path $mnemonDst -Reason '记忆数据在安装目录内，升级会清空'
+  }
+} else {
+  Say ('  =  记忆目录：{0}（来源 {1}）' -f $mnemonDst, $mnemonDirInfo.Source)
+}
 if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   Warn '跳过（未勾选同步）：记忆数据（mnemon）'
 } elseif ($SkipMnemon) {

@@ -186,7 +186,7 @@ if (envInfo.isolated) {
   console.log(`  [SKIP] 自检：DSH_HOME 隔离 — selftest.isolatedHome 关着，本套自检直接操作 ${envInfo.realHome}`)
   console.log(`         会真写 settings / scope / conflict / backups，跑完靠 finally 还原，中途被杀会留下改动。`)
 }
-check('apply() 注册了路由', routes.size === 20 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update-guard') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/bundle-probe') && routes.has('/config-sync/create-repo') && routes.has('/config-sync/remote-status') && routes.has('/config-sync/cleanup-repos'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+check('apply() 注册了路由', routes.size === 21 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update-guard') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/workspace-storage') && routes.has('/config-sync/bundle-probe') && routes.has('/config-sync/create-repo') && routes.has('/config-sync/remote-status') && routes.has('/config-sync/cleanup-repos'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
 
 // --- 0.4.101：planCleanup 纯函数断言（不碰网络、不碰真实配置） ---
 {
@@ -2638,6 +2638,63 @@ dependencies\python\vcruntime140_1.dll`
   const cc = spawnSync(process.execPath, [join(root, 'clientcheck.mjs')], { encoding: 'utf8' })
   check('B5 tools/clientcheck.mjs EXIT=0', cc.status === 0,
     `${cc.status} ${(cc.stdout || '').trim().slice(-200)} ${(cc.stderr || '').trim().slice(0, 200)}`)
+
+  // --- 0.5.02：数据根 / v3 工作区登记表 / 记忆目录跟随 / 迁移 ---
+  {
+    const plugin = join(root, '..')
+    const txt = (p) => { try { return readFileSync(join(plugin, p), 'utf8').replace(/^\uFEFF/, '') } catch { return '' } }
+    const common = txt('runtime/dsh-sync-common.ps1')
+    const cap = txt('runtime/capture.ps1')
+    const app = txt('runtime/apply.ps1')
+    const ws = txt('runtime/workspace-storage.ps1')
+    const idx = txt('index.js')
+    const cli = txt('client.js')
+
+    check('0.5.02 common 提供数据根解析（Resolve-DataRoot/Test-DataRootPath/Save-DataRoot）',
+      /function Resolve-DataRoot/.test(common) && /function Test-DataRootPath/.test(common) && /function Save-DataRoot/.test(common))
+    check('0.5.02 common 优先级：面板 → 本机工作区父目录众数 → 默认派生值',
+      /Get-WorkspaceParentMode/.test(common) && common.indexOf('Get-WorkspaceParentMode') < common.indexOf('function Save-DataRoot'))
+    check('0.5.02 common 拒绝把数据根放进安装目录 / .dsh / 盘符根',
+      /不能放在客户端安装目录/.test(common) || /不能是盘符根/.test(common))
+    check('0.5.02 common 提供 v3 登记表读写（Get-WorkspaceStorageProfile/Set-WorkspacePathInTables）',
+      /function Get-WorkspaceStorageProfile/.test(common) && /function Set-WorkspacePathInTables/.test(common))
+    check('0.5.02 common 提供记忆目录解析与对齐（Get-MnemonDataDirInfo/Set-CordisDataDir）',
+      /function Get-MnemonDataDirInfo/.test(common) && /function Set-CordisDataDir/.test(common))
+    check('0.5.02 common 提供原子写与迁移（Write-TextAtomic/Move-WorkspaceToDataRoot）',
+      /function Write-TextAtomic/.test(common) && /function Move-WorkspaceToDataRoot/.test(common))
+    check('0.5.02 common 兼容开关默认 6 项全开',
+      ['roots.v3Adapter', 'roots.dataRootFromPanel', 'roots.mnemonFromConfig', 'roots.autoHealLinks', 'roots.preferLocalPath', 'roots.atomicWrite'].every((k) => common.includes(`'${k}'`)))
+    check('0.5.02 capture 接入数据根 + v3 路径映射',
+      /Resolve-DataRoot/.test(cap) && /Get-WorkspacePathMap/.test(cap) && /Get-MnemonDataDirInfo/.test(cap))
+    check('0.5.02 capture 工作区在安装目录内会记 in-app-root 告警',
+      /in-app-root/.test(cap))
+    check('0.5.02 apply 接入数据根 + 路径决策表（本机优先 / 落点撞车保护）',
+      /Resolve-DataRoot/.test(app) && /preferLocal/.test(app) && /localPathById/.test(app))
+    check('0.5.02 apply 写 v3 走 environments、写 v2 走 path（不跨结构双写）',
+      /Set-WorkspacePathInTables/.test(app) && /wsSchema/.test(app))
+    check('0.5.02 apply 落盘用原子写并逐条容错（单文件失败不中断）',
+      /Write-TextAtomic/.test(app) && /workspace-unavailable/.test(app))
+    check('0.5.02 apply 铺完 profile 后把记忆目录对齐到本机',
+      /Set-CordisDataDir/.test(app))
+    check('0.5.02 workspace-storage.ps1 存在且四种 action 齐全',
+      /Action = 'inspect'/.test(ws) && /'migrate'/.test(ws) && /'setpolicy'/.test(ws) && /'setcompat'/.test(ws))
+    check('0.5.02 workspace-storage.ps1 只往 stdout 写一行 JSON',
+      /\[Console\]::Out\.Write\(\$json\)/.test(ws) && !/^Write-Output/m.test(ws))
+    check('0.5.02 index.js 有 v3 路径解析（workspacePathOfEntry 读 environments）',
+      /function workspacePathOfEntry/.test(idx) && /tables\.environments/.test(idx))
+    check('0.5.02 index.js 注册了 /config-sync/workspace-storage 路由',
+      /ROUTE_WORKSPACE_STORAGE = '\/config-sync\/workspace-storage'/.test(idx))
+    check('0.5.02 index.js roots 保存不再丢未知键（...prev）',
+      /\.\.\.prev,/.test(idx) && /dataRootSource = 'panel'/.test(idx))
+    check('0.5.02 index.js 数据根校验（不能落进安装目录/.dsh/盘符根）',
+      /function checkDataRoot/.test(idx) && /cannot live inside the client install folder/.test(idx))
+    check('0.5.02 client.js 有工作区存储卡与三个调用动作',
+      /function WorkspaceStorageCard/.test(cli) && /callWorkspaceStorage/.test(cli) && /action: 'migrate'/.test(cli) && /action: 'setpolicy'/.test(cli) && /action: 'setcompat'/.test(cli))
+    check('0.5.02 client.js 本机路径卡带数据根与记忆目录行',
+      /M\('数据根', 'Data root'\)/.test(cli) && /M\('记忆目录', 'Memory folder'\)/.test(cli))
+    check('0.5.02 client.js 迁移前要确认，且默认在旧位置留链接',
+      /确认迁移/.test(cli) && /useState\(true\)/.test(cli))
+  }
 }
 
 cleanupIsolatedHome()
