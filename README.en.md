@@ -1,14 +1,14 @@
 # dsh-config-sync-plugin
 
-**Current stable: 0.5.6** · **Beta line: 0.5.7-test.1**
+**Current stable: 0.5.6** · **Beta line: 0.5.6-test.1**
 
 ### 0.5.6 — fix for issue #11
 
 The 0.5.1 package declared version `0.5.01` (leading zero, not valid SemVer). npm normalizes that to `0.5.1`, so once installed DSH compares `name@version`, finds a mismatch, rejects the install as `unexpected-package` and rolls back — users could never upgrade. 0.5.6 is **byte-identical to 0.5.1** (per-file SHA256; only the `version` field in `package.json` differs) and declares a valid SemVer. 0.5.1 is deprecated on npm; upgrade straight to 0.5.6, no uninstall needed. `tools\pack-plugin.ps1` now aborts packaging when any version segment carries a leading zero. This release carries no data-root, session-folder or workspace-migration changes — those stay on the 0.5.7-test.x line.
 
-### 0.5.7-test.1 (Beta)
+### 0.5.6-test.1 (Beta)
 
-Beta line: only the version string changed (from the invalid `0.5.03-test.4` to `0.5.7-test.1`); the code is identical to 0.5.03-test.4. Published as a GitHub prerelease and on npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`); not listed in the plugin market. It fixes the 0.5.02 sync defects under DSH 4.x (registry v3): session folders are renamed after the target machine path, same-path dedupe and the landing self-check really read v3 paths, the data root is no longer hijacked by a single workspace's parent folder, fresh machines build a v3 registry from the client version, and migration renames the old folder aside before creating the link.
+Beta line: only the version string changed (from the invalid `0.5.03-test.4` to `0.5.6-test.1`); the code is identical to 0.5.03-test.4. Published as a GitHub prerelease and on npm dist-tag `test` (`npm i dsh-config-sync-plugin@test`); not listed in the plugin market. It fixes the 0.5.02 sync defects under DSH 4.x (registry v3): session folders are renamed after the target machine path, same-path dedupe and the landing self-check really read v3 paths, the data root is no longer hijacked by a single workspace's parent folder, fresh machines build a v3 registry from the client version, and migration renames the old folder aside before creating the link.
 
 ### 0.5.03-test.4 additions (previous round)
 
