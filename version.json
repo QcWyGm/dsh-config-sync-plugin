@@ -8,11 +8,11 @@
   "minClient": "0.2.2-rc.2",
   "tgzBytes": 913977,
   "sha256": "1faa0b8a22cd0a3120fd25a43257d8b7571aa61cb4153323f112eda0d9a6a5d5",
-  "npmVersion": "0.5.3-test.1",
+  "npmVersion": "0.5.3-test.2",
   "npmTag": "test",
-  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.5.3-test.1.tgz",
-  "npmBytes": 913566,
-  "npmSha256": "5aa977b29438800103192eba1e3d104b11e667fd4c235f788a269edbb848281c",
-  "npmShasum": "40f2efdc1bf28b8b111dae24eca1ab194ade2ea8",
+  "npmTarball": "https://registry.npmjs.org/dsh-config-sync-plugin/-/dsh-config-sync-plugin-0.5.3-test.2.tgz",
+  "npmBytes": 913977,
+  "npmSha256": "1faa0b8a22cd0a3120fd25a43257d8b7571aa61cb4153323f112eda0d9a6a5d5",
+  "npmShasum": "86e7d84f91893383fc7d0b9b3844ba28ded68ea1",
   "npmPublishedAt": "2026-12-30"
 }
