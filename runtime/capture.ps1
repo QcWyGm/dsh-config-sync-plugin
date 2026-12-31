@@ -81,6 +81,10 @@ if (-not $bundleOk) {
 # 想换回 0.4.27 的快筛/镜像行为，改 <DshHome>\config-sync-toggles.json，或加 -DeepVerify / -NoMirror*。
 $T = Get-SyncToggles $DshHome
 
+# 0.5.6：隐藏/归档状态默认不跨机同步（workspace.syncHiddenState=false，见 apply.ps1 同段说明）。
+# 关着的时候：manifest 的归档集合只写「后台会话确定性隐藏」（mnemon-*/子代理），个人隐藏偏好不出本机。
+$script:SyncHiddenToRepo = [bool](Test-SyncToggle $T 'workspace.syncHiddenState')
+
 # 0.4.106 阻断式一致性门禁：记录本轮会话日志护栏结果；本轮无日志变更时视作空护栏（0 个作业、0 失败）。
 $script:LastSessionLogGuard = [ordered]@{ Ok = $true; Total = 0; Take = 0; Merge = 0; Keep = 0; Failed = 0; Skipped = $false; Reason = '本轮无会话日志变更' }
 
@@ -314,7 +318,7 @@ function Sync-WorkspaceCapture {
       slot               = $e.Slot
       path               = (ConvertTo-WorkspaceToken $e.LocalPath)
       sessionIds         = @($e.SessionIds)
-      archivedSessionIds = @($e.ArchivedSessionIds)
+      archivedSessionIds = $(if ($script:SyncHiddenToRepo) { @($e.ArchivedSessionIds) } else { @() })
       pinnedSessionIds   = @($e.PinnedSessionIds)
       createdAt          = $e.CreatedAt
       updatedAt          = $e.UpdatedAt
@@ -340,9 +344,17 @@ function Sync-WorkspaceCapture {
     $autoHideSids = @($autoHidePool | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' -and $_ -notlike 'session-*' } | Sort-Object -Unique)
   }
   $repoGlobalArchived = @()
-  if ($g) { $repoGlobalArchived += @($g.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' }) }
+  # 0.5.6：隐藏状态默认不跨机同步（workspace.syncHiddenState=false）。
+  # 只在仓库里记「后台会话自动隐藏」这一确定性集合，用户自己的隐藏/归档偏好留在本机 ——
+  # 否则一台机器的归档列表会被另一台整份吞下，对端侧边栏直接空掉（会话全进"已归档"）。
+  if ($script:SyncHiddenToRepo -and $g) {
+    $repoGlobalArchived += @($g.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
+  }
   $repoGlobalArchived += $autoHideSids
   $repoGlobalArchived = @($repoGlobalArchived | Sort-Object -Unique)
+  if (-not $script:SyncHiddenToRepo) {
+    Say ('  =  隐藏/归档状态不跨机同步（workspace.syncHiddenState=false）：仓库只保留 {0} 条后台会话确定性隐藏' -f @($autoHideSids).Count)
+  }
   $manifest = [ordered]@{}
   $manifest['unit'] = [ordered]@{ name = 'dsh-workspace-sync'; version = 1 }
   $manifest['workspaces'] = @($wsList)

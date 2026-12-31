@@ -496,6 +496,35 @@ The same session id across multiple workspace segments fails DSH's workspace ser
 - **⚠ Risk (what happens if you set it the other way)**：Auto workspace archiving hides whole workspaces in the session-manager enhanced sidebar (one-click restore); to hide only individual sessions use the panel session-level archive instead of keeping this on.
 - **Wired in**：`runtime/apply.ps1 Sync-WorkspaceApply`
 
+## workspace · Workspaces & hidden state
+
+Whether per-session hidden/archived UI state travels with sync. Off by default: hide preferences stay local so one machine's archive list can't blank out another machine's session list.
+
+
+| Toggle | Type | Default | Range | Travels |
+|---|---|---|---|---|
+| `workspace.syncHiddenState` | bool | off | — | local only |
+| `workspace.hiddenFloodPercent` | int | 60 | — | local only |
+| `workspace.pruneOrphanHidden` | bool | on | — | local only |
+
+### `workspace.syncHiddenState` — Sync hidden/archived session state across machines
+
+- **What it does**：Off by default. When off, pull ignores the repo's global.archivedSessionIds entirely (local hidden state is kept as-is; mnemon/subagent background sessions are still auto-hidden), and push only writes the deterministic background-session hide set. Turn on to restore repo-authoritative behavior, still guarded by the flood threshold below.
+- **⚠ Risk (what happens if you set it the other way)**：When on, archiving many sessions on one machine hides them on every other machine after the next pull — the sidebar shows no sessions under a workspace (files are still in the sessions directory; un-hide to restore).
+- **Wired in**：`runtime/apply.ps1 隐藏状态跨机策略 / runtime/capture.ps1 repoGlobalArchived`
+
+### `workspace.hiddenFloodPercent` — Hidden-state flood guard threshold (%)
+
+- **What it does**：Only used when cross-machine hidden-state sync is on. If the repo's hidden set would push the hidden share of this machine's registered sessions above this percentage and at least 10 points above the local baseline, it is treated as a flooded historical set: the whole repo hidden set is skipped for this pull and a hidden-flood notice is recorded.
+- **⚠ Risk (what happens if you set it the other way)**：Too low misfires on deliberate bulk archiving (that pull just keeps local values); too high lets floods through.
+- **Wired in**：`runtime/apply.ps1 隐藏集合收口`
+
+### `workspace.pruneOrphanHidden` — Drop hidden ids of unregistered sessions
+
+- **What it does**：On by default. Hidden ids that no workspace registers only inflate the archive count and can never appear in the list; they are dropped on landing.
+- **⚠ Risk (what happens if you set it the other way)**：Leaving it off keeps the archive counter meaningless and adds noise when debugging missing sessions; visible sessions are unaffected.
+- **Wired in**：`runtime/apply.ps1 隐藏集合收口`
+
 ## notices · Notices & summary
 
 Which problems get recorded and shown. Nothing ever emitted the skipped kind in 0.4.27 and the one-line summary dropped landing — so "something did not sync" never surfaced.

@@ -1,6 +1,18 @@
 # dsh-config-sync-plugin
 
-**Current stable: 0.5.6** · **Beta line: 0.5.6-test.4**
+**Current stable: 0.5.6** · **Beta line: 0.5.6-test.5**
+
+### 0.5.6-test.5 (Beta) — root cause of sessions hidden by sync
+
+Symptom: every workspace was listed in the sidebar, but not a single session appeared under any of them. Forensics: nothing was lost — the registry's `storages\workspace.json` carried **1595** entries in `global.archivedSessionIds` while only 1195 sessions are registered locally, and **1168 of them (97.8%)** were in that set. DSH files all of those under "Archived", which empties the sidebar. Session data was intact (1910 session directories under `sessions`, sampled first frames carry the exact workspace cwd) and the workspace-level archive channel was empty.
+
+Root cause: `archivedSessionIds` is a **per-machine UI preference** ("I hid/archived this session here"), but since 0.4.41 it was merged repo-authoritative like ordinary data — so one machine's archive list floods every other machine on the next pull and keeps growing. This version fixes it:
+
+1. **Hidden state no longer syncs by default** (new toggle `workspace.syncHiddenState`, off by default). While off, pull ignores the repo's hidden set completely and keeps local hidden state as-is (mnemon/subagent background sessions are still auto-hidden), and push only writes the deterministic background-session hide set — personal hide preferences stay on the machine.
+2. **Guarded even when enabled.** Turning the toggle on restores the old semantics, now with `workspace.hiddenFloodPercent` (default 60%): if the repo's hidden set would push the hidden share of this machine's registered sessions above the threshold and at least 10 points above the local baseline, it is treated as a flooded historical set, skipped wholesale for that pull, and recorded as a `hidden-flood` notice.
+3. **Orphan hidden ids dropped** (`workspace.pruneOrphanHidden`, on by default): hidden ids that no workspace registers are removed on landing, so the archive counter stops inflating.
+
+Isolated fixture (12 sessions, the repo marks all 12 hidden): with defaults all 12 stay **visible** and 0 hidden; with sync on plus a full flood set the guard fires and 0 stay hidden; with sync on plus a single hidden id that one id syncs normally; with sync off `capture` writes 0 hidden ids into the repo. All three new toggles are **per-machine** (they do not travel with sync). **Not listed in the plugin market**; stable stays 0.5.6.
 
 ### 0.5.6-test.4 (Beta) — full push/pull test pass
 

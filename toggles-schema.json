@@ -928,6 +928,54 @@
       ]
     },
     {
+      "id": "workspace",
+      "titleZh": "工作区与隐藏状态",
+      "titleEn": "Workspaces & hidden state",
+      "descZh": "工作区登记表里「会话被隐藏/归档」这类 UI 状态要不要跟着同步走。默认不跟：隐藏偏好留在本机，避免一台机器的归档列表把另一台机器的会话整片藏掉。",
+      "descEn": "Whether per-session hidden/archived UI state travels with sync. Off by default: hide preferences stay local so one machine's archive list can't blank out another machine's session list.",
+      "toggles": [
+        {
+          "id": "workspace.syncHiddenState",
+          "type": "bool",
+          "default": false,
+          "sync": false,
+          "labelZh": "跨机同步会话隐藏/归档状态",
+          "labelEn": "Sync hidden/archived session state across machines",
+          "descZh": "默认关。关着时：拉取完全不接收仓库里的 global.archivedSessionIds（本机隐藏状态原样保留，mnemon/子代理那类后台会话仍自动隐藏），推送也只把「后台会话确定性隐藏」写进仓库。开启后按旧语义以仓库为准，并受下面的污染阈值保护。",
+          "descEn": "Off by default. When off, pull ignores the repo's global.archivedSessionIds entirely (local hidden state is kept as-is; mnemon/subagent background sessions are still auto-hidden), and push only writes the deterministic background-session hide set. Turn on to restore repo-authoritative behavior, still guarded by the flood threshold below.",
+          "riskZh": "开启后，任何一台机器把大量会话归档/隐藏，都会在下次拉取时把这些会话在其它机器上一起藏起来，表现为「工作区下面会话不显示」（会话文件其实还在 sessions 目录里，取消隐藏即可恢复）。",
+          "riskEn": "When on, archiving many sessions on one machine hides them on every other machine after the next pull — the sidebar shows no sessions under a workspace (files are still in the sessions directory; un-hide to restore).",
+          "wired": "runtime/apply.ps1 隐藏状态跨机策略 / runtime/capture.ps1 repoGlobalArchived"
+        },
+        {
+          "id": "workspace.hiddenFloodPercent",
+          "type": "int",
+          "default": 60,
+          "sync": false,
+          "labelZh": "隐藏状态污染保护阈值（%）",
+          "labelEn": "Hidden-state flood guard threshold (%)",
+          "descZh": "仅当「跨机同步会话隐藏/归档状态」开启时生效。若仓库隐藏集合会把本机已登记会话的隐藏比例推到这个百分比以上、且比本机原来的比例高 10 个百分点以上，就判定为对端灌进来的历史集合，本轮整批不接收仓库隐藏集合，并在通知里记一条 hidden-flood。",
+          "descEn": "Only used when cross-machine hidden-state sync is on. If the repo's hidden set would push the hidden share of this machine's registered sessions above this percentage and at least 10 points above the local baseline, it is treated as a flooded historical set: the whole repo hidden set is skipped for this pull and a hidden-flood notice is recorded.",
+          "riskZh": "阈值调得太低会在用户真的批量归档时误判为污染（本轮不同步，本地仍按本机值）；调得太高则拦不住污染。",
+          "riskEn": "Too low misfires on deliberate bulk archiving (that pull just keeps local values); too high lets floods through.",
+          "wired": "runtime/apply.ps1 隐藏集合收口"
+        },
+        {
+          "id": "workspace.pruneOrphanHidden",
+          "type": "bool",
+          "default": true,
+          "sync": false,
+          "labelZh": "清理未登记会话的隐藏条目",
+          "labelEn": "Drop hidden ids of unregistered sessions",
+          "descZh": "默认开。隐藏集合里那些「没有任何工作区登记」的孤儿会话 id 只在抬高归档计数、永远不会出现在列表里，落地时直接丢弃。",
+          "descEn": "On by default. Hidden ids that no workspace registers only inflate the archive count and can never appear in the list; they are dropped on landing.",
+          "riskZh": "关掉后归档计数会继续无意义膨胀，排查「会话为什么不显示」时噪音更大；对可见会话没有影响。",
+          "riskEn": "Leaving it off keeps the archive counter meaningless and adds noise when debugging missing sessions; visible sessions are unaffected.",
+          "wired": "runtime/apply.ps1 隐藏集合收口"
+        }
+      ]
+    },
+    {
       "id": "notices",
       "titleZh": "提示与摘要",
       "titleEn": "Notices & summary",

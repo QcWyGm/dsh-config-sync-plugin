@@ -1488,6 +1488,14 @@ $SyncToggleDefaults = [ordered]@{
   # 0.4.57 三个开关补进默认值表（schema 已声明 default，PS 运行时此前漏接、默认回退 false）
   'sessions.autoHideCapture'      = $true
   'sessions.smArchiveAlign'       = $false
+  # 0.5.6：隐藏/归档状态（global.archivedSessionIds）是本机 UI 偏好，默认不跨机同步。
+  # 关着时：拉取不接收仓库隐藏集合、推送只写后台会话的确定性隐藏；打开才回到旧语义。
+  'workspace.syncHiddenState'     = $false
+  # 打开跨机同步后的污染保护阈值（百分比）：仓库隐藏集合若会把登记会话隐藏比例推过该值、
+  # 且比本机原来高 10 个百分点以上，判定为对端灌入的历史集合，本轮整批不接收。
+  'workspace.hiddenFloodPercent'  = 60
+  # 隐藏集合里「没有任何工作区登记」的孤儿 id 默认清掉，避免归档数量无意义膨胀。
+  'workspace.pruneOrphanHidden'   = $true
   'restore.rollbackToPoint'       = $false
   'restore.verifyAfterWrite'      = $true
   'restore.verifyMaxFiles'        = 5000
@@ -1559,6 +1567,8 @@ $SyncToggleRanges = @{
   'restore.verifyMaxFiles'    = @(0, 200000)
   'landing.contentVerifyMaxFiles' = @(0, 200000)
   'exclude.pluginDataMaxFileBytes' = @(1048576, 104857600)
+  # 0.5.6：隐藏状态污染保护阈值只允许 10%~100%，低于 10% 等于什么都会误判
+  'workspace.hiddenFloodPercent' = @(10, 100)
 }
 
 $script:SyncToggleCache = $null

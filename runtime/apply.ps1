@@ -109,6 +109,19 @@ if (Test-SyncGroupEnabled (Get-SyncScope $DshHome) 'settings') {
   else { Say '  =  settings\config-sync-toggles.json（与仓库一致或仓库里还没有）' }
 }
 
+# ---------- 0.5.6 隐藏/归档状态跨机策略 ----------
+# global.archivedSessionIds 是「会话在侧边栏被隐藏/归档」的 UI 状态，不是业务数据。
+# 0.4.x 起把它按「仓库为准」整份并进本机，结果一台机器的隐藏集合会被另一台机器灌大：
+# 被灌的那端一旦大量已登记会话进了这个集合，侧边栏就整片空掉（工作区在、会话不显示），
+# 看着像「会话丢了」，实际会话文件都好好躺在 sessions\ 下。
+# 0.5.6 起默认**不同步隐藏状态**（workspace.syncHiddenState=false）：
+#   拉取：不接收仓库的隐藏集合，本机隐藏状态原样保留（mnemon/子代理那类确定性隐藏仍照旧自动加）；
+#   推送：仓库里只保留「后台会话自动隐藏」这一确定性集合，个人隐藏偏好不再跨机传播。
+# 打开开关时才回到旧的跨机同步语义，并按 workspace.hiddenFloodPercent 做一次污染保护。
+$script:SyncHiddenState = [bool](Test-SyncToggle $T 'workspace.syncHiddenState')
+$script:HiddenFloodPercent = [int](Get-SyncToggleNum $T 'workspace.hiddenFloodPercent')
+$script:PruneOrphanHidden = [bool](Test-SyncToggle $T 'workspace.pruneOrphanHidden')
+
 # 客户端可能被卸载重装到别的盘：传进来的 -AppRoot 先校验，对不上就自动定位（注册表 → 常见位置）。
 $resolvedRoot = Resolve-DshAppRoot $AppRoot
 if (-not $resolvedRoot) {
@@ -553,6 +566,23 @@ function Sync-WorkspaceApply {
     }
   }
   if (-not $unitObj) { $unitObj = [ordered]@{ name = 'workspace'; version = [int]$wsSchema } }
+  # 0.5.6：合并前本机隐藏状态的快照。污染保护与「本机为准」策略都要拿它回退，
+  # 所以必须在任何合并动作之前抓一份（含各工作区条目里的 hidden 集合与已登记会话全集）。
+  $origGlobalArch = @()
+  if ($localGlobal.Contains('archivedSessionIds')) {
+    $origGlobalArch = @($localGlobal['archivedSessionIds'] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
+  }
+  $origEntryArch = @{}
+  $origSidSet = @{}
+  foreach ($kO in @($localTable.Keys)) {
+    if ($localTable[$kO].Contains('archivedSessionIds')) {
+      $origEntryArch[[string]$kO] = @($localTable[$kO]['archivedSessionIds'] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
+    }
+    foreach ($sO in @($localTable[$kO]['sessionIds'])) { if ([string]$sO) { $origSidSet[[string]$sO] = $true } }
+  }
+  $origArchSet = @{}
+  foreach ($sO in $origGlobalArch) { $origArchSet[$sO] = $true }
+  foreach ($kO in @($origEntryArch.Keys)) { foreach ($sO in @($origEntryArch[$kO])) { $origArchSet[[string]$sO] = $true } }
   if ($ReplaceWorkspaceRegistry) {
     $localTable = [ordered]@{}
     $localGlobal = [ordered]@{}
@@ -570,7 +600,10 @@ function Sync-WorkspaceApply {
   #   注意：$null 过 ForEach-Object 会变成 ""，这里统一滤掉，"" 不是合法会话 id。
   $gArchAll = @(); $gPinAll = @()
   if ($mf.global) {
-    $gArchAll += @($mf.global.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
+    # 0.5.6：隐藏集合只有在开启跨机同步时才从仓库取；默认不取（见文件开头的策略说明）。
+    if ($script:SyncHiddenState) {
+      $gArchAll += @($mf.global.archivedSessionIds | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
+    }
     $gPinAll  += @($mf.global.pinnedSessionIds   | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })
   }
   # 仓库会话全集：仓库登记表里出现过的所有会话 id（含隐藏/置顶/普通）。
@@ -578,7 +611,12 @@ function Sync-WorkspaceApply {
   $repoSidUniverse = @{}
   foreach ($sidU in @($gArchAll + $gPinAll)) { if ($sidU) { $repoSidUniverse[[string]$sidU] = $true } }
   foreach ($eU in $plan) { foreach ($sidU in @($eU.SessionIds)) { if ($sidU) { $repoSidUniverse[[string]$sidU] = $true } } }
-  if ($localGlobal.Contains('archivedSessionIds')) {
+  if (-not $script:SyncHiddenState) {
+    # 本机为准：仓库的隐藏集合一个字都不收，本机原值整份保留（后面还会补 mnemon/子代理那类自动隐藏）。
+    $gArchAll = @($origGlobalArch)
+    if ($origGlobalArch.Count -gt 0) { Say ('  =  隐藏/归档状态按本机为准（不同步）：保留本机 {0} 条' -f $origGlobalArch.Count) }
+  }
+  elseif ($localGlobal.Contains('archivedSessionIds')) {
     foreach ($sidU in @($localGlobal['archivedSessionIds'] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })) {
       if (-not $repoSidUniverse.ContainsKey($sidU)) { $gArchAll += $sidU }
     }
@@ -597,7 +635,8 @@ function Sync-WorkspaceApply {
     if ($sidByWsDir.ContainsKey($e.Id) -and (Test-SyncItemEnabled $Scope 'conversations' $e.Id)) {
       $repoSess += @($sidByWsDir[$e.Id])
     }
-    $repoArch = @($e.ArchivedSessionIds)
+    # 0.5.6：不开跨机同步时，仓库条目里的隐藏集合一律不采纳，本机条目原值优先（见下面 else 分支）。
+    $repoArch = if ($script:SyncHiddenState) { @($e.ArchivedSessionIds) } else { @() }
     $repoPin  = @($e.PinnedSessionIds)
     # 仓库该工作区的会话全集（合并本机之前）：用来判断某会话是否「本机独有」。
     $repoWsSidSet = @{}
@@ -615,7 +654,11 @@ function Sync-WorkspaceApply {
             # 只保留本机独有会话（仓库该工作区会话全集里不存在）的隐藏/置顶；
             # 仓库里出现过的会话，隐藏状态一律以仓库为准。
             foreach ($sidW in @($prev[$k] | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' })) {
-              if (-not $repoWsSidSet.ContainsKey($sidW)) {
+              if (-not $script:SyncHiddenState) {
+                # 本机为准：条目里的隐藏集合整份保留，不受仓库影响。
+                if ($k -eq 'archivedSessionIds') { $repoArch += $sidW } else { $repoPin += $sidW }
+              }
+              elseif (-not $repoWsSidSet.ContainsKey($sidW)) {
                 if ($k -eq 'archivedSessionIds') { $repoArch += $sidW } else { $repoPin += $sidW }
               }
             }
@@ -748,9 +791,39 @@ function Sync-WorkspaceApply {
     $gArchAll += $autoHide
     Ok ('跨机隐藏对齐：{0} 个 Mnemon/子代理会话已标记隐藏（同步保留、工作台不显示）' -f @($autoHide | Sort-Object -Unique).Count)
   }
+  # ---------- 0.5.6 隐藏集合收口：孤儿清理 + 污染保护 ----------
+  # 登记会话全集：合并完成后，真正会出现在某个工作区下的会话 id。
+  $regSidSet = @{}
+  foreach ($idG in @($localTable.Keys)) {
+    foreach ($sG in @($localTable[$idG]['sessionIds'])) { if ([string]$sG) { $regSidSet[[string]$sG] = $true } }
+  }
+  $gArchClean = @($gArchAll | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' } | Sort-Object -Unique)
+  # 孤儿：隐藏集合里有、但没有任何工作区登记它的 id。这类 id 只让「已归档」数量越堆越离谱，
+  # 且永远不会在列表里体现出来；默认清掉（workspace.pruneOrphanHidden 可关）。
+  $orphanHidden = @($gArchClean | Where-Object { -not $regSidSet.ContainsKey($_) })
+  if ($script:PruneOrphanHidden -and $orphanHidden.Count -gt 0) {
+    $gArchClean = @($gArchClean | Where-Object { $regSidSet.ContainsKey($_) })
+    Ok ('隐藏集合清理：{0} 个未登记在任何工作区的孤儿会话 id 已丢弃（不会影响可见会话）' -f $orphanHidden.Count)
+  }
+  # 污染保护（只在开启跨机同步时才有意义）：仓库隐藏集合若会把本机登记会话的大片刷成隐藏，
+  # 说明这是对端灌进来的历史集合，不是用户刚做的隐藏操作 —— 整批回退到本机原值并告警。
+  if ($script:SyncHiddenState -and $regSidSet.Count -gt 0) {
+    $gArchSet = @{}
+    foreach ($sG in $gArchClean) { $gArchSet[$sG] = $true }
+    $hiddenNow = @($regSidSet.Keys | Where-Object { $gArchSet.ContainsKey($_) }).Count
+    $hiddenBase = @($origSidSet.Keys | Where-Object { $origArchSet.ContainsKey($_) }).Count
+    $ratioNow = $hiddenNow / [double]$regSidSet.Count
+    $ratioBase = if ($origSidSet.Count -gt 0) { $hiddenBase / [double]$origSidSet.Count } else { 0 }
+    $thr = $script:HiddenFloodPercent / 100.0
+    if ($ratioNow -ge $thr -and $ratioNow -gt ($ratioBase + 0.10)) {
+      $gArchClean = @(@($origGlobalArch) + @($autoHide) | ForEach-Object { [string]$_ } | Where-Object { $_ -ne '' } | Sort-Object -Unique)
+      Warn ('隐藏状态污染保护已触发：仓库隐藏集合会把本机 {0}/{1} 个登记会话（{2:P0}）刷成隐藏，本机原为 {3:P0}；本轮已整批不接收仓库隐藏集合（阈值 {4}%，workspace.hiddenFloodPercent 可调）' -f $hiddenNow, $regSidSet.Count, $ratioNow, $ratioBase, $script:HiddenFloodPercent)
+      Add-SyncNotice -Kind 'hidden-flood' -Path $registryDst -Reason ('仓库隐藏集合会隐藏 {0}/{1} 个登记会话，已按本机为准跳过' -f $hiddenNow, $regSidSet.Count)
+    }
+  }
   $localGlobal['initialized'] = $true
   $localGlobal['workspaceIds'] = $ids
-  $localGlobal['archivedSessionIds'] = @($gArchAll | Sort-Object -Unique)
+  $localGlobal['archivedSessionIds'] = @($gArchClean | Sort-Object -Unique)
   $localGlobal['pinnedSessionIds']   = @($gPinAll  | Sort-Object -Unique)
   # 组装 tables：未知表原样保留；路径按本机结构写原生字段
   $tablesOut = [ordered]@{}
