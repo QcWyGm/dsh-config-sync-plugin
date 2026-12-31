@@ -1,7 +1,15 @@
 # dsh-config-sync-plugin
 
-**Current stable: 0.5.6** · **Beta line: 0.5.6-test.7**
+**Current stable: 0.5.6** · **Beta line: 0.5.6-test.8**
 
+### 0.5.6-test.8 (Beta) - Cloud repo layout refresh
+
+Only the Cloud repo card was re-laid-out; fields and behavior are unchanged.
+
+1. **Three groups.** Connection (remote URL / SSH key / active remote / key source / URL source), Repo rotation (auto-create, auto-clean, keep latest N, preview and run cleanup) and Advanced (settings file, plus create token / repo prefix / Gitee API base in edit mode), separated by hairlines and mono kickers.
+2. **Status first.** The header carries "#sequence" and "quota ok / quota full" pills, and the quota-full warning moved to the first row of Repo rotation.
+3. **Toggle rows.** Checkboxes now show an On/Off pill on the right, and buttons share a row with their explanation.
+4. **Shorter card.** The three trailing note paragraphs collapsed into one grey block under a hairline.
 ### 0.5.6-test.7 (Beta) - panel UI refresh
 
 UI only this round; the sync logic is untouched.

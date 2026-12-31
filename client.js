@@ -1541,12 +1541,62 @@ window.__ModuleLoader__.load({
           : h('div', { style: { ...S.kvVal, fontFamily: 'var(--cs-font-mono)' } }, value || M('（未配置）', '(not set)')),
       )
 
+      // 0.5.6-test.8：排版改「分组」——连接 / 仓库轮换 / 高级 三块，键值行两列对齐，
+      // 复选框统一成右侧 On/Off 胶囊，长尾说明收进底部一条灰字，不再一行行堆到底。
+      const seqText = String((created && created.sequence) || (remote.pointer && remote.pointer.sequence) || 0)
+      const groupRow = (label, children) => h('div', {
+        style: {
+          display: 'flex', flexDirection: 'column', gap: '2px', paddingTop: '12px', marginTop: '4px',
+          borderTop: '1px solid var(--dsw-alias-border-l1)',
+        },
+      },
+        h('div', {
+          style: {
+            fontFamily: 'var(--cs-font-mono)', fontSize: '10px', lineHeight: '16px', letterSpacing: '1.1px',
+            textTransform: 'uppercase', color: 'hsl(var(--cs-brand) / 0.8)', marginBottom: '2px',
+          },
+        }, label),
+        ...(Array.isArray(children) ? children.filter(Boolean) : [children].filter(Boolean)),
+      )
+      const toggleRow = (checked, onChange, text, disabled) => h('div', {
+        style: { display: 'flex', alignItems: 'center', gap: '10px', padding: '6px 0' },
+      },
+        h('label', {
+          style: {
+            display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', lineHeight: '19px',
+            cursor: disabled ? 'default' : 'pointer', flex: 1, minWidth: 0,
+          },
+        },
+          h('input', { type: 'checkbox', checked, disabled, onChange: (e) => onChange(e.target.checked) }),
+          h('span', null, text)),
+        h('span', {
+          style: {
+            ...S.chip,
+            background: checked ? 'var(--dsw-alias-state-success-surface, #eef8f1)' : 'var(--dsw-alias-fill-l1, rgba(120,130,145,0.12))',
+            color: checked ? 'var(--dsw-alias-state-success-primary, #2e7d32)' : 'var(--dsw-alias-label-tertiary)',
+          },
+        }, checked ? M('已开启', 'On') : M('已关闭', 'Off')),
+      )
+      const actionRow = (buttons, note) => h('div', {
+        style: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', padding: '6px 0' },
+      },
+        ...buttons.filter(Boolean),
+        note ? h('span', { style: { ...S.footnote, flex: 1, minWidth: '180px' } }, note) : null)
+
       return h('div', { className: 'cs-card', style: S.card },
         h('div', { style: S.cardHead },
           h('div', { style: S.cardTitle }, M('云端仓库', 'Cloud repo')),
+          h('span', { style: { ...S.chip, fontFamily: 'var(--cs-font-mono)', color: 'var(--dsw-alias-label-tertiary)' } }, `#${seqText}`),
+          remote.quotaFull
+            ? h('span', {
+              style: { ...S.chip, background: 'var(--dsw-alias-state-error-surface, #fdeceb)', color: 'var(--dsw-alias-state-error-primary)' },
+            }, M('配额已满', 'Quota full'))
+            : h('span', {
+              style: { ...S.chip, background: 'var(--dsw-alias-state-success-surface, #eef8f1)', color: 'var(--dsw-alias-state-success-primary, #2e7d32)' },
+            }, M('余量正常', 'Quota ok')),
           isEditing && missing
             ? h('div', { style: { ...S.hint, flex: 1 } }, M('先填远端地址才能推送/拉取', 'Set the remote URL to enable push/pull'))
-            : null,
+            : h('div', { style: { flex: 1 } }, null),
           isEditing
             ? h('div', { style: S.actions },
               h('button', { type: 'button', style: S.btnPrimary, disabled: busy || !url.trim(), onClick: save }, busy ? M('保存中…', 'Saving…') : M('保存', 'Save')),
@@ -1556,102 +1606,98 @@ window.__ModuleLoader__.load({
               h('button', { type: 'button', style: S.btn, disabled: !props.data, onClick: startEdit }, M('修改', 'Edit')),
             ),
         ),
-        field(M('远端地址', 'Remote URL'), isEditing ? url : (remote.url || ''), setUrl, 'git@<host>:you/dsh-config.git'),
-        field(M('SSH 私钥', 'SSH key'), isEditing ? key : (remote.sshKey || ''), setKey, M('C:\\Users\\你\\.ssh\\id_ed25519', 'C:\\Users\\you\\.ssh\\id_ed25519')),
-        h(Kv, {
-          k: M('私钥来源', 'Key source'),
-          v: `${sourceLabel(remote.sshKeyFrom)}${remote.sshKeyExists ? '' : M('（文件不存在）', ' (file missing)')}`,
-        }),
-        h(Kv, { k: M('地址来源', 'URL source'), v: sourceLabel(remote.urlSource) }),
-        h(Kv, { k: M('设置文件', 'Settings file'), v: remote.settingsPath || M('（未知）', '(unknown)') }),
-        // 0.4.100：当前生效远端（指针文件为权威）/ 序号 / 配额状态
-        h(Kv, {
-          k: M('当前生效远端', 'Active remote'),
-          v: (created && created.activeRemoteUrl) || (remote.pointer && remote.pointer.activeRemoteUrl) || remote.url || M('（未配置）', '(not set)'),
-        }),
-        h(Kv, {
-          k: M('仓库序号', 'Repo sequence'),
-          v: String((created && created.sequence) || (remote.pointer && remote.pointer.sequence) || 0),
-        }),
-        remote.quotaFull
-          ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(
-            '云端仓库已达配额上限：下一次推送会被拒绝。开启下方「配额满自动建仓」可自动续推。',
-            'The cloud repo hit its quota: the next push will be rejected. Enable "Auto-create repo on quota" below to keep pushing.',
-          ))
-          : null,
-        // 开关 + 建仓令牌 / 命名前缀 / API 地址：编辑态才可改
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '7px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
-          h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: isEditing ? 'pointer' : 'default' } },
-            h('input', { type: 'checkbox', checked: autoCreate, disabled: !isEditing, onChange: (e) => setAutoCreate(e.target.checked) }),
-            h('span', null, M('配额满自动建仓续推', 'Auto-create repo on quota')),
+
+        groupRow(M('连接', 'Connection'), [
+          field(M('远端地址', 'Remote URL'), isEditing ? url : (remote.url || ''), setUrl, 'git@<host>:you/dsh-config.git'),
+          field(M('SSH 私钥', 'SSH key'), isEditing ? key : (remote.sshKey || ''), setKey, M('C:\\Users\\你\\.ssh\\id_ed25519', 'C:\\Users\\you\\.ssh\\id_ed25519')),
+          h(Kv, {
+            k: M('当前生效远端', 'Active remote'),
+            v: (created && created.activeRemoteUrl) || (remote.pointer && remote.pointer.activeRemoteUrl) || remote.url || M('（未配置）', '(not set)'),
+          }),
+          h(Kv, {
+            k: M('私钥来源', 'Key source'),
+            v: `${sourceLabel(remote.sshKeyFrom)}${remote.sshKeyExists ? '' : M('（文件不存在）', ' (file missing)')}`,
+          }),
+          h(Kv, { k: M('地址来源', 'URL source'), v: sourceLabel(remote.urlSource) }),
+        ]),
+
+        groupRow(M('仓库轮换', 'Repo rotation'), [
+          remote.quotaFull
+            ? h('div', {
+              style: {
+                fontSize: '11.5px', lineHeight: '18px', color: 'var(--dsw-alias-state-error-primary)',
+                padding: '6px 9px', borderRadius: '9px', background: 'var(--dsw-alias-state-error-surface, #fdeceb)',
+              },
+            }, M(
+              '云端仓库已达配额上限：下一次推送会被拒绝。开启下方「配额满自动建仓」可自动续推。',
+              'The cloud repo hit its quota: the next push will be rejected. Enable "Auto-create repo on quota" below to keep pushing.',
+            ))
+            : null,
+          toggleRow(autoCreate, setAutoCreate, M('配额满自动建仓续推', 'Auto-create repo on quota'), !isEditing),
+          autoCreate
+            ? actionRow([
+              h('button', {
+                type: 'button', style: S.btn, disabled: creating || busy, onClick: doCreate,
+              }, creating ? M('建仓中…', 'Creating…') : M('立即新建仓库', 'Create repo now')),
+            ], M(
+              '新仓命名 <前缀>-N，N 取已有仓库最大序号 +1；建好后写 config-sync-pointer.json 并切本机 origin。',
+              'New repo is <prefix>-N with N = max existing +1; writes config-sync-pointer.json and switches local origin.',
+            ))
+            : null,
+          toggleRow(autoCleanup, setAutoCleanup, M('建仓后自动清理旧仓', 'Auto-clean old repos after creating'), !isEditing),
+          h('div', { style: S.kvRow },
+            h('div', { style: S.kvKey }, M('保留最近 N 个仓', 'Keep latest N repos')),
+            isEditing
+              ? h('input', {
+                type: 'number', min: 1, step: 1, style: { ...S.input, maxWidth: '108px' }, value: keepCount,
+                onChange: (e) => setKeepCount(e.target.value),
+              })
+              : h('div', { style: S.kvVal }, String(keepCount)),
           ),
-          h('span', { style: { ...S.footnote, marginLeft: 'auto' } }, autoCreate ? M('已开启', 'On') : M('已关闭', 'Off')),
-        ),
-        // 0.4.101：建仓后自动清理旧仓（活跃仓永不删）
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0', borderTop: '1px solid var(--dsw-alias-border-l1)' } },
-          h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12.5px', cursor: isEditing ? 'pointer' : 'default' } },
-            h('input', { type: 'checkbox', checked: autoCleanup, disabled: !isEditing, onChange: (e) => setAutoCleanup(e.target.checked) }),
-            h('span', null, M('建仓后自动清理旧仓', 'Auto-clean old repos after creating')),
-          ),
-          h('span', { style: { ...S.footnote, marginLeft: 'auto' } }, autoCleanup ? M('已开启', 'On') : M('已关闭', 'Off')),
-        ),
-        h('div', { style: S.kvRow },
-          h('div', { style: S.kvKey }, M('保留最近 N 个仓', 'Keep latest N repos')),
-          isEditing
-            ? h('input', {
-              type: 'number', min: 1, step: 1, style: S.input, value: keepCount,
-              onChange: (e) => setKeepCount(e.target.value),
-            })
-            : h('div', { style: S.kvVal }, String(keepCount)),
-        ),
-        h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0' } },
-          h('button', {
-            type: 'button', style: S.btn, disabled: cleaning, onClick: () => doCleanup(true),
-          }, cleaning ? M('预览中…', 'Previewing…') : M('预览清理', 'Preview cleanup')),
-          h('button', {
-            type: 'button', style: S.btn, disabled: cleaning, onClick: () => doCleanup(false),
-          }, cleaning ? M('清理中…', 'Cleaning…') : M('立即清理', 'Cleanup now')),
-          h('span', { style: S.footnote }, M(
+          actionRow([
+            h('button', {
+              type: 'button', style: S.btn, disabled: cleaning, onClick: () => doCleanup(true),
+            }, cleaning ? M('预览中…', 'Previewing…') : M('预览清理', 'Preview cleanup')),
+            h('button', {
+              type: 'button', style: S.btn, disabled: cleaning, onClick: () => doCleanup(false),
+            }, cleaning ? M('清理中…', 'Cleaning…') : M('立即清理', 'Cleanup now')),
+          ], M(
             '只删匹配前缀的旧仓；活跃仓和最近 N 个仓永不删除。',
             'Only old repos matching the prefix are deleted; the active repo and latest N repos are never removed.',
           )),
+        ]),
+
+        groupRow(M('高级', 'Advanced'), [
+          h(Kv, { k: M('设置文件', 'Settings file'), v: remote.settingsPath || M('（未知）', '(unknown)') }),
+          isEditing ? field(M('建仓令牌', 'Create token'), tokenInput, setTokenInput, remote.giteeCreateTokenSet ? M('已设置，留空不改', 'Set — leave blank to keep') : M('Gitee access_token（带 projects 权限）', 'Gitee access_token with projects scope')) : null,
+          isEditing ? field(M('仓库名前缀', 'Repo name prefix'), prefix, setPrefix, 'config') : null,
+          isEditing ? field(M('Gitee API 地址', 'Gitee API base'), apiBase, setApiBase, M('留空用官方 https://gitee.com/api/v5', 'Blank = https://gitee.com/api/v5')) : null,
+        ]),
+
+        h('div', {
+          style: {
+            display: 'flex', flexDirection: 'column', gap: '3px', paddingTop: '12px', marginTop: '4px',
+            borderTop: '1px solid var(--dsw-alias-border-l1)',
+          },
+        },
+          h('div', { style: S.footnote }, M(
+            '远端地址支持任意 git 托管平台（Gitee / GitHub / GitLab / 自建 Gitea）：git@host:owner/repo.git、ssh://、https:// 三种写法都行；例：git@gitee.com:you/dsh-config.git。SSH 地址用上面的私钥/ssh config 认证，https 地址用 Git 凭据管理器里的账号或令牌。',
+            'Any git host works (Gitee / GitHub / GitLab / self-hosted Gitea): git@host:owner/repo.git, ssh:// and https:// are all accepted; e.g. git@gitee.com:you/dsh-config.git. SSH URLs authenticate with the key or ssh config above; https URLs use the account or token in Git Credential Manager.',
+          )),
+          h('div', { style: S.footnote }, M(
+            '只存私钥路径不存内容；保存远端地址会同步更新本机 git origin，git 失败则整套回滚。',
+            'Only the key path is stored; saving also updates the local git origin, rolling everything back if git fails.',
+          )),
+          missing && !remote.sshKeyExists
+            ? h('div', { style: S.footnote }, M(
+              '私钥可留空：认证交给 .ssh\\config 或 Git 默认选择；填了才写进脚本的 GIT_SSH_COMMAND。',
+              'The key is optional — auth falls back to .ssh\\config or Git defaults; fill it only to write GIT_SSH_COMMAND into scripts.',
+            ))
+            : null,
         ),
-        isEditing ? field(M('建仓令牌', 'Create token'), tokenInput, setTokenInput, remote.giteeCreateTokenSet ? M('已设置，留空不改', 'Set — leave blank to keep') : M('Gitee access_token（带 projects 权限）', 'Gitee access_token with projects scope')) : null,
-        isEditing ? field(M('仓库名前缀', 'Repo name prefix'), prefix, setPrefix, 'config') : null,
-        isEditing ? field(M('Gitee API 地址', 'Gitee API base'), apiBase, setApiBase, M('留空用官方 https://gitee.com/api/v5', 'Blank = https://gitee.com/api/v5')) : null,
-        autoCreate
-          ? h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', padding: '6px 0' } },
-            h('button', {
-              type: 'button', style: S.btn, disabled: creating || busy, onClick: doCreate,
-            }, creating ? M('建仓中…', 'Creating…') : M('立即新建仓库', 'Create repo now')),
-            h('span', { style: S.footnote }, M(
-              '新仓命名 <前缀>-N，N 取已有仓库最大序号 +1；建好后写 config-sync-pointer.json 并切本机 origin。',
-              'New repo is <prefix>-N with N = max existing +1; writes config-sync-pointer.json and switches local origin.',
-            )),
-          )
-          : null,
-        missing && !remote.sshKeyExists
-          ? h('div', { style: S.footnote }, M(
-            '私钥可留空：认证交给 .ssh\\config 或 Git 默认选择；填了才写进脚本的 GIT_SSH_COMMAND。',
-            'The key is optional — auth falls back to .ssh\\config or Git defaults; fill it only to write GIT_SSH_COMMAND into scripts.',
-          ))
-          : null,
+
         err ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-error-primary)' } }, M(`保存失败：${err}`, `Save failed: ${err}`)) : null,
         msg ? h('div', { style: { ...S.footnote, color: 'var(--dsw-alias-state-success-primary)' } }, msg) : null,
-        h('div', { style: S.footnote }, M(
-          '远端地址支持任意 git 托管平台（Gitee / GitHub / GitLab / 自建 Gitea）：'
-          + 'git@host:owner/repo.git、ssh://、https:// 三种写法都行；'
-          + '例：git@gitee.com:you/dsh-config.git、git@github.com:you/dsh-config.git、https://gitlab.com/you/dsh-config.git。'
-          + 'SSH 地址用下面的私钥/ssh config 走认证，https 地址用 Git 凭据管理器里的账号或令牌。',
-          'Any git host works (Gitee / GitHub / GitLab / self-hosted Gitea): '
-          + 'git@host:owner/repo.git, ssh:// and https:// are all accepted; '
-          + 'e.g. git@gitee.com:you/dsh-config.git, git@github.com:you/dsh-config.git, https://gitlab.com/you/dsh-config.git. '
-          + 'SSH URLs authenticate with the key or ssh config below; https URLs use the account or token in Git Credential Manager.',
-        )),
-        h('div', { style: S.footnote }, M(
-          '只存私钥路径不存内容；保存远端地址会同步更新本机 git origin，git 失败则整套回滚。',
-          'Only the key path is stored; saving also updates the local git origin, rolling everything back if git fails.',
-        )),
       )
     }
 
