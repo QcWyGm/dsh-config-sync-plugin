@@ -135,8 +135,8 @@ export function runEndToEnd({ pluginRoot, check, log = () => { } }) {
     if (!existsSync(repoProfile) || !existsSync(repoSkill)) return { skipped: false, failed: true }
 
     // ---- 2) B 机落地（-SkipInstall：沙箱里没有 pnpm，也不需要真装插件） ----
-    // P3 场景：limits.defaultWorkspaceFiles 默认 false 时，仓库侧存在 default-workspace 槽
-    // 但 apply 不还原内容，落地核对必须跳过该槽（不报 missing、不报 degraded）。
+    // 0.5.6-test.3：limits.defaultWorkspaceFiles 默认改为开 —— 仓库里的 default-workspace 槽
+    // 会真的铺回本机默认工作区，落地核对也必须核到它（不再按跳过处理）。
     const wsReg = join(repo, 'workspace', 'workspace-registry.json')
     let reg = {}
     try { reg = JSON.parse(readFileSync(wsReg, 'utf8')) } catch { }
@@ -207,13 +207,12 @@ export function runEndToEnd({ pluginRoot, check, log = () => { } }) {
         contentIssues.slice(0, 6).join(' | '))
       const dwFile = join(wsB, 'default-workspace', 'p3-fixture.txt')
       const dwZones = (landing.verify && landing.verify.degraded && landing.verify.degraded.zones) || []
-      check('端到端 P3：default-workspace 门控（该槽 checked/missing=0，skipped 含其计数）',
-        !existsSync(dwFile)
+      check('端到端 P3：default-workspace 槽默认参与还原（文件落地、不报缺失）',
+        existsSync(dwFile)
+        && String(readFileSync(dwFile, 'utf8')).includes('p3')
         && landing.verify && landing.verify.missing === 0
-        && !issues.some((x) => String(x).includes('workspace/default-workspace'))
-        && landing.verify.skipped >= 1
-        && !dwZones.some((z) => String(z).includes('default-workspace')),
-        JSON.stringify({ skipped: landing.verify && landing.verify.skipped, issues: issues.slice(0, 6) }))
+        && !issues.some((x) => String(x).includes('workspace/default-workspace')),
+        JSON.stringify({ exists: existsSync(dwFile), skipped: landing.verify && landing.verify.skipped, issues: issues.slice(0, 6), zones: dwZones.slice(0, 4) }))
     }
     return { skipped: false, failed: false }
   } finally {

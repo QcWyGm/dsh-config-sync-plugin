@@ -400,14 +400,27 @@
         {
           "id": "limits.defaultWorkspaceFiles",
           "type": "bool",
-          "default": false,
+          "default": true,
           "sync": true,
           "labelZh": "默认工作区资料也同步",
           "labelEn": "Sync default-workspace files",
-          "descZh": "默认工作区（default-workspace）的资料文件是否也进仓库。",
-          "descEn": "Whether the default workspace's files are synced too.",
-          "riskZh": "默认工作区目录名由本机 WorkspaceHome 绝对路径编码而来，两台机器天然不同，同步过去会得到一个「文件在、但 DSH 按自己的编码找不到」的目录。要两机资料完全一致才需要开。",
-          "riskEn": "Its folder name encodes the local WorkspaceHome path, so on the other machine the files land in a folder DSH cannot resolve by its own encoding.",
+          "descZh": "默认工作区（default-workspace）的资料文件是否也进仓库。仓库里用跨机稳定槽 default-workspace，拉取端铺回本机自己的默认工作区目录，不按标题或路径取名。",
+          "descEn": "Whether the default workspace's files are synced too. The repo uses the cross-machine stable slot default-workspace and the pull side restores into the local machine's own default workspace.",
+          "riskZh": "打开后两台机器的默认工作区资料会互相同步（不删本机文件，只补缺的）。若把默认工作区当纯临时沙盒用，可关掉它，只同步会话。",
+          "riskEn": "When on, both machines' default-workspace files merge (nothing local is deleted, only missing files are filled in). Turn it off to keep the default workspace a local-only sandbox while still syncing its sessions.",
+          "wired": "capture.ps1 工作区块 / apply.ps1"
+        },
+        {
+          "id": "limits.emptyDirs",
+          "type": "bool",
+          "default": true,
+          "sync": true,
+          "labelZh": "同步空目录",
+          "labelEn": "Sync empty directories",
+          "descZh": "把「一个文件都没有」的目录登记到 workspace/workspace-dirs.json，拉取端按清单补建，避免目标机目录结构缺一截。",
+          "descEn": "Record directories that hold no files into workspace/workspace-dirs.json so the pull side can recreate them, keeping the directory structure intact.",
+          "riskZh": "关掉就回到「只搬文件」：目标机不会有空目录，依赖空目录占位的工具会报路径不存在。",
+          "riskEn": "Off means files only: empty directories never appear on the target machine, and tools that rely on them hit missing paths.",
           "wired": "capture.ps1 工作区块 / apply.ps1"
         },
         {

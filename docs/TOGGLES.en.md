@@ -186,7 +186,8 @@ Depth, file counts, report sizes. Before 0.4.27 overflow was silent: files never
 | `limits.pluginDataMaxFiles` | number | 4000 | 100–200000 | **synced** |
 | `limits.pluginDataMaxDepth` | number | 8 | 1–32 | **synced** |
 | `limits.truncationNotice` | bool | on | — | **synced** |
-| `limits.defaultWorkspaceFiles` | bool | off | — | **synced** |
+| `limits.defaultWorkspaceFiles` | bool | on | — | **synced** |
+| `limits.emptyDirs` | bool | on | — | **synced** |
 | `limits.sessionProjcache` | bool | off | — | **synced** |
 
 ### `limits.pluginDataMaxFiles` — Plugin-data files per slot
@@ -209,8 +210,14 @@ Depth, file counts, report sizes. Before 0.4.27 overflow was silent: files never
 
 ### `limits.defaultWorkspaceFiles` — Sync default-workspace files
 
-- **What it does**：Whether the default workspace's files are synced too.
-- **⚠ Risk (what happens if you set it the other way)**：Its folder name encodes the local WorkspaceHome path, so on the other machine the files land in a folder DSH cannot resolve by its own encoding.
+- **What it does**：Whether the default workspace's files are synced too. The repo uses the cross-machine stable slot default-workspace and the pull side restores into the local machine's own default workspace.
+- **⚠ Risk (what happens if you set it the other way)**：When on, both machines' default-workspace files merge (nothing local is deleted, only missing files are filled in). Turn it off to keep the default workspace a local-only sandbox while still syncing its sessions.
+- **Wired in**：`capture.ps1 工作区块 / apply.ps1`
+
+### `limits.emptyDirs` — Sync empty directories
+
+- **What it does**：Record directories that hold no files into workspace/workspace-dirs.json so the pull side can recreate them, keeping the directory structure intact.
+- **⚠ Risk (what happens if you set it the other way)**：Off means files only: empty directories never appear on the target machine, and tools that rely on them hit missing paths.
 - **Wired in**：`capture.ps1 工作区块 / apply.ps1`
 
 ### `limits.sessionProjcache` — Sync session projection cache

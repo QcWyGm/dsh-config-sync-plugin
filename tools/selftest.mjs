@@ -186,7 +186,7 @@ if (envInfo.isolated) {
   console.log(`  [SKIP] 自检：DSH_HOME 隔离 — selftest.isolatedHome 关着，本套自检直接操作 ${envInfo.realHome}`)
   console.log(`         会真写 settings / scope / conflict / backups，跑完靠 finally 还原，中途被杀会留下改动。`)
 }
-check('apply() 注册了路由', routes.size === 21 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update-guard') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/workspace-storage') && routes.has('/config-sync/bundle-probe') && routes.has('/config-sync/create-repo') && routes.has('/config-sync/remote-status') && routes.has('/config-sync/cleanup-repos'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
+check('apply() 注册了路由', routes.size === 22 && routes.has('/config-sync/repair-deps') && routes.has('/config-sync/session-health') && routes.has('/config-sync/session-align') && routes.has('/config-sync/auto-exit') && routes.has('/config-sync/update-guard') && routes.has('/config-sync/update') && routes.has('/config-sync/scope') && routes.has('/config-sync/extra-config') && routes.has('/config-sync/toggles') && routes.has('/config-sync/conflict') && routes.has('/config-sync/roots') && routes.has('/config-sync/feedback') && routes.has('/config-sync/cache-guard') && routes.has('/config-sync/workspace-view') && routes.has('/config-sync/workspace-storage') && routes.has('/config-sync/bundle-probe') && routes.has('/config-sync/create-repo') && routes.has('/config-sync/remote-status') && routes.has('/config-sync/cleanup-repos'), `实际 ${routes.size} 条：${[...routes.keys()].join(', ')}`)
 
 // --- 0.4.101：planCleanup 纯函数断言（不碰网络、不碰真实配置） ---
 {
@@ -2157,6 +2157,21 @@ console.log('== selftest.badgeFixAB：capturedAt 时序对齐 + 会话语义指�
       && app.includes("if ($b.Repo -eq 'session_projcache' -and -not $keepProjcache)"), 'apply.ps1')
     check('AUDIT apply mnemon 核对点 3 处统一传 $AppRoot $DshHome',
       (app.match(/Test-MnemonRelEnabled \$T[^\n]*\$AppRoot \$DshHome/g) || []).length >= 3, 'apply.ps1')
+    // 0.5.6-test.3：默认工作区改为跨机稳定槽 + 空目录登记。
+    check('0.5.6-test.3 capture 默认工作区用稳定槽 default-workspace',
+      cap.includes("$regDefaultWsId = [string]$reg.global.defaultWorkspaceId")
+      && cap.includes("if ($isDefaultWs) { $slot = 'default-workspace' }")
+      && cap.includes("if (-not $isDefaultWs -and ($slot -ieq 'default-workspace'))"), 'capture.ps1')
+    check('0.5.6-test.3 空目录登记与重建（limits.emptyDirs，默认开）',
+      cap.includes("$dirsObj['unit'] = [ordered]@{ name = 'dsh-workspace-dirs'; version = 1 }")
+      && cap.includes("$dirsFile = Join-Path $wsDir 'workspace-dirs.json'")
+      && cap.includes("if (Test-WorkspaceIgnored ($r + '/.dsh-sync-probe'))")
+      && app.includes("$dirsIdx = Join-Path $wsDir 'workspace-dirs.json'")
+      && app.includes("if (Test-WorkspaceIgnored ($relDs + '/.dsh-sync-probe'))")
+      && app.includes('已按清单补建空目录'), 'capture.ps1 + apply.ps1')
+    check('0.5.6-test.3 默认值：默认工作区资料与空目录都默认开',
+      /'limits\.defaultWorkspaceFiles'\s*=\s*\$true/.test(com)
+      && /'limits\.emptyDirs'\s*=\s*\$true/.test(com), 'dsh-sync-common.ps1')
 
     // 第五档：schema 描述按真实行为纠正 + 四项 min/max + wired 纠偏 + 徽标。
     check('AUDIT schema 描述按真实行为纠正（8 项）',

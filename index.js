@@ -31,6 +31,8 @@ import { runGuard, clearSessionCaches, appendGuardLog } from './runtime/tools/se
 import { readView } from './runtime/tools/workspace-view.mjs'
 // 0.3.82：实时通道。拿不到 workspaceRegistry 时，这两个函数内部自动退回上面的文件写法。
 import { setWorkspaceStateLive, setSessionStateLive } from './runtime/tools/workspace-view.mjs'
+// 0.5.6-test.2：会话目录自动归位 + 会话头 cwd 自动修正（数据根换位置后会话「消失」的根治）
+import { alignSessions } from './runtime/tools/session-align.mjs'
 
 const pluginRequire = createRequire(import.meta.url)
 
@@ -50,6 +52,9 @@ const ROUTE_WORKSPACE_VIEW = '/config-sync/workspace-view'
 // 0.5.02：工作区存储（GET inspect 体检 / POST migrate 迁移 | setpolicy 默认工作区策略 | setcompat 兼容开关）
 // 后端是 runtime\workspace-storage.ps1，stdout 只吐一行 JSON，这里解析后原样回给面板。
 const ROUTE_WORKSPACE_STORAGE = '/config-sync/workspace-storage'
+// 0.5.6-test.2：会话目录自动归位（GET 只读体检 / POST plan 干跑 | run 真改）
+// 后端是 runtime\tools\session-align.mjs，开机自动跑一次，这里给面板手动触发与查看结果。
+const ROUTE_SESSION_ALIGN = '/config-sync/session-align'
 // 0.3.96：页面卸载信标（pagehide/beforeunload 的 navigator.sendBeacon）。
 // 不依赖 Electron 的 closed 事件——插件跑在 host 子进程里拿不到 app，且 browser-window-created 在插件 apply 时早就错过了。
 const ROUTE_AUTO_EXIT = '/config-sync/auto-exit'
@@ -317,6 +322,9 @@ function readSettings(dshHome) {
     defaultWorkspace: typeof raw.defaultWorkspace === 'string' ? raw.defaultWorkspace : '',
     // 0.3.76：会话投影缓存守卫，默认开。关掉后既不定时扫描，也不理会客户端的 agent-busy 上报。
     cacheGuard: raw.cacheGuard !== false,
+    // 0.5.6-test.2：会话目录自动归位（数据根/工作区换位置后会话消失的根治），默认开。
+    // 关掉后只在面板手动点「立即归位」时才动文件。
+    sessionSelfHeal: raw.sessionSelfHeal !== false,
     // 0.4.100：配额满自动建新仓续推（默认关）。token 只存本机、不进同步仓库；
     // 新仓命名 <repoNamePrefix>-N，N 从已有仓库的最大序号递增。
     autoCreateRepoOnQuota: raw.autoCreateRepoOnQuota === true,
@@ -6881,6 +6889,132 @@ function scheduleCacheGuard(config) {
   } catch { /* 定时器起不来不影响插件其它功能 */ }
 }
 
+// ---------------------------------------------------------------- 0.5.6-test.2 会话自动归位
+// 数据根/工作区换位置后，sessions 下的目录名与会话头 cwd 还是旧路径，DSH 就找不到会话。
+// 这里在开机后自动跑一次（幂等）：目录归位 + 头部 cwd 修正，跑完把结果落盘并写日志。
+const sessionAlignState = {
+  timer: null,
+  interval: null,
+  runs: 0,
+  lastAt: 0,
+  last: null,
+  lastError: '',
+}
+
+/** 跑一次归位。apply=false 只体检（dryRun，一个字节都不写）。 */
+function sessionAlignRun(config, opts = {}) {
+  const apply = opts.apply === true
+  const dshHome = dshHomeOf(config)
+  try {
+    const report = alignSessions(dshHome, {
+      apply,
+      fixCwd: opts.fixCwd !== false,
+      onlyCwd: opts.onlyCwd === true,
+      minAgeMs: apply ? (Number.isFinite(Number(opts.minAgeMs)) ? Number(opts.minAgeMs) : 120000) : 0,
+    })
+    sessionAlignState.runs += 1
+    sessionAlignState.lastAt = Date.now()
+    sessionAlignState.last = report
+    sessionAlignState.lastError = (report.failed || []).map((x) => x.error).join('; ')
+    const cwdFixed = (report.cwd && report.cwd.fixed) || 0
+    const projFixed = (report.cwd && report.cwd.projFixed) || 0
+    const changed = report.renamed.length || report.merged.length || cwdFixed || projFixed
+    if (apply && changed) {
+      const summary = {
+        at: report.at,
+        renamed: report.renamed,
+        merged: report.merged,
+        cwdFixed,
+        projFixed,
+        needRestart: report.needRestart,
+        failed: report.failed,
+      }
+      try {
+        mkdirSync(join(dshHome, 'logs'), { recursive: true })
+        writeFileSync(join(dshHome, 'logs', 'session-align.log'), JSON.stringify(summary) + '\n', { encoding: 'utf8', flag: 'a' })
+      } catch { }
+      try { writeFileSync(join(dshHome, 'session-align-report.json'), JSON.stringify(summary, null, 2), 'utf8') } catch { }
+      ctxLoggerInfo(`[dsh-config-sync-plugin] 会话自动归位：改名 ${report.renamed.length}、合并 ${report.merged.length}、修头部 ${cwdFixed}、修缓存 ${projFixed}${report.needRestart ? '（重启 DSH 后生效）' : ''}`)
+    }
+    return report
+  } catch (error) {
+    const message = String((error && error.message) || error)
+    sessionAlignState.runs += 1
+    sessionAlignState.lastAt = Date.now()
+    sessionAlignState.lastError = message
+    return { ok: false, renamed: [], merged: [], foreign: [], missing: [], failed: [{ step: 'run', error: message }] }
+  }
+}
+
+/**
+ * 开机自动跑一次（默认开，设置里 sessionSelfHeal=false 可关）。
+ * 为什么延迟 20 秒：DSH 刚启动时正在建会话控制器/写投影缓存，这时候动文件容易撞车；
+ * 20 秒后本轮启动的读写基本收尾，且 minAgeMs=120s 保证「正在写的会话」一律不碰。
+ */
+function scheduleSessionSelfHeal(config) {
+  try {
+    if (sessionAlignState.timer) return
+    if (readSettings(dshHomeOf(config)).sessionSelfHeal === false) return
+    const run = () => {
+      try {
+        const r = sessionAlignRun(config, { apply: true })
+        if (r && (r.renamed.length || r.merged.length) && r.needRestart) {
+          ctxLoggerInfo('[dsh-config-sync-plugin] 会话目录已归位，下次启动 DSH 时会话列表才会按新路径加载')
+        }
+      } catch { /* 自动任务不抛 */ }
+    }
+    sessionAlignState.timer = setTimeout(run, 20 * 1000)
+    try { sessionAlignState.timer.unref?.() } catch { }
+    sessionAlignState.interval = setInterval(run, 30 * 60 * 1000)
+    try { sessionAlignState.interval.unref?.() } catch { }
+  } catch { /* 起不来不影响插件其它功能 */ }
+}
+
+async function handleSessionAlign(req, res, config) {
+  const dshHome = dshHomeOf(config)
+  if (req.method === 'GET') {
+    sendJson(res, 200, {
+      ok: true,
+      enabled: readSettings(dshHome).sessionSelfHeal !== false,
+      runs: sessionAlignState.runs,
+      lastAt: sessionAlignState.lastAt,
+      lastError: sessionAlignState.lastError,
+      last: sessionAlignState.last,
+    })
+    return
+  }
+  if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'GET/POST only' }); return }
+  if (!originAllowed(req)) { sendJson(res, 403, { ok: false, error: 'cross-origin request rejected' }); return }
+  try {
+    const raw = await readBody(req)
+    const body = raw.trim() ? JSON.parse(raw) : {}
+    const action = String(body.action || 'plan')
+    if (action === 'plan') {
+      sendJson(res, 200, { ok: true, plan: sessionAlignRun(config, { apply: false }) })
+      return
+    }
+    if (action === 'run') {
+      const report = sessionAlignRun(config, { apply: true, onlyCwd: body.onlyCwd === true })
+      invalidateStatusCache()
+      sendJson(res, 200, { ok: report.ok !== false, report })
+      return
+    }
+    if (action === 'toggle') {
+      const on = body.enabled !== false
+      const file = settingsPath(dshHome)
+      const cur = readJson(file) || {}
+      cur.sessionSelfHeal = on
+      mkdirSync(dirname(file), { recursive: true })
+      writeFileSync(file, JSON.stringify(cur, null, 2), 'utf8')
+      sendJson(res, 200, { ok: true, enabled: on })
+      return
+    }
+    sendJson(res, 400, { ok: false, error: `未知 action：${action}` })
+  } catch (error) {
+    sendJson(res, 400, { ok: false, error: String((error && error.message) || error) })
+  }
+}
+
 function cacheGuardSnapshot(config) {
   const dshHome = dshHomeOf(config)
   const settings = readSettings(dshHome)
@@ -7404,6 +7538,12 @@ export function apply(ctx, config) {
         path: ROUTE_WORKSPACE_STORAGE,
         handler: withLang(handleWorkspaceStorage),
       }))
+      // 0.5.6-test.2：会话目录自动归位（GET 看上次结果 / POST plan|run|toggle）
+      scoped.effect(() => scoped.webServer.register({
+        kind: 'exact',
+        path: ROUTE_SESSION_ALIGN,
+        handler: withLang(handleSessionAlign),
+      }))
     })
     // 开关打开才排一次启动检查（默认关 = 什么都不做）
     scheduleAutoStart(config)
@@ -7422,6 +7562,8 @@ export function apply(ctx, config) {
     installQuitWhenAllWindowsClosed(ctx, config)
     // 0.3.76：会话投影缓存守卫的定时扫描（默认开，设置里可关）
     scheduleCacheGuard(config)
+    // 0.5.6-test.2：会话目录自动归位（默认开，设置里 sessionSelfHeal=false 可关）
+    scheduleSessionSelfHeal(config)
   } catch (error) {
     // 不抛：缺 webServer 的 profile 里这个插件静默不激活即可
     try { ctx.logger?.warn?.(`[${PACKAGE_ID}] webServer 不可用，设置页面板不会出现：${error}`) } catch { }

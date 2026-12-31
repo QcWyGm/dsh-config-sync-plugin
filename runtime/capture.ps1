@@ -267,11 +267,21 @@ function Sync-WorkspaceCapture {
   # 按 ID 排序，保证登记表稳定（反复 capture 不产生假 diff）
   $entries = @($entries | Sort-Object Id)
   $used = @{}
+  # 0.5.6-test.3：默认工作区用**跨机稳定槽** default-workspace。
+  # 它的 ID 和标题各机都不同（中文版叫「默认工作区」、英文版叫 default-workspace），
+  # 按标题取槽会导致「A 机的资料进了 默认工作区/，B 机去找 default-workspace/ 找不到」。
+  # apply.ps1 侧本来就按 slot -ieq 'default-workspace' 认这个槽，并铺回**本机**默认工作区。
+  $regDefaultWsId = ''
+  if ($reg -and $reg.global) { $regDefaultWsId = [string]$reg.global.defaultWorkspaceId }
   foreach ($e in $entries) {
+    $isDefaultWs = ($regDefaultWsId -and $e.Id -eq $regDefaultWsId)
     $slot = Get-SlotName $e.Title $e.Id
-    if ($used.ContainsKey($slot)) { $slot = Get-SlotName $e.Id $e.Id }
+    # 稳定槽被普通工作区占了名（这个工作区自己就叫 default-workspace）→ 普通工作区改用 ID 命名
+    if (-not $isDefaultWs -and ($slot -ieq 'default-workspace')) { $slot = Get-SlotName $e.Id $e.Id }
+    if ($isDefaultWs) { $slot = 'default-workspace' }
+    elseif ($used.ContainsKey($slot) -and $used[$slot]) { $slot = Get-SlotName $e.Id $e.Id }
     $n = 1
-    while ($used.ContainsKey($slot)) { $slot = (Get-SlotName $e.Title $e.Id) + '-' + $n; $n++ }
+    while ($used.ContainsKey($slot) -and $used[$slot]) { $slot = (Get-SlotName $e.Title $e.Id) + '-' + $n; $n++ }
     $used[$slot] = $true
     $e.Slot = $slot
   }
@@ -492,6 +502,63 @@ function Sync-WorkspaceCapture {
         }
       }
     }
+  }
+  # 0.5.6-test.3：空目录也参与同步。只搬文件时，目标机的空目录结构会整体消失
+  # （工具约定的输出落点、占位目录、只用来分层的父目录都算），表现为「结构没搬全」。
+  # 这里把「过滤后没有任何文件落进仓库」的目录登记到 workspace/workspace-dirs.json，
+  # apply 还原对应槽时按需重建，目录不再凭空消失。开关 limits.emptyDirs（默认开）。
+  $dirsMap = [ordered]@{}
+  if (Test-SyncToggle $T 'limits.emptyDirs') {
+    foreach ($e in $entries) {
+      if (-not $slotSet.ContainsKey($e.Slot)) { continue }
+      if ($skipWsIds.ContainsKey($e.Id)) { continue }
+      if ($e.Id -eq $gDefault -and -not $includeDefaultWs) { continue }
+      $srcRoot = $e.LocalPath
+      if (-not $srcRoot -or -not (Test-Path -LiteralPath $srcRoot)) { continue }
+      $withFiles = @{}
+      foreach ($f in @(Get-TreeFiles -Root $srcRoot -Quiet)) {
+        $r = Get-RelPath $srcRoot $f.FullName
+        if (-not $r) { continue }
+        if (Test-WorkspaceIgnored $r) { continue }
+        $dd = Split-Path -Path $r -Parent
+        while ($dd) {
+          $withFiles[$dd.ToLowerInvariant()] = $true
+          $dd = Split-Path -Path $dd -Parent
+        }
+      }
+      $emptyRels = @()
+      # 不跟随 junction/symlink，避免空目录扫描把整棵树拖进来
+      foreach ($d in @(Get-ChildItem -LiteralPath $srcRoot -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+          Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) })) {
+        $r = Get-RelPath $srcRoot $d.FullName
+        if (-not $r) { continue }
+        # 目录本身按「目录段」判忽略：拼一个探针文件名，让 Test-WorkspaceIgnored 把 $r 的
+        # 最后一段当目录判（否则恰好叫 logs / node_modules 的空目录会被登记进仓库）
+        if (Test-WorkspaceIgnored ($r + '/.dsh-sync-probe')) { continue }
+        if ($withFiles.ContainsKey($r.ToLowerInvariant())) { continue }
+        $emptyRels += $r.Replace($BS, '/')
+      }
+      if ($emptyRels.Count -gt 0) { $dirsMap[$e.Slot] = @($emptyRels | Sort-Object) }
+    }
+  }
+  $dirsFile = Join-Path $wsDir 'workspace-dirs.json'
+  if ($dirsMap.Count -gt 0) {
+    $dirsObj = [ordered]@{}
+    $dirsObj['unit'] = [ordered]@{ name = 'dsh-workspace-dirs'; version = 1 }
+    $dirsObj['slots'] = $dirsMap
+    $dirsText = (($dirsObj | ConvertTo-Json -Depth 8) -replace "`r`n", "`n") + "`n"
+    $oldDirs = $null
+    if (Test-Path -LiteralPath $dirsFile) { $oldDirs = [IO.File]::ReadAllText($dirsFile) -replace "`r`n", "`n" }
+    if ($oldDirs -cne $dirsText) {
+      [IO.File]::WriteAllText($dirsFile, $dirsText, (New-Object Text.UTF8Encoding($false, $false)))
+      $changed.Add('workspace/workspace-dirs.json') | Out-Null
+      $nDirs = 0
+      foreach ($kD in $dirsMap.Keys) { $nDirs += @($dirsMap[$kD]).Count }
+      Say ('  空目录登记：{0} 个槽 / {1} 个目录（拉取端会按它重建目录）' -f $dirsMap.Count, $nDirs)
+    }
+  } elseif (Test-Path -LiteralPath $dirsFile) {
+    Remove-Item -LiteralPath $dirsFile -Force
+    $changed.Add('workspace/workspace-dirs.json（删除）') | Out-Null
   }
   # 镜像删除：仓库里本机已不存在的工作区槽（整目录）；空枚举时保护，避免登记表临时读不到就清空
   if ($mirrorWs -and $entries.Count -gt 0) {

@@ -1,10 +1,39 @@
 # dsh-config-sync-plugin
 
-**Current stable: 0.5.6** · **Beta line: 0.5.6-test.1**
+**Current stable: 0.5.6** · **Beta line: 0.5.6-test.4**
+
+### 0.5.6-test.4 (Beta) — full push/pull test pass
+
+This release was driven by a full-sync test (fake machine A → empty repo → brand-new empty machine B, 11 data groups compared item by item). The main data path passed; this version fixes two defects that either write to the wrong place or mislead the user:
+
+1. **Extra paths no longer copy the source machine's absolute path.** `apply.ps1` used to take `src` straight out of the repo's `extra\manifest.json` (an absolute `D:\...` path from the source machine) as the destination. After switching machines that means: a missing drive fails outright, an existing drive writes into an unrelated directory, and a locally configured path with the same id gets overwritten by the repo value. The pull side now resolves by **id against the local `config-sync-extra.json`**; when the local machine has no such id, it only proceeds if that path really exists here, otherwise it **skips and records an unsynced entry** (`outside-roots`) telling the user to add a local directory with the same id and pull again. Log lines now state where the path came from (`本机配置` / `仓库路径（本机已存在）`).
+2. **A clean repo no longer produces 25 phantom plugin-missing notices.** The hardcoded legacy directory list in `apply.ps1` (`dsh-config-sync-plugin-0.3.56` … `0.3.81`) expanded unconditionally whenever `localPluginMap` was empty; on a fresh machine with an empty repo this produced 27 `plugin-missing` notices when only 3 plugins were genuinely missing. The fallback now only runs when there is real evidence: the name appeared under the repo's `local-plugins\`, or the directory actually exists under this machine's `AppRoot`. The hit count is reported in the log.
+3. **Regression run:** with the same full fixture (profile / prompt / skills / presets / storages-record / settings / mcp-connectors / plugin-data / extra / workspace / conversations), `plugin-missing` dropped from 27 to 3 and all three point at real plugins; an extra path without a local id no longer lands anywhere and the notice is visible; once the id is configured it restores into the local path. **Not listed in the plugin market**; stable stays 0.5.6.
+
+### 0.5.6-test.3 (Beta) — sync-completeness pass
+
+A strict isolated review (fake machine A → fake repo → fake machine B, real runs both ways) proved the main data path is intact, then found three gaps that look like "content went missing after switching machines". All three are closed:
+
+1. **Default-workspace files finally sync.** `capture.ps1` used to derive the slot from the workspace **title** (the Chinese UI says 默认工作区, the English UI says `default-workspace`) while `apply.ps1` only recognised `slot=default-workspace`, so the two never matched and default-workspace files never reached the cloud — this machine had **53 files / 3.6MB** that never synced, leaving the default workspace empty on another machine. Both sides now use the **cross-machine stable slot** `default-workspace` (the same rule as the `--default-workspace--` session folder) and the pull side restores into the local machine's **own** default workspace; `limits.defaultWorkspaceFiles` now defaults to **on** (turn it off to sync sessions only).
+2. **Empty directories sync too.** Moving files only made every file-less directory vanish (tool output targets, placeholders, structural parents). `capture.ps1` now records them in `workspace\workspace-dirs.json` (the same ignore rules applied per **directory segment**, so `.git` / `node_modules` / `logs` never land there) and `apply.ps1` recreates them; new toggle `limits.emptyDirs`, on by default.
+3. **Self-tests follow the new behaviour.** The e2e P3 case changed from "default workspace must be skipped" to "must land and report nothing missing", plus three new assertions (stable slot, empty-dir record/rebuild, both new defaults); the route-count assertion that had been red since 0.5.6-test.2 is fixed as well (`session-align` makes 22 routes, the assertion still expected 21).
+
+Isolated results: three default-workspace files byte-identical both ways, two empty directories recreated on the target, `capture` and `apply` each re-run with **zero changes** (idempotent), target-local files and sessions preserved, and the 105MB over-cap file still listed in the unsynced notices. **Not listed in the plugin market**; stable stays 0.5.6.
+
+### 0.5.6-test.2 (Beta) — sessions heal themselves
+
+Once the data root or a workspace moves (an over-the-top upgrade wipes and recreates the data root, workspaces are migrated to `G:\DSH-Workspaces`, or you switch drives/machines), the folders under `sessions\` still carry the **old** path encoding and the session headers still carry the old `cwd`. The UI then shows "the workspace is there but empty" and "my history is gone", and sync treats those folders as orphans (`sessions.syncOrphanDirs` is off by default). Previously this needed a human to rename folders and hand-build a spec file; this release makes it an automatic part of the plugin:
+
+1. **Folder realignment** — 20s after boot the plugin derives the canonical folder name for every workspace from the registry and renames any folder whose *contents* belong to a workspace but whose *name* does not. If the target already exists the sessions are merged one by one; when the same session exists on both sides the target copy wins and the source copy is moved to `sessions\_conflicts\<old-folder>\` for the record (**no session data is ever deleted**).
+2. **Header cwd repair** — reuses `runtime\tools\fix-session-cwd.mjs` to rewrite the `cwd` in the first frame of each session log plus `identity.cwd` in the projection cache. Only the first frame is rewritten; body frames are never touched (multi-frame zstd is not recompressed, so files neither bloat nor lose frames).
+3. **Safety rails** — only folders that can be attributed through the registry `sessionIds` are touched; anything unrecognised (the two `dsh-im` folders, for instance) is left alone and reported; when running inside a live DSH `minAgeMs=120s` keeps it away from sessions being appended to; the whole pass is idempotent and never throws.
+4. **Optional and inspectable** — set `sessionSelfHeal: false` in `<DshHome>\config-sync.json` to turn it off; `GET/POST /config-sync/session-align` (`plan` dry-run, `run` execute, `toggle`) reports go to `<DshHome>\session-align-report.json` and `logs\session-align.log`.
+
+Measured on a real machine: **1741** session headers and **189** projection caches repaired in one pass, 0 failures; synthetic self-test 11/11 (rename, merge-conflict quarantine, body frames intact, idempotent re-run).
 
 ### 0.5.6 — fix for issue #11
 
-The 0.5.1 package declared version `0.5.01` (leading zero, not valid SemVer). npm normalizes that to `0.5.1`, so once installed DSH compares `name@version`, finds a mismatch, rejects the install as `unexpected-package` and rolls back — users could never upgrade. 0.5.6 is **byte-identical to 0.5.1** (per-file SHA256; only the `version` field in `package.json` differs) and declares a valid SemVer. 0.5.1 is deprecated on npm; upgrade straight to 0.5.6, no uninstall needed. `tools\pack-plugin.ps1` now aborts packaging when any version segment carries a leading zero. This release carries no data-root, session-folder or workspace-migration changes — those stay on the 0.5.7-test.x line.
+The 0.5.1 package declared version `0.5.01` (leading zero, not valid SemVer). npm normalizes that to `0.5.1`, so once installed DSH compares `name@version`, finds a mismatch, rejects the install as `unexpected-package` and rolls back — users could never upgrade. 0.5.6 is **byte-identical to 0.5.1** (per-file SHA256; only the `version` field in `package.json` differs) and declares a valid SemVer. 0.5.1 is deprecated on npm; upgrade straight to 0.5.6, no uninstall needed. `tools\pack-plugin.ps1` now aborts packaging when any version segment carries a leading zero. This release carries no data-root, session-folder or workspace-migration changes — those stay on the 0.5.6-test.x line.
 
 ### 0.5.6-test.1 (Beta)
 

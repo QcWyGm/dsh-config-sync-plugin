@@ -1453,7 +1453,11 @@ $SyncToggleDefaults = [ordered]@{
   'limits.pluginDataMaxFiles'     = 4000
   'limits.pluginDataMaxDepth'     = 8
   'limits.truncationNotice'       = $true
-  'limits.defaultWorkspaceFiles'  = $false
+  'limits.defaultWorkspaceFiles'  = $true
+  # 0.5.6-test.3：默认工作区改为「跨机稳定槽 default-workspace + 铺回本机默认工作区」，
+  # 不再是各机按标题/路径自说自话，所以默认打开才是完整同步；不想要的人在面板关掉即可。
+  'limits.emptyDirs'              = $true
+  # 0.5.6-test.3：空目录登记（workspace/workspace-dirs.json）与拉取端重建。关掉就回到「只搬文件」。
   # 0.4.84：默认改为关闭（opt-in）。分包把大目录打成 tgz 入 git，历史体积只增不减、
   # 还会把占位符包铺到各机器；需要的人显式打开，打开后行为与 0.4.83 一致。
   'bundle.enabled'                = $false

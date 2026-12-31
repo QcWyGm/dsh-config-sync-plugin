@@ -186,7 +186,8 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 | `limits.pluginDataMaxFiles` | number | 4000 | 100–200000 | **随同步** |
 | `limits.pluginDataMaxDepth` | number | 8 | 1–32 | **随同步** |
 | `limits.truncationNotice` | bool | 开 | — | **随同步** |
-| `limits.defaultWorkspaceFiles` | bool | 关 | — | **随同步** |
+| `limits.defaultWorkspaceFiles` | bool | 开 | — | **随同步** |
+| `limits.emptyDirs` | bool | 开 | — | **随同步** |
 | `limits.sessionProjcache` | bool | 关 | — | **随同步** |
 
 ### `limits.pluginDataMaxFiles` — 插件数据单槽文件上限
@@ -209,8 +210,14 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 
 ### `limits.defaultWorkspaceFiles` — 默认工作区资料也同步
 
-- **作用**：默认工作区（default-workspace）的资料文件是否也进仓库。
-- **⚠ 风险（反着设会怎样）**：默认工作区目录名由本机 WorkspaceHome 绝对路径编码而来，两台机器天然不同，同步过去会得到一个「文件在、但 DSH 按自己的编码找不到」的目录。要两机资料完全一致才需要开。
+- **作用**：默认工作区（default-workspace）的资料文件是否也进仓库。仓库里用跨机稳定槽 default-workspace，拉取端铺回本机自己的默认工作区目录，不按标题或路径取名。
+- **⚠ 风险（反着设会怎样）**：打开后两台机器的默认工作区资料会互相同步（不删本机文件，只补缺的）。若把默认工作区当纯临时沙盒用，可关掉它，只同步会话。
+- **生效位置**：`capture.ps1 工作区块 / apply.ps1`
+
+### `limits.emptyDirs` — 同步空目录
+
+- **作用**：把「一个文件都没有」的目录登记到 workspace/workspace-dirs.json，拉取端按清单补建，避免目标机目录结构缺一截。
+- **⚠ 风险（反着设会怎样）**：关掉就回到「只搬文件」：目标机不会有空目录，依赖空目录占位的工具会报路径不存在。
 - **生效位置**：`capture.ps1 工作区块 / apply.ps1`
 
 ### `limits.sessionProjcache` — 同步会话投影缓存

@@ -481,6 +481,36 @@ function Sync-WorkspaceApply {
     Ok ('已还原工作区「{0}」→ {1}（{2} 个文件，字节保真）' -f $e.Title, $e.LocalPath, $repoRels.Count)
   }
 
+  # 0.5.6-test.3：按仓库 workspace/workspace-dirs.json 重建空目录（capture 侧登记的那批）。
+  # 有文件的目录会被文件拷贝顺带建出来，这里只补「仓库里一个文件都没有」的目录，
+  # 避免「结构搬过来了、空目录却全丢」。（开关 limits.emptyDirs，默认开；清单缺失就跳过）
+  if (Test-SyncToggle $T 'limits.emptyDirs') {
+    $dirsIdx = Join-Path $wsDir 'workspace-dirs.json'
+    if (Test-Path -LiteralPath $dirsIdx) {
+      $nDirsMade = 0
+      try {
+        $di = Get-Content -LiteralPath $dirsIdx -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($slotProp in @($di.slots.PSObject.Properties)) {
+          $slotName = [string]$slotProp.Name
+          $tgtE = @($filesPlan | Where-Object { [string]$_.Slot -eq $slotName }) | Select-Object -First 1
+          if (-not $tgtE) { continue }
+          if (-not (Test-Path -LiteralPath $tgtE.LocalPath)) { continue }
+          foreach ($relD in @($slotProp.Value)) {
+            $relDs = ([string]$relD).Replace('/', $BS).TrimEnd($BS)
+            if (-not $relDs) { continue }
+            # 同 capture：拼探针文件名让最后一段按目录段判忽略
+            if (Test-WorkspaceIgnored ($relDs + '/.dsh-sync-probe')) { continue }
+            $fullD = Join-Path $tgtE.LocalPath $relDs
+            if (-not (Test-Path -LiteralPath $fullD)) {
+              try { New-Item -ItemType Directory -Path $fullD -Force | Out-Null; $nDirsMade++ } catch { }
+            }
+          }
+        }
+      } catch { Warn ('空目录清单读取失败（不影响文件还原）：' + $_.Exception.Message) }
+      if ($nDirsMade -gt 0) { Ok ('已按清单补建空目录 {0} 个（目录结构不再丢）' -f $nDirsMade) }
+    }
+  }
+
   # 2) 登记表合并进本机 workspace.json（默认按 ID 合并，保留本机自建工作区）
   $registryDst = Join-Path $DshHome 'storages/workspace.json'
   $regObj = $null
@@ -1535,18 +1565,40 @@ try {
 } catch { }
 # 兼容兜底：老仓库既没有 link: 也没有归档写法时（package.json 里只有裸 link:{{APP_ROOT}}/dsh-xxx-1.2.3
 # 已被上面的 link: 分支覆盖），保留一组历史遗留目录名，防止老仓库漏映射。
+# 0.5.6-test.4：兜底名单只在「确有线索」时启用 —— 仓库 local-plugins\ 里出现过该名字，
+# 或本机 AppRoot 下确实存在该目录。否则全新的干净仓库会把 20 多个早已不存在的历史版本
+# 全报成「插件缺失」，把面板刷成一片红。
 if ($localPluginMap.Count -eq 0) {
-  foreach ($legacy in @('dsh-our-free-model-2.8.0', 'dsh-purge-1.4.0',
-      'dsh-config-sync-plugin-0.3.56', 'dsh-config-sync-plugin-0.3.57', 'dsh-config-sync-plugin-0.3.58',
-      'dsh-config-sync-plugin-0.3.59', 'dsh-config-sync-plugin-0.3.61', 'dsh-config-sync-plugin-0.3.62',
-      'dsh-config-sync-plugin-0.3.63', 'dsh-config-sync-plugin-0.3.64', 'dsh-config-sync-plugin-0.3.65',
-      'dsh-config-sync-plugin-0.3.66', 'dsh-config-sync-plugin-0.3.67', 'dsh-config-sync-plugin-0.3.68',
-      'dsh-config-sync-plugin-0.3.69', 'dsh-config-sync-plugin-0.3.70', 'dsh-config-sync-plugin-0.3.73',
-      'dsh-config-sync-plugin-0.3.74', 'dsh-config-sync-plugin-0.3.75', 'dsh-config-sync-plugin-0.3.76',
-      'dsh-config-sync-plugin-0.3.77', 'dsh-config-sync-plugin-0.3.78', 'dsh-config-sync-plugin-0.3.79',
-      'dsh-config-sync-plugin-0.3.80', 'dsh-config-sync-plugin-0.3.81')) {
-    $localPluginMap[$legacy] = ($legacy -replace '-\d+\.\d+\.\d+$', '')
+  $legacyAll = @('dsh-our-free-model-2.8.0', 'dsh-purge-1.4.0',
+    'dsh-config-sync-plugin-0.3.56', 'dsh-config-sync-plugin-0.3.57', 'dsh-config-sync-plugin-0.3.58',
+    'dsh-config-sync-plugin-0.3.59', 'dsh-config-sync-plugin-0.3.61', 'dsh-config-sync-plugin-0.3.62',
+    'dsh-config-sync-plugin-0.3.63', 'dsh-config-sync-plugin-0.3.64', 'dsh-config-sync-plugin-0.3.65',
+    'dsh-config-sync-plugin-0.3.66', 'dsh-config-sync-plugin-0.3.67', 'dsh-config-sync-plugin-0.3.68',
+    'dsh-config-sync-plugin-0.3.69', 'dsh-config-sync-plugin-0.3.70', 'dsh-config-sync-plugin-0.3.73',
+    'dsh-config-sync-plugin-0.3.74', 'dsh-config-sync-plugin-0.3.75', 'dsh-config-sync-plugin-0.3.76',
+    'dsh-config-sync-plugin-0.3.77', 'dsh-config-sync-plugin-0.3.78', 'dsh-config-sync-plugin-0.3.79',
+    'dsh-config-sync-plugin-0.3.80', 'dsh-config-sync-plugin-0.3.81')
+  # 线索一：仓库 local-plugins\ 里出现过的目录名 / 归档名（去掉 .tgz/.zip 与版本号）
+  $legacyClues = New-Object 'System.Collections.Generic.HashSet[string]'
+  $lpRepoDir = Join-Path $RepoRoot 'local-plugins'
+  if (Test-Path -LiteralPath $lpRepoDir) {
+    foreach ($e in @(Get-ChildItem -LiteralPath $lpRepoDir -Force -ErrorAction SilentlyContinue)) {
+      $nm = [string]$e.Name
+      if ($nm -match '(?i)\.(tgz|zip)$') { [void]$legacyClues.Add(($nm -replace '(?i)\.(tgz|zip)$', '')) }
+      [void]$legacyClues.Add($nm)
+    }
   }
+  # 线索二：本机 AppRoot 下真的存在这个目录
+  $legacyMapped = 0
+  foreach ($legacy in $legacyAll) {
+    $inRepo = $legacyClues.Contains($legacy)
+    $onDisk = $false
+    if ($AppRoot) { $onDisk = Test-Path -LiteralPath (Join-Path $AppRoot $legacy) -PathType Container }
+    if (-not ($inRepo -or $onDisk)) { continue }
+    $localPluginMap[$legacy] = ($legacy -replace '-\d+\.\d+\.\d+$', '')
+    $legacyMapped++
+  }
+  if ($legacyMapped -gt 0) { Warn ("兜底映射：按线索命中 {0} 个历史插件目录名（其余历史版本不再提示缺失）" -f $legacyMapped) }
 }
 foreach ($dirName in $localPluginMap.Keys) {
   $pattern = 'link:[^"]*' + [regex]::Escape($dirName)
@@ -2119,6 +2171,31 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
   }
 }
 
+# 0.5.6-test.4：额外路径落点解析（还原与内容核对共用同一套规则）。
+# 仓库 manifest 里的 src 是「源机」的绝对路径，换机后不能直接照抄：
+#   1) 本机 config-sync-extra.json 里有同 id → 用本机配的路径（权威）
+#   2) 没有同 id，但该路径在本机确实存在 → 沿用它
+#   3) 都没有 → 视为未映射，跳过（还原时不落盘、核对时不计缺失），由调用方写通知
+function Resolve-ExtraTarget([string]$Id, [string]$RepoSrc, $Roots) {
+  $probe = $null
+  try { $probe = Expand-TokenText $RepoSrc $Roots } catch { $probe = $null }
+  $localHit = $null
+  try {
+    $exCfg = Get-SyncExtraConfig $DshHome
+    foreach ($lp in @($exCfg.extra.paths)) {
+      if ($lp -and [string]$lp.id -eq [string]$Id) { $localHit = $lp; break }
+    }
+  } catch { $localHit = $null }
+  if ($localHit) {
+    $src = [string]$localHit.src
+    return [pscustomobject]@{ Ok = $true; Src = $(if ($src) { $src } else { $RepoSrc }); Probe = $probe; From = '本机配置' }
+  }
+  if ($probe -and (Test-Path -LiteralPath $probe)) {
+    return [pscustomobject]@{ Ok = $true; Src = $RepoSrc; Probe = $probe; From = '仓库路径（本机已存在）' }
+  }
+  return [pscustomobject]@{ Ok = $false; Src = $null; Probe = $probe; From = '' }
+}
+
 if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
   Warn '跳过（未勾选同步）：额外路径（extra）'
 } else {
@@ -2131,7 +2208,17 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
     foreach ($it in @($exManifest.items)) {
       if (-not $it.id -or -not $it.src) { continue }
       if (-not (Test-SyncItemEnabled $Scope 'extra' $it.id)) { Warn ('跳过（已排除）：额外路径 ' + $it.id); continue }
-      $expanded = Expand-TokenText ([string]$it.src) $pdRoots
+      # 0.5.6-test.4：落点按「本机同 id」解析（见 Resolve-ExtraTarget）
+      $exTgt = Resolve-ExtraTarget ([string]$it.id) ([string]$it.src) $pdRoots
+      if (-not $exTgt.Ok) {
+        $msg = ('本机没有配置这个额外路径（id={0}）。仓库里记的是源机路径 {1}，为避免写到错误位置已跳过：请在同步面板「额外路径」里添加同一个 id 的本机目录，然后重新拉取。' -f $it.id, $exTgt.Probe)
+        Warn ('额外路径 ' + $it.id + '：' + $msg)
+        Add-SyncNotice -Kind 'outside-roots' -Path ([string]$it.id) -Reason $msg
+        continue
+      }
+      $useSrc = [string]$exTgt.Src
+      $srcFrom = [string]$exTgt.From
+      $expanded = Expand-TokenText $useSrc $pdRoots
       $miss = @(Get-MissingTokens $expanded)
       if ($miss.Count -gt 0) { Warn ('额外路径 ' + $it.id + ' 的目标路径展开后仍有未配置占位符：' + ($miss -join ',')); continue }
       $dst = $expanded.Replace('/', $BS)
@@ -2141,7 +2228,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
         $bundleRes = Expand-BundlePartition $RepoRoot 'extra' $it.id $dst $T
         if ($null -ne $bundleRes) {
           Expand-TokenTree $dst $pdRoots
-          Ok ('已还原额外路径 ' + $it.id + '：' + $bundleRes.Files + ' 个文件（' + $bundleRes.Packages + ' 个 bundle 包，校验失败 ' + $bundleRes.Bad + '）→ ' + $dst)
+          Ok ('已还原额外路径 ' + $it.id + '：' + $bundleRes.Files + ' 个文件（' + $bundleRes.Packages + ' 个 bundle 包，校验失败 ' + $bundleRes.Bad + '）→ ' + $dst + '（路径来源：' + $srcFrom + '）')
           continue
         }
         $itemSrc = Join-Path $exSrc $it.id
@@ -2150,9 +2237,9 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
         $bk = Join-Path $BackupDir ('extra-' + $it.id)
         $n = Copy-TreeInto $itemSrc $dst $bk
         Expand-TokenTree $dst $pdRoots
-        Ok ('已还原额外路径 ' + $it.id + '：' + $n + ' 个文件 → ' + $dst)
+        Ok ('已还原额外路径 ' + $it.id + '：' + $n + ' 个文件 → ' + $dst + '（路径来源：' + $srcFrom + '）')
       } else {
-        $leaf = Split-Path -Leaf ([string]$it.src)
+        $leaf = Split-Path -Leaf ([string]$useSrc)
         $itemSrc = Join-Path $exSrc ($it.id + ([IO.Path]::GetExtension([string]$dst)))
         if (-not (Test-Path -LiteralPath $itemSrc)) {
           $itemSrc = Join-Path $exSrc $it.id
@@ -2179,7 +2266,7 @@ if (-not (Test-SyncGroupEnabled $Scope 'extra')) {
             Write-TextPreserveBom $dst $raw
           }
         }
-        Ok ('已还原额外路径 ' + $it.id + '：单个文件 → ' + $dst)
+        Ok ('已还原额外路径 ' + $it.id + '：单个文件 → ' + $dst + '（路径来源：' + $srcFrom + '）')
       }
     }
   }
@@ -2550,7 +2637,15 @@ function Invoke-PullContentVerify {
           $slotSrc = Join-Path $srcRoot (([string]$it.id) + ([IO.Path]::GetExtension([string]$it.src)))
           if (-not (Test-Path -LiteralPath $slotSrc)) { continue }
         }
-        $expanded = Expand-TokenText ([string]$it.src) $verifyRoots
+        $expanded = $null
+        if ($p.Label -eq 'extra') {
+          # 0.5.6-test.4：与还原同一套解析规则；本机没映射就不计缺失（否则会误报「仓库里 2 个文件本机没有」）
+          $exTgtV = Resolve-ExtraTarget ([string]$it.id) ([string]$it.src) $verifyRoots
+          if (-not $exTgtV.Ok) { $stat.skipped++; continue }
+          $expanded = Expand-TokenText ([string]$exTgtV.Src) $verifyRoots
+        } else {
+          $expanded = Expand-TokenText ([string]$it.src) $verifyRoots
+        }
         $miss = @(Get-MissingTokens $expanded)
         if ($miss.Count -gt 0) { $stat.skipped++; continue }
         $dst = $expanded.Replace('/', $BS)
