@@ -2,8 +2,14 @@
 
 中文 | [English](README.en.md)
 
-**当前稳定版：0.5.6** · **测试线：0.5.6-test.6（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前稳定版：0.5.6** · **测试线：0.5.6-test.7（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
+> 🎨 **0.5.6-test.7（测试版 · 面板 UI 改版）**：这一版只动界面，同步逻辑一行没改。
+> 1. **落点摘要条（新增）**：本机路径卡标题下面多一行，直接说清本次拉取落了几项、有没有出根、有几个占位符没展开、有没有只有推导值的根。绿「全部就绪」/ 琥珀「待确认」/ 红「落点受阻」三档，数据来自 `apply` 写出的 `sync-landing-report.json`（`GET /config-sync/roots` 新增 `landing` 字段带回；没有报告就不显示，不会空占一行）。
+> 2. **顶部分类导航改成胶囊分段控件**：浅灰底槽 + 选中项白底浮起，九个小节不用再靠细下划线找位置。
+> 3. **卡片与层次**：内容区改浅灰底，卡片圆角 16px + 柔和投影，主按钮加轻投影，按钮/输入框圆角统一，长面板不再一片同色。
+> 4. **开关清单无新增**（仍是 92 项），无需重新生成 `docs/TOGGLES*.md`；中英文文案保持同步。
+>
 > 🩹 **0.5.6-test.6（测试版 · 换机落点与登记表覆盖修复）**：上一轮用真实数据（75,544 个文件 / 1.9GB）搭三机夹具实测，数据内容基本一致，但发现三处「落点错位」和两处「会中断/误判」的缺陷，本版全部收掉：
 > 1. **落点清单：落地点不再照抄数据里的源机绝对路径**。推送端新增 `sync-manifest.json`，把每个槽的落点写成占位符（`{{WORKSPACE_HOME}}/xxx`、`{{DSH_HOME}}/...`、`{{ROOT:userHome}}` 这类）；拉取端只按清单展开成本机路径。此前 `cordis.patch.yml` 里存的是 `dataDir: G:/DSH-Workspaces/mnemon` 这种纯绝对路径，`apply` 照抄就把 392 个记忆文件铺回了源机目录（本机等于没落地，还可能污染别的盘）。
 > 2. **工作区登记表不再被「插件数据」整份覆盖**（issue #11 根因）。`storages` 槽里混着 DSH 自己的 `workspace.json`，整份搬进仓库后 `apply` 当普通文件还原，把「按 ID 合并」的结果覆盖掉——实测 B 机登记表与 A 机**逐字节相同**，路径还是源机的 `G:\DSH-Workspaces`、隐藏集合仍是源机的 1595 条。现在 `storages` 里的 `workspace.json` / `workspace-archives*.json` / `session_projcache` 不入库，还原时也保护本机合并结果（新开关 `pluginData.storagesRegistryExclude`，默认开）。

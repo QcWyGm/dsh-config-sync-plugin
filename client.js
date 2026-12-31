@@ -303,16 +303,17 @@ window.__ModuleLoader__.load({
       sub: { fontSize: '12px', lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)', wordBreak: 'break-all' },
       chip: { display: 'inline-flex', alignItems: 'center', fontSize: '11px', lineHeight: '16px', padding: '2px 9px', borderRadius: '999px', whiteSpace: 'nowrap', letterSpacing: '0.2px' },
       btn: {
-        fontSize: '12px', lineHeight: '20px', padding: '6px 14px', borderRadius: '9px', cursor: 'pointer',
-        border: '1px solid var(--dsw-alias-border-l2)', background: 'transparent',
-        color: 'var(--dsw-alias-label-primary)', fontWeight: 500, letterSpacing: '0.2px',
+        fontSize: '12px', lineHeight: '20px', padding: '6px 14px', borderRadius: '10px', cursor: 'pointer',
+        border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-settings-card-fill, transparent)',
+        color: 'var(--dsw-alias-label-primary)', fontWeight: 550, letterSpacing: '0.2px',
         transition: 'background .15s ease, border-color .15s ease, transform .12s var(--cs-ease)',
       },
       btnPrimary: {
-        fontSize: '12px', lineHeight: '20px', padding: '6px 15px', borderRadius: '9px', cursor: 'pointer',
+        fontSize: '12px', lineHeight: '20px', padding: '6px 15px', borderRadius: '10px', cursor: 'pointer',
         border: '1px solid var(--dsw-alias-button-primary-fill)',
         background: 'var(--dsw-alias-button-primary-fill)',
-        color: 'var(--dsw-alias-label-primary-foreground)', fontWeight: 600, letterSpacing: '0.2px',
+        color: 'var(--dsw-alias-label-primary-foreground)', fontWeight: 650, letterSpacing: '0.2px',
+        boxShadow: '0 8px 18px -12px var(--dsw-alias-button-primary-fill)',
         transition: 'background .15s ease, border-color .15s ease, transform .12s var(--cs-ease)',
       },
       // 面板整页：竖向两段式 —— 页头固定在上、下面这段才是滚动区
@@ -329,6 +330,8 @@ window.__ModuleLoader__.load({
       pageBody: {
         flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overflowX: 'hidden',
         padding: '26px 30px 56px', boxSizing: 'border-box',
+        // 0.5.6-test.7：内容区浅灰底，白卡浮在上面才有层次
+        background: 'var(--dsw-alias-bg-layer-1, rgba(120,130,145,0.05))',
       },
       pageInner: { maxWidth: '1180px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '34px' },
       pageTitle: { fontFamily: 'var(--cs-font-display)', fontSize: '30px', lineHeight: '1.12', fontWeight: 700, letterSpacing: '-0.8px', color: 'var(--dsw-alias-label-primary)' },
@@ -405,9 +408,12 @@ window.__ModuleLoader__.load({
         gap: '14px', alignItems: 'stretch',
       },
       card: {
-        display: 'flex', flexDirection: 'column', gap: '10px', padding: '18px 20px', minWidth: 0,
-        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '14px',
+        display: 'flex', flexDirection: 'column', gap: '10px', padding: '20px 22px', minWidth: 0,
+        border: '1px solid var(--dsw-alias-border-l1)', borderRadius: '16px',
         background: 'var(--dsw-alias-settings-card-fill)',
+        // 0.5.6-test.7：卡片浮起一层，页面底色压暗后层次不再糊在一起
+        boxShadow: '0 1px 2px rgba(16,24,40,0.04), 0 12px 28px -18px rgba(16,24,40,0.18)',
+        transition: 'box-shadow .18s ease',
       },
       cardTitle: { fontFamily: 'var(--cs-font-display)', fontSize: '13.5px', lineHeight: '19px', fontWeight: 600, letterSpacing: '-0.1px', color: 'var(--dsw-alias-label-primary)' },
       kvRow: { display: 'flex', gap: '10px', fontSize: '12px', lineHeight: '18px', alignItems: 'flex-start', padding: '2px 0' },
@@ -4808,7 +4814,14 @@ window.__ModuleLoader__.load({
                 ),
               ),
             ),
-            h('div', { style: { display: 'flex', gap: '0', flexWrap: 'wrap', width: '100%', borderTop: '1px solid var(--dsw-alias-border-l1)', paddingTop: '4px' } },
+            h('div', {
+              // 0.5.6-test.7：顶部分类导航改成胶囊式分段控件（浅灰底槽 + 选中项白底浮起）
+              style: {
+                display: 'inline-flex', gap: '2px', flexWrap: 'wrap', alignItems: 'center', maxWidth: '100%',
+                padding: '4px', marginTop: '6px', borderRadius: '13px',
+                background: 'var(--dsw-alias-fill-l1, rgba(120,130,145,0.10))',
+              },
+            },
               [
                 ['overview', M('概览', 'Overview')],
                 ...(conflictCard ? [['conflict', M('同步冲突', 'Sync conflicts')]] : []),
@@ -4828,13 +4841,14 @@ window.__ModuleLoader__.load({
                   key: sid, type: 'button',
                   className: 'cs-tab' + (active ? ' cs-tab-active' : ''),
                   style: {
-                    fontFamily: 'var(--cs-font-mono)', fontSize: '10.5px', lineHeight: '18px',
-                    letterSpacing: '0.7px', textTransform: 'uppercase',
-                    padding: '4px 1px', marginRight: '12px', borderRadius: 0, cursor: 'pointer',
-                    border: 'none', borderBottom: '2px solid ' + (active ? 'hsl(var(--cs-brand) / 0.9)' : 'transparent'),
-                    background: 'transparent',
+                    fontSize: '12.5px', lineHeight: '18px', letterSpacing: '0.2px',
+                    padding: '6px 13px', borderRadius: '10px', cursor: 'pointer',
+                    border: 'none',
+                    background: active ? 'var(--dsw-alias-settings-card-fill, #fff)' : 'transparent',
+                    boxShadow: active ? '0 1px 3px rgba(16,24,40,0.10)' : 'none',
                     color: active ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-tertiary)',
-                    fontWeight: active ? 700 : 500,
+                    fontWeight: active ? 650 : 500,
+                    transition: 'background .15s ease, color .15s ease',
                   },
                   title: active ? M('当前所在区', 'Current section') : M('跳转到此区', 'Jump to section'),
                   onClick: () => {
@@ -5029,6 +5043,53 @@ window.__ModuleLoader__.load({
       )
 
 
+      // 0.5.6-test.6：落点摘要条 —— 一行说清「本次拉取把东西落到哪、有没有出问题」，
+      // 数据来自 apply 写出的 sync-landing-report.json（经 /config-sync/roots 的 landing 字段带回）。
+      const land = (data && data.landing) || null
+      const landTone = !land || !land.total
+        ? null
+        : (land.blocked || land.hard || land.outside)
+          ? { fg: 'var(--dsw-alias-state-danger-primary, #c0392b)', bg: 'var(--dsw-alias-state-danger-surface, #fdeceb)', bd: '#f6cfcb', label: M('落点受阻', 'Landing blocked') }
+          : land.soft
+            ? { fg: 'var(--dsw-alias-state-warn-primary)', bg: 'var(--dsw-alias-state-warn-surface, #fdf4e3)', bd: '#f6e3c4', label: M('待确认', 'Needs confirm') }
+            : { fg: 'var(--dsw-alias-state-success-primary, #2e7d32)', bg: 'var(--dsw-alias-state-success-surface, #eef8f1)', bd: '#cde9d8', label: M('全部就绪', 'All good') }
+      const landParts = land && land.total
+        ? [
+          M(`本次落点 ${land.total} 项`, `${land.total} landing(s)`),
+          land.outside ? M(`${land.outside} 项不在本机根内`, `${land.outside} outside local roots`) : M('全部在本机根内', 'all inside local roots'),
+          land.soft ? M(`${land.soft} 项只有推导值（拉取前先确认）`, `${land.soft} derived-only (confirm before pulling)`) : '',
+          land.missing ? M(`${land.missing} 个占位符没展开`, `${land.missing} unresolved token(s)`) : '',
+          land.written ? M(`已写入/纠正 ${land.written} 项`, `${land.written} written`) : '',
+          land.at ? M(`${String(land.at).replace('T', ' ').slice(11, 16)} 生成`, `at ${String(land.at).slice(11, 16)}`) : '',
+        ].filter(Boolean)
+        : []
+      const landingStrip = landTone
+        ? h('div', {
+          style: {
+            display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap',
+            margin: '10px 0 4px', padding: '9px 12px', borderRadius: '11px',
+            background: landTone.bg, border: `1px solid ${landTone.bd}`,
+          },
+        },
+          h('span', {
+            style: {
+              display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '11px', fontWeight: 700,
+              letterSpacing: '0.3px', color: landTone.fg, whiteSpace: 'nowrap',
+            },
+          },
+            h('span', { style: { width: '6px', height: '6px', borderRadius: '50%', background: landTone.fg } }),
+            landTone.label),
+          h('span', { style: { fontSize: '12.5px', lineHeight: '18px', color: 'var(--dsw-alias-label-primary)', minWidth: 0 } },
+            landParts.map((t, i) => h(react.Fragment, { key: i },
+              i ? h('span', { style: { color: 'var(--dsw-alias-label-quaternary, #c8cfdb)', margin: '0 7px' } }, '|') : null,
+              t))),
+          land.kind
+            ? h('span', { style: { ...S.chip, marginLeft: 'auto', color: 'var(--dsw-alias-label-tertiary)' } },
+              land.kind === 'pull' ? M('拉取', 'pull') : land.kind === 'preflight' ? M('预检', 'preflight') : land.kind)
+            : null,
+        )
+        : null
+
       return h('div', { className: 'cs-card', style: S.card },
         h('div', { style: S.cardHead },
           h('div', { style: S.cardTitle }, M('本机路径', 'Local paths')),
@@ -5055,6 +5116,7 @@ window.__ModuleLoader__.load({
               busy ? M('读取中…', 'Loading…') : M('重新读取', 'Reload')),
           ),
         ),
+        landingStrip,
         // 待确认路径也算告警，块标题随徽标一起用橙色（明细列表照旧）
         missing.length
           ? h('div', { style: { ...S.panel, gap: '4px' } },

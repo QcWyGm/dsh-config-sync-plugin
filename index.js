@@ -6440,9 +6440,28 @@ async function handleRoots(req, res, config) {
           return c
         })(),
       }
+      // 0.5.6-test.6：拉取落点报告（apply 写在 $DSH_HOME\sync-landing-report.json）。
+      // 面板「本机路径」卡顶部显示一行摘要：本次落了几项、有没有出根、有没有待确认。
+      const lr = readJson(join(dshHome, 'sync-landing-report.json')) || {}
+      const lrSlots = Array.isArray(lr.slots) ? lr.slots : []
+      const landing = {
+        at: String(lr.generatedAt || ''),
+        kind: String(lr.kind || ''),
+        blocked: !!lr.blocked,
+        manifestDriven: lr.manifestDriven !== false,
+        total: lrSlots.length,
+        outside: lrSlots.filter((s) => s && s.ok === false).length,
+        missing: lrSlots.reduce((n, s) => n + (Array.isArray(s && s.missingTokens) ? s.missingTokens.length : 0), 0),
+        written: Array.isArray(lr.written) ? lr.written.length : 0,
+        hard: Array.isArray(lr.hard) ? lr.hard.length : 0,
+        soft: Array.isArray(lr.soft) ? lr.soft.length : 0,
+        hardText: Array.isArray(lr.hard) ? lr.hard.slice(0, 3).map(String) : [],
+        softText: Array.isArray(lr.soft) ? lr.soft.slice(0, 3).map(String) : [],
+      }
       invalidateStatusCache(); sendJson(res, 200, {
         ok: true,
         roots: localRoots,
+        landing,
         // 0.5.02：数据根 / 记忆目录 / 默认工作区策略 / 兼容开关（面板「路径」卡里一并展示）
         storage: lightStorageInfo(dshHome, localRoots.appRoot),
         confirmed: Array.isArray(saved.confirmed) ? saved.confirmed : [],

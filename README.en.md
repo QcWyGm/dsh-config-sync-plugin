@@ -1,7 +1,15 @@
 # dsh-config-sync-plugin
 
-**Current stable: 0.5.6** · **Beta line: 0.5.6-test.6**
+**Current stable: 0.5.6** · **Beta line: 0.5.6-test.7**
 
+### 0.5.6-test.7 (Beta) - panel UI refresh
+
+UI only this round; the sync logic is untouched.
+
+1. **Landing summary strip (new).** Under the Local paths title there is now one line saying how many landing slots the last pull wrote, whether any fell outside local roots, how many placeholders stayed unresolved, and whether some roots are derived-only. Three tones: green "All good", amber "Needs confirm", red "Landing blocked". Data comes from the `sync-landing-report.json` written by `apply` and is carried by the new `landing` field on `GET /config-sync/roots`; without a report the strip is not rendered at all.
+2. **Top section nav is a segmented control** (light track, white raised active pill) instead of thin underlined labels.
+3. **Cards and depth.** The content area has a tinted background, cards use a 16px radius with a soft shadow, primary buttons carry a light shadow, and button/input radii are unified so long panels stop reading as one flat block.
+4. **No new toggles** (still 92), so `docs/TOGGLES*.md` is unchanged; Chinese/English copy stays in sync.
 ### 0.5.6-test.6 (Beta) — cross-machine landing and registry-overwrite fixes
 
 The previous round ran a three-machine fixture on real data (75,544 files / 1.9 GB). Content matched, but three "lands in the wrong place" defects and two "aborts / false alarms" defects surfaced; all are fixed here.
