@@ -408,6 +408,11 @@ After a pull, check that what landed locally really matches the repo. 0.4.27 ver
 | `landing.contentVerifyWorkspace` | bool | off | — | **synced** |
 | `landing.contentVerifyMaxFiles` | number | 20000 | 0–200000 | **synced** |
 | `landing.blockOnFail` | bool | off | — | local only |
+| `landing.manifestDriven` | bool | on | — | local only |
+| `landing.refuseOutOfRoot` | bool | on | — | local only |
+| `landing.requireConfirmedRoots` | bool | on | — | local only |
+| `landing.acceptDefaults` | bool | off | — | local only |
+| `pluginData.storagesRegistryExclude` | bool | on | — | local only |
 
 ### `landing.contentVerify` — Per-file hash compare
 
@@ -438,6 +443,26 @@ After a pull, check that what landed locally really matches the repo. 0.4.27 ver
 - **What it does**：Make apply.ps1 exit non-zero when landing verification fails, so sync.ps1 treats the pull as failed.
 - **⚠ Risk (what happens if you set it the other way)**：Default is notice-only; blocking lets one mismatch fail the whole pull and can leave DSH half-landed. Turn on when exact parity is required.
 - **Wired in**：`apply.ps1 Test-PullLanding`
+
+### `landing.manifestDriven` — Land using the manifest (sync-manifest.json)
+
+- **What it does**：Capture records every slot target as a placeholder; apply expands only those against local roots instead of copying source-machine absolute paths. Turning it off falls back to the old rules, which lands in the wrong place more easily after a machine switch.
+
+### `landing.refuseOutOfRoot` — Refuse landing outside local roots
+
+- **What it does**：If an expanded target falls outside every known local root, that item is skipped and an out-of-root notice is recorded instead of writing to another drive or someone else's folder.
+
+### `landing.requireConfirmedRoots` — Ask before landing on unconfigured roots
+
+- **What it does**：When a root a target depends on is not explicitly configured (derived only), the pull stops and asks you to configure it, spelling out the consequences instead of silently falling back.
+
+### `landing.acceptDefaults` — Accept derived roots as confirmed
+
+- **What it does**：Stops the pull from halting on derived-only roots (same as -AcceptDefaults). Only enable it when you have verified the derived path is correct.
+
+### `pluginData.storagesRegistryExclude` — Never carry the workspace registry as plugin data
+
+- **What it does**：workspace.json / workspace-archives*.json / session_projcache inside the storages slot are excluded from the repo, and restoring plugin data never overwrites the registry merged locally by ID.
 
 ## sessions · Session duplicate protection
 

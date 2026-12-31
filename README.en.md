@@ -1,6 +1,20 @@
 # dsh-config-sync-plugin
 
-**Current stable: 0.5.6** · **Beta line: 0.5.6-test.5**
+**Current stable: 0.5.6** · **Beta line: 0.5.6-test.6**
+
+### 0.5.6-test.6 (Beta) — cross-machine landing and registry-overwrite fixes
+
+The previous round ran a three-machine fixture on real data (75,544 files / 1.9 GB). Content matched, but three "lands in the wrong place" defects and two "aborts / false alarms" defects surfaced; all are fixed here.
+
+1. **Landing manifest.** Capture now writes `sync-manifest.json` where every slot target is a placeholder (`{{WORKSPACE_HOME}}/...`, `{{DSH_HOME}}/...`, `{{ROOT:userHome}}`); apply expands only those against local roots. Previously `cordis.patch.yml` stored a bare `dataDir: G:/DSH-Workspaces/mnemon`, so apply copied 392 memory files back into the source machine tree (nothing landed locally, and another drive could get polluted).
+2. **The workspace registry is no longer overwritten by plugin data** (root cause of issue #11). The `storages` slot carried DSH's own `workspace.json`; it travelled through the repo and apply restored it as a plain file, overwriting the ID-merged registry — machine B ended up byte-identical to A, with A's `G:\DSH-Workspaces` paths and A's 1595 archived ids. `workspace.json` / `workspace-archives*.json` / `session_projcache` in `storages` are now excluded from the repo, and the locally merged registry is protected during restore (new toggle `pluginData.storagesRegistryExclude`, on by default).
+3. **Out-of-root memory landing is corrected or refused.** If the resolved mnemon target falls outside local roots, the manifest landing wins and `cordis.patch.yml` is rewritten; if it still falls outside, the slot is skipped with an `out-of-root` notice (`landing.refuseOutOfRoot`, on by default).
+4. **Landing preflight** (`landing.requireConfirmedRoots`, on by default): unconfigured or derived-only local roots stop the pull with the consequences spelled out (exit 2, nothing written); pass `-AcceptDefaults` or enable `landing.acceptDefaults` once you have verified the path. New `-WhatIfLanding` prints the landing table without writing; results go to `sync-landing-report.json`.
+5. **Consistency gate relaxed:** short sessions whose first frame carries body lines but still starts with a valid header (167 of 1921) are warnings instead of hard failures — they used to block the push with "not committed / not pushed".
+6. **Capture robustness:** a workspace file deleted or quarantined after enumeration is skipped with a notice instead of aborting the whole run.
+7. **Long-path residue:** when a normal delete of `.bundle-expand-*` fails, it retries through the `\\?\` prefix and clears the ledger entry on success.
+
+Isolated verification (`G:\_lab-t6`): with a derived-only root, apply exits 2 and the registry hash is unchanged with no mnemon written; after confirming, 20 memory files land in `B\ws\mnemon` (not the source `G:\DSH-Workspaces\mnemon`) while the registry keeps the local merge result; `-WhatIfLanding` prints without writing; a manifest referencing unconfigured `{{ROOT:unknown}}` exits 2; capture skips the storages registry and emits a 10-slot landing manifest; the gate downgrades "first frame carries body" sessions from error to warning (test.5 still fails the same file). **Not listed in the plugin market**; stable stays 0.5.6.
 
 ### 0.5.6-test.5 (Beta) — root cause of sessions hidden by sync
 

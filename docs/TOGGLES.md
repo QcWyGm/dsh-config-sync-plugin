@@ -408,6 +408,11 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 | `landing.contentVerifyWorkspace` | bool | 关 | — | **随同步** |
 | `landing.contentVerifyMaxFiles` | number | 20000 | 0–200000 | **随同步** |
 | `landing.blockOnFail` | bool | 关 | — | 仅本机 |
+| `landing.manifestDriven` | bool | 开 | — | 仅本机 |
+| `landing.refuseOutOfRoot` | bool | 开 | — | 仅本机 |
+| `landing.requireConfirmedRoots` | bool | 开 | — | 仅本机 |
+| `landing.acceptDefaults` | bool | 关 | — | 仅本机 |
+| `pluginData.storagesRegistryExclude` | bool | 开 | — | 仅本机 |
 
 ### `landing.contentVerify` — 逐文件哈希比对
 
@@ -438,6 +443,26 @@ dsh-config-sync 的全部行为开关：11 类，77 项。
 - **作用**：落地校验不过时让 apply.ps1 以非零码退出，让 sync.ps1 判为失败。
 - **⚠ 风险（反着设会怎样）**：默认只提示不阻断：阻断会让「一处不一致」挡住整次拉取，DSH 可能停在半落地状态。要求两机完全一致时可以打开。
 - **生效位置**：`apply.ps1 Test-PullLanding`
+
+### `landing.manifestDriven` — 按落点清单落地（sync-manifest.json）
+
+- **作用**：推送端把每个槽的落点写成占位符，拉取端只按清单展开成本机路径，不再照抄数据里存的源机绝对路径。关掉会退回老规则，换机时更容易落错盘。
+
+### `landing.refuseOutOfRoot` — 越界落点拒写
+
+- **作用**：展开后的落点不在本机任何已知根内，就跳过该项并记 out-of-root 通知，避免写到别的盘或别人的目录。
+
+### `landing.requireConfirmedRoots` — 本机路径未配置时先提示
+
+- **作用**：落点依赖的根没有明确配置（只有推导值）时，拉取会停下并要求先配置，同时说明不配置的后果，不再静默兜底。
+
+### `landing.acceptDefaults` — 允许把推导出来的根当已确认
+
+- **作用**：打开后不再因为「根只有推导值」停下（等价命令行 -AcceptDefaults）。只在你确认推导结果确实正确时打开。
+
+### `pluginData.storagesRegistryExclude` — 插件数据不搬工作区登记表
+
+- **作用**：storages 槽里的 workspace.json / workspace-archives*.json / session_projcache 不入库；拉取还原插件数据时也不覆盖本机按 ID 合并过的登记表。
 
 ## sessions · 会话重复防护
 

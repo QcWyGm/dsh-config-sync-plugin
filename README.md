@@ -2,8 +2,18 @@
 
 中文 | [English](README.en.md)
 
-**当前稳定版：0.5.6** · **测试线：0.5.6-test.5（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
+**当前稳定版：0.5.6** · **测试线：0.5.6-test.6（测试版）** · 包名 `dsh-config-sync-plugin`（npm 上的 `dsh-config-sync` 是另一个同名项目，不是本插件）
 
+> 🩹 **0.5.6-test.6（测试版 · 换机落点与登记表覆盖修复）**：上一轮用真实数据（75,544 个文件 / 1.9GB）搭三机夹具实测，数据内容基本一致，但发现三处「落点错位」和两处「会中断/误判」的缺陷，本版全部收掉：
+> 1. **落点清单：落地点不再照抄数据里的源机绝对路径**。推送端新增 `sync-manifest.json`，把每个槽的落点写成占位符（`{{WORKSPACE_HOME}}/xxx`、`{{DSH_HOME}}/...`、`{{ROOT:userHome}}` 这类）；拉取端只按清单展开成本机路径。此前 `cordis.patch.yml` 里存的是 `dataDir: G:/DSH-Workspaces/mnemon` 这种纯绝对路径，`apply` 照抄就把 392 个记忆文件铺回了源机目录（本机等于没落地，还可能污染别的盘）。
+> 2. **工作区登记表不再被「插件数据」整份覆盖**（issue #11 根因）。`storages` 槽里混着 DSH 自己的 `workspace.json`，整份搬进仓库后 `apply` 当普通文件还原，把「按 ID 合并」的结果覆盖掉——实测 B 机登记表与 A 机**逐字节相同**，路径还是源机的 `G:\DSH-Workspaces`、隐藏集合仍是源机的 1595 条。现在 `storages` 里的 `workspace.json` / `workspace-archives*.json` / `session_projcache` 不入库，还原时也保护本机合并结果（新开关 `pluginData.storagesRegistryExclude`，默认开）。
+> 3. **记忆目录越界纠正 + 越界拒写**：解析出的 mnemon 落点若在本机根之外，按清单落点纠正并回写 `cordis.patch.yml`；仍越界就跳过并记 `out-of-root` 通知（`landing.refuseOutOfRoot`，默认开）。
+> 4. **落点预检**（`landing.requireConfirmedRoots`，默认开）：本机路径没配置 / 只有推导值时**先停下并说明后果**（退出码 2、不写盘），确认无误可加 `-AcceptDefaults` 或在面板打开 `landing.acceptDefaults`；新增 `-WhatIfLanding` 只打印落点表不写盘；结果统一写 `sync-landing-report.json`（面板可读）。
+> 5. **一致性门禁放宽**：首帧含正文但首行仍是合法 header 的短会话（1921 个里 167 个）不再判坏，只记 warning——此前它们会让推送在末尾「未提交/未推送」。
+> 6. **抓取健壮性**：工作区复制遇到「枚举后被删/被查杀」的文件降级为跳过并记通知，不再整轮中断（此前一个被 Defender 吃掉的 exploit 文件就让整轮 capture 退出，工作区与会话全没写）。
+> 7. **超长路径残留**：`.bundle-expand-*` 常规删除失败时走 `\\?\` 前缀兜底，删干净即从台账移除。
+> 隔离实测（`G:\_lab-t6`）：软缺失时 `apply` exit 2 且登记表哈希不变、mnemon 不落地；确认后 20 个记忆文件落到 `B\ws\mnemon`（不是源机 `G:\DSH-Workspaces\mnemon`）、登记表保持本机合并结果；`-WhatIfLanding` 只出表不写盘；清单引用未配置的 `{{ROOT:unknown}}` 时 exit 2；`capture` 实测跳过 storages 登记表并生成 10 项落点清单；门禁对「首帧含正文」的会话从 error 降为 warning（test.5 同文件仍判坏）。**本版不进插件市场**，稳定版仍为 0.5.6。
+>
 > 🩹 **0.5.6-test.5（测试版 · 会话被同步藏掉的根因修复）**：现象是「左侧工作区都在，但每个工作区下面一条会话都不显示」。取证结论：不是会话丢了，而是登记表 `storages\workspace.json` 里的 `global.archivedSessionIds` 涨到了 **1595 条**，而本机登记的会话只有 1195 个，其中 **1168 个（97.8%）** 都在这个集合里 —— DSH 把它们全部归到「已归档」，侧边栏就整片空掉；会话文件本身完好（`sessions` 下 1910 个会话目录齐全，抽查首帧 `cwd` 与工作区路径完全一致），工作区级归档记录也是空的。
 > 根因：`archivedSessionIds` 是「这个会话在我这台机器上被隐藏/归档」的 **UI 偏好**，但 0.4.41 起被当成普通数据「以仓库为准」整份并进来，于是任何一台机器的归档集合都会在下次拉取时灌到其它机器上，越滚越大。本版把它掰正：
 > 1. **隐藏状态默认不再跨机同步**（新开关 `workspace.syncHiddenState`，默认关）。关着时：拉取完全不接收仓库的隐藏集合，本机隐藏状态原样保留（mnemon / 子代理那类后台会话仍按原逻辑自动隐藏）；推送时仓库只保留「后台会话确定性隐藏」，个人隐藏偏好不出本机。

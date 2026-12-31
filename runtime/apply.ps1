@@ -56,7 +56,11 @@ param(
   # 的机器一拉取就被整体重建到 Documents 下；面板调 apply 时从不传这个参数，等于每台机器都中招。
   [string]$WorkspaceHome = '',
   # sync.ps1 调起本脚本时必须传，否则会抹掉父进程已攒下的未同步清单
-  [switch]$NoResetNotices
+  [switch]$NoResetNotices,
+  # 0.5.6-test.6：只打印「本次落点表」不写盘（换机前先看会落到哪）
+  [switch]$WhatIfLanding,
+  # 0.5.6-test.6：允许把「只有推导值」的根当已确认（不传则软缺失时停下并要求先配置本机路径）
+  [switch]$AcceptDefaults
 )
 
 $ErrorActionPreference = 'Stop'
@@ -159,6 +163,46 @@ if ($dataRootInfo.Path) {
   # 免得把 %USERPROFILE%\Documents\deepseek-harness 固化成 dataRoot（force 也只能靠面板改回来）。
   $WorkspaceHome = Join-Path $env:USERPROFILE 'Documents\deepseek-harness'
   Warn ('解析数据根失败（{0}），退回 DSH 默认位置 {1}' -f (@($dataRootInfo.Rejected) -join '；'), $WorkspaceHome)
+}
+
+# ---------- 0.5.6-test.6：落地点以仓库 sync-manifest.json 的占位符为准 ----------
+# 换机落错盘的真实根因不是「路径算不出来」，而是数据里存着源机绝对路径
+# （cordis.patch.yml 的 dataDir=G:/DSH-Workspaces/mnemon、plugin-data\storages 里的登记表），
+# apply 原样照抄就把东西写到源机目录。本版起：先按清单把占位符展开成本机落点表，再照表落；
+# 清单缺失（老仓库）才退回原有兼容推断，并提示重新推送生成清单。
+$syncRootsSnapshot = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
+$manifestLandings = Get-ManifestLandings $RepoRoot $syncRootsSnapshot
+if (-not $manifestLandings) {
+  Warn '仓库里没有 sync-manifest.json（老仓库）：本次按兼容规则推断落点。回本机重新推送一次即可生成落点清单。'
+}
+$preflight = Test-SyncRootsPreflight $syncRootsSnapshot $manifestLandings
+if (@($preflight.hard).Count -gt 0) {
+  Warn '落点预检未通过，本轮不写盘：'
+  foreach ($m in @($preflight.hard)) { Warn ('  × ' + $m) }
+  Warn '处理办法：在「配置同步」面板把对应本机路径填好（客户端安装目录 / 数据根 / 自选目录），再重新拉取。'
+  [void](Write-SyncLandingReport $DshHome 'pull' $manifestLandings $preflight @() $true)
+  exit 2
+}
+if (@($preflight.soft).Count -gt 0) {
+  if ($AcceptDefaults -or (Test-SyncToggle $T 'landing.acceptDefaults')) {
+    foreach ($m in @($preflight.soft)) { Say ('  ! ' + $m) }
+  } elseif (Test-SyncToggle $T 'landing.requireConfirmedRoots') {
+    Warn '落点预检需要先确认本机路径，本轮不写盘：'
+    foreach ($m in @($preflight.soft)) { Warn ('  ! ' + $m) }
+    Warn '不确认的后果：这些根只是自动推导的，一旦和真实位置不一致，工作区/会话会建到错误目录，'
+    Warn '            症状是「工作区在、会话不显示」或「数据落到另一个盘」，而且不会自动搬回来。'
+    Warn '处理办法：面板里选好数据根后重试；如果确认就是这里，加 -AcceptDefaults（或面板打开 landing.acceptDefaults）。'
+    [void](Write-SyncLandingReport $DshHome 'pull' $manifestLandings $preflight @() $true)
+    exit 2
+  } else {
+    foreach ($m in @($preflight.soft)) { Say ('  ! ' + $m) }
+  }
+}
+if ($WhatIfLanding) {
+  Write-Host ''
+  Write-Host '本次落点表（-WhatIfLanding，不写盘）：'
+  [void](Write-SyncLandingReport $DshHome 'pull' $manifestLandings $preflight @() $false -ToHost)
+  exit 0
 }
 
 # ---------- 客户端安装目录的路径归一化 ----------
@@ -1552,6 +1596,18 @@ $appRootFwd = ($AppRoot -replace '\\', '/').TrimEnd('/')
 # 而本机已经把记忆搬到数据根——这时铺完配置必须改回本机实际位置，否则记忆立刻读空。
 # 先记下铺配置之前的本机真实记忆目录。
 $mnemonDirBefore = Get-MnemonDataDirInfo $AppRoot $DshHome $ProfileName
+# 0.5.6-test.6：本机配置里的 dataDir 可能还是源机绝对路径（历史仓库把 G:/DSH-Workspaces/mnemon 铺过来过）。
+# 这种值一旦当落点用，记忆数据会被铺到源机目录（本机等于没落地，还可能污染别的盘）。
+# 只要不在本机根内就改成落点清单里的值，并顺手把配置对齐到修正后的位置。
+$mnLandingItem = @($manifestLandings | Where-Object { $_.id -eq 'mnemon' -and $_.ok })
+if (@($mnLandingItem).Count -gt 0) {
+  $mnWant = [string]$mnLandingItem[0].expanded
+  if ($mnWant -and -not (Test-PathWithinRoots ([string]$mnemonDirBefore.Path) $syncRootsSnapshot)) {
+    Warn ('记忆目录配置指向本机根之外（{0}），按落点清单改为：{1}' -f $mnemonDirBefore.Path, $mnWant)
+    Add-SyncNotice -Kind 'landing-override' -Path ([string]$mnemonDirBefore.Path) -Reason ('记忆目录越界，改用 sync-manifest 落点 ' + $mnWant)
+    try { $mnemonDirBefore = [pscustomobject]@{ Path = $mnWant; Source = 'manifest' } } catch { }
+  }
+}
 if (Test-SyncGroupEnabled $Scope 'profile') {
 foreach ($f in @('cordis.yml', 'cordis.patch.yml', 'pnpm-workspace.yaml', 'pnpm-lock.yaml')) {
   $src = Join-Path $RepoRoot "profile\$f"
@@ -1956,6 +2012,19 @@ $mnemonSrc = Join-Path $RepoRoot 'mnemon'
 # 0.5.02：记忆目录取本机配置（环境变量 → cordis.patch.yml dataDir → 默认 <APP_ROOT>\mnemon）
 $mnemonDirInfo = Get-MnemonDataDirInfo $AppRoot $DshHome $ProfileName
 $mnemonDst = [string]$mnemonDirInfo.Path
+# 0.5.6-test.6 越界兜底：即使前面配置对齐失败，也不许把记忆数据写到本机根之外。
+$skipMnemonOutOfRoot = $false
+if ((Test-SyncToggle $T 'landing.refuseOutOfRoot') -and -not (Test-PathWithinRoots $mnemonDst $syncRootsSnapshot)) {
+  $mnSafe = @($manifestLandings | Where-Object { $_.id -eq 'mnemon' -and $_.ok })
+  if (@($mnSafe).Count -gt 0) {
+    Warn ('记忆目录落点越界（{0}），已按落点清单改为：{1}' -f $mnemonDst, [string]$mnSafe[0].expanded)
+    $mnemonDst = [string]$mnSafe[0].expanded
+  } else {
+    Warn ('记忆目录落点越界（{0}）且清单里没有可用落点：本轮跳过 mnemon 还原，避免写到别的盘。' -f $mnemonDst)
+    Add-SyncNotice -Kind 'out-of-root' -Path $mnemonDst -Reason 'mnemon 落点越界，已拒写'
+    $skipMnemonOutOfRoot = $true
+  }
+}
 if ($mnemonDirInfo.Source -eq 'default') {
   if (Test-Path -LiteralPath $mnemonDst) {
     Warn ('记忆目录是默认位置（{0}）：它在客户端安装目录内，覆盖安装会清空。建议在面板把它改到数据根。' -f $mnemonDst)
@@ -1968,6 +2037,8 @@ if (-not (Test-SyncGroupEnabled $Scope 'mnemon')) {
   Warn '跳过（未勾选同步）：记忆数据（mnemon）'
 } elseif ($SkipMnemon) {
   Warn "已指定 -SkipMnemon，跳过记忆数据（mnemon）还原"
+} elseif ($skipMnemonOutOfRoot) {
+  Warn '记忆目录落点越界已拒写，跳过记忆数据（mnemon）还原'
 } elseif ((Test-Path -LiteralPath $mnemonSrc) -and ((@(Get-TreeFiles -Root $mnemonSrc -Quiet)).Count -gt 0)) {
   if (Test-Path -LiteralPath $mnemonDst) {
     # 目标不存在时 Copy-Item 才按目录名落地，不会再套一层 mnemon\mnemon
@@ -2212,7 +2283,38 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
       if ($miss.Count -gt 0) { Warn ('插件数据 ' + $slot.id + ' 的目标路径展开后仍有未配置占位符：' + ($miss -join ',')); continue }
       $dst = $expanded.Replace('/', $BS)
       if (-not $dst) { continue }
+      # 0.5.6-test.6 越界保护：落点必须落在本机根内。老仓库 plugin-data\manifest.json 里可能留着源机
+      # 绝对路径，展开出来就是别人的盘；先用落点清单 / 源根映射纠正，纠正不了就跳过（绝不写到别处）。
+      if (-not (Test-PathWithinRoots $dst $syncRootsSnapshot)) {
+        $localized = $null
+        $mfItem = @($manifestLandings | Where-Object { $_.id -eq ('plugin-data/' + [string]$slot.id) -and $_.ok })
+        if (@($mfItem).Count -gt 0) { $localized = [string]$mfItem[0].expanded }
+        if (-not $localized) {
+          $mfObj = Get-SyncManifest $RepoRoot
+          if ($mfObj -and $mfObj.sourceRoots) { $localized = Resolve-SourcePathToLocal $dst $mfObj.sourceRoots $syncRootsSnapshot }
+        }
+        if ($localized) {
+          Warn ('插件数据 {0} 落点越界（{1}），按清单改为 {2}' -f $slot.id, $dst, $localized)
+          Add-SyncNotice -Kind 'landing-override' -Path $dst -Reason ('按落点清单改为 ' + $localized)
+          $dst = $localized
+        }
+        if (-not (Test-PathWithinRoots $dst $syncRootsSnapshot)) {
+          Warn ('插件数据 {0} 落点仍在本机根之外（{1}）：跳过该项，不写到别的盘。' -f $slot.id, $dst)
+          Add-SyncNotice -Kind 'out-of-root' -Path $dst -Reason 'plugin-data 落点越界，已拒写'
+          continue
+        }
+      }
       if (-not (Test-Path -LiteralPath $dst)) { New-Item -ItemType Directory -Path $dst -Force | Out-Null }
+      # 0.5.6-test.6（issue #11 根因）：storages 槽里的工作区登记表不能当普通文件还原。
+      # 上面已经按 ID 合并过登记表，这里再整份铺回来就会把它覆盖成推送端版本（路径还是源机的、隐藏集合也是源机的）。
+      # 做法：还原前记下合并后的字节，还原后原样写回，不让源机内容留在本机。
+      $regKeep = [ordered]@{}
+      if (([string]$slot.id -ieq 'storages') -and (Test-SyncToggle $T 'pluginData.storagesRegistryExclude')) {
+        foreach ($rn in @('workspace.json', 'workspace-archives.json')) {
+          $rp = Join-Path $dst $rn
+          if (Test-Path -LiteralPath $rp) { $regKeep[$rn] = [IO.File]::ReadAllBytes($rp) }
+        }
+      }
       $bk = Join-Path $BackupDir ('plugin-data-' + $slot.id)
       # 0.4.46：优先从 bundle 还原（autoRelease 打开后仓库逐文件副本已删，必须走这里）
       $bundleRes = Expand-BundlePartition $RepoRoot 'plugin-data' $slot.id $dst $T
@@ -2220,6 +2322,14 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
         Expand-TokenTree $dst $pdRoots
         $pdDone++
         Ok ('已还原插件数据 ' + $slot.id + '：' + $bundleRes.Files + ' 个文件（' + $bundleRes.Packages + ' 个 bundle 包，校验失败 ' + $bundleRes.Bad + '）→ ' + $dst)
+        if ($regKeep.Count -gt 0) {
+          $keptNames = @()
+          foreach ($rn in @($regKeep.Keys)) {
+            try { [IO.File]::WriteAllBytes((Join-Path $dst $rn), $regKeep[$rn]); $keptNames += $rn }
+            catch { Warn ('登记表保护写回失败：' + $rn + '（' + $_.Exception.Message + '）') }
+          }
+          if ($keptNames.Count -gt 0) { Ok ('登记表已保护：不采用推送端整份登记表（' + ($keptNames -join ', ') + '），保留本机按 ID 合并结果') }
+        }
         continue
       }
       $slotSrc = Join-Path $pdSrc $slot.id
@@ -2228,6 +2338,14 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data')) {
       Expand-TokenTree $dst $pdRoots
       $pdDone++
       Ok ('已还原插件数据 ' + $slot.id + '：' + $n + ' 个文件 → ' + $dst)
+      if ($regKeep.Count -gt 0) {
+        $keptNames = @()
+        foreach ($rn in @($regKeep.Keys)) {
+          try { [IO.File]::WriteAllBytes((Join-Path $dst $rn), $regKeep[$rn]); $keptNames += $rn }
+          catch { Warn ('登记表保护写回失败：' + $rn + '（' + $_.Exception.Message + '）') }
+        }
+        if ($keptNames.Count -gt 0) { Ok ('登记表已保护：不采用推送端整份登记表（' + ($keptNames -join ', ') + '），保留本机按 ID 合并结果') }
+      }
     }
     # 0.4.109 P2：runtime 槽由 bundle/逐文件还原后，复核引导三件套再发启动就绪提示
     if (@($pdManifest.slots | Where-Object { $_.id -eq 'dsh-runtimes' }).Count -gt 0) {
@@ -2725,6 +2843,12 @@ function Invoke-PullContentVerify {
         foreach ($f in @(Get-TreeFiles -Root $slotSrc -Quiet)) {
           $rel = Get-RelPath $slotSrc $f.FullName
           if (-not $rel) { continue }
+          # 0.5.6-test.6：storages 里的登记表按设计不采用推送端版本（本机按 ID 合并后受保护），
+          # 核对时不能再报成 diff —— 否则每次拉取都会刷一条「落地后验证未通过」。
+          if (([string]$it.id -ieq 'storages') -and ($slotSrc -match '(?i)\\plugin-data\\[^\\]+$') -and (Test-SyncToggle $T 'pluginData.storagesRegistryExclude')) {
+            $topR = ($rel -split '\\')[0]
+            if ($topR -match '^(?i)(workspace\.json(\..*)?|workspace-archives.*\.json|session_projcache)$') { $stat.skipped++; continue }
+          }
           $target = if ((Get-Item -LiteralPath $slotSrc -Force).PSIsContainer) { Join-Path $dst $rel } else { $dst }
           if (-not (Test-Path -LiteralPath $target)) {
             $stat.missing++

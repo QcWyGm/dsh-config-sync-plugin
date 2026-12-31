@@ -1450,6 +1450,17 @@ $SyncToggleDefaults = [ordered]@{
   'mirror.extra'                  = $false
   'mirror.respectRules'           = $true
   'mirror.deleteCloud'            = $false
+  # 0.5.6-test.6：落地点与登记表保护
+  #   landing.manifestDriven     —— 落地点以仓库 sync-manifest.json 的占位符为准（老仓库无清单时退回兼容推断）
+  #   landing.refuseOutOfRoot    —— 展开后的落点不在本机根内一律拒写（只告警，记 out-of-root.json）
+  #   landing.requireConfirmedRoots —— 本机路径没配置时先提示配置并说明后果（不静默兜底）
+  #   landing.acceptDefaults     —— 允许把「仅兜底推导」的根当已确认（默认否，需显式确认）
+  #   pluginData.storagesRegistryExclude —— storages 槽里的工作区登记表不入库（只走合并链路）
+  'landing.manifestDriven'        = $true
+  'landing.refuseOutOfRoot'       = $true
+  'landing.requireConfirmedRoots' = $true
+  'landing.acceptDefaults'        = $false
+  'pluginData.storagesRegistryExclude' = $true
   'limits.pluginDataMaxFiles'     = 4000
   'limits.pluginDataMaxDepth'     = 8
   'limits.truncationNotice'       = $true
@@ -2355,6 +2366,174 @@ function Write-PendingPaths([string]$DshHome, $items) {
 function Clear-PendingPaths([string]$DshHome) {
   $f = Get-PendingPathsPath $DshHome
   if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
+
+# ============ 0.5.6-test.6：落点清单 / 预检 / 越界保护（capture 与 apply 共用） ============
+
+# 绝对路径 → 占位符（最长前缀优先）。不在任何已知根下就原样返回绝对路径（表示不可移植）。
+function ConvertTo-TokenPath([string]$Path, $Roots) {
+  if (-not $Path) { return $Path }
+  $p = $Path.Replace('/', '\').TrimEnd('\')
+  $cands = New-Object System.Collections.ArrayList
+  if ($Roots.appRoot) { [void]$cands.Add([pscustomobject]@{ t = '{{APP_ROOT}}'; v = ([string]$Roots.appRoot).Replace('/', '\').TrimEnd('\') }) }
+  if ($Roots.dshHome) { [void]$cands.Add([pscustomobject]@{ t = '{{DSH_HOME}}'; v = ([string]$Roots.dshHome).Replace('/', '\').TrimEnd('\') }) }
+  if ($Roots.workspaceHome) { [void]$cands.Add([pscustomobject]@{ t = '{{WORKSPACE_HOME}}'; v = ([string]$Roots.workspaceHome).Replace('/', '\').TrimEnd('\') }) }
+  if ($Roots.custom -is [System.Collections.IDictionary]) {
+    foreach ($k in @($Roots.custom.Keys)) {
+      if ($k -and $Roots.custom[$k]) { [void]$cands.Add([pscustomobject]@{ t = ('{{ROOT:' + $k + '}}'); v = ([string]$Roots.custom[$k]).Replace('/', '\').TrimEnd('\') }) }
+    }
+  } elseif ($Roots.custom) {
+    foreach ($k in @($Roots.custom.PSObject.Properties.Name | Where-Object { $_ })) {
+      $v = [string]$Roots.custom.$k
+      if ($v) { [void]$cands.Add([pscustomobject]@{ t = ('{{ROOT:' + $k + '}}'); v = $v.Replace('/', '\').TrimEnd('\') }) }
+    }
+  }
+  $best = $null
+  foreach ($c in $cands) {
+    if (-not $c.v) { continue }
+    if ($p -ieq $c.v -or $p.StartsWith($c.v + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+      if (-not $best -or $c.v.Length -gt $best.v.Length) { $best = $c }
+    }
+  }
+  if ($best) {
+    $rest = $p.Substring($best.v.Length).TrimStart('\')
+    return $(if ($rest) { $best.t + '/' + $rest.Replace('\', '/') } else { $best.t })
+  }
+  return $p.Replace('\', '/')
+}
+
+# 目标路径是否落在本机任一已知根内（越界 = 会写到别的盘/别人的目录，必须拒写）
+function Test-PathWithinRoots([string]$Path, $Roots) {
+  if (-not $Path) { return $false }
+  $p = $Path.Replace('/', '\').TrimEnd('\')
+  $rs = New-Object System.Collections.ArrayList
+  foreach ($x in @($Roots.appRoot, $Roots.dshHome, $Roots.workspaceHome)) { if ($x) { [void]$rs.Add(([string]$x).Replace('/', '\').TrimEnd('\')) } }
+  if ($Roots.custom -is [System.Collections.IDictionary]) {
+    foreach ($k in @($Roots.custom.Keys)) { if ($Roots.custom[$k]) { [void]$rs.Add(([string]$Roots.custom[$k]).Replace('/', '\').TrimEnd('\')) } }
+  } elseif ($Roots.custom) {
+    foreach ($k in @($Roots.custom.PSObject.Properties.Name)) { $v = [string]$Roots.custom.$k; if ($v) { [void]$rs.Add($v.Replace('/', '\').TrimEnd('\')) } }
+  }
+  foreach ($r in $rs) {
+    if ($p -ieq $r -or $p.StartsWith($r + '\', [System.StringComparison]::OrdinalIgnoreCase)) { return $true }
+  }
+  return $false
+}
+
+# 读仓库的落点清单（没有就是老仓库，调用方退回兼容推断）
+function Get-SyncManifest([string]$RepoRoot) {
+  $f = Join-Path $RepoRoot 'sync-manifest.json'
+  if (-not (Test-Path -LiteralPath $f)) { return $null }
+  try { return (Get-Content -LiteralPath $f -Raw -Encoding utf8 | ConvertFrom-Json) } catch { return $null }
+}
+
+# 落点表：清单里的占位符 → 本机路径。返回 $null 表示仓库没有清单。
+function Get-ManifestLandings([string]$RepoRoot, $Roots) {
+  $mf = Get-SyncManifest $RepoRoot
+  if (-not $mf -or -not $mf.slots) { return $null }
+  $out = New-Object System.Collections.ArrayList
+  foreach ($s in @($mf.slots)) {
+    $tgt = [string]$s.target
+    $exp = $(if ($tgt) { Expand-TokenText $tgt $Roots } else { '' })
+    $miss = @(Get-MissingTokens $exp)
+    [void]$out.Add([pscustomobject]@{
+        id            = [string]$s.id
+        type          = [string]$s.type
+        target        = $tgt
+        expanded      = $(if ($exp) { $exp.Replace('/', '\') } else { '' })
+        portable      = [bool]$s.portable
+        missingTokens = $miss
+        ok            = [bool]($tgt -and $miss.Count -eq 0)
+        exclude       = @($s.exclude | Where-Object { $_ })
+      })
+  }
+  return $out
+}
+
+# 源机绝对路径 → 本机路径（按源根前缀替换；替换不了返回 $null）
+function Resolve-SourcePathToLocal([string]$Path, $SourceRoots, $Roots) {
+  if (-not $Path -or -not $SourceRoots) { return $null }
+  $p = $Path.Replace('/', '\').TrimEnd('\')
+  $srcUserHome = ''
+  if ($SourceRoots.PSObject.Properties['userHome']) { $srcUserHome = [string]$SourceRoots.userHome }
+  $localUserHome = ''
+  if ($Roots.custom -is [System.Collections.IDictionary]) { $localUserHome = [string]$Roots.custom['userHome'] }
+  $map = @(
+    [pscustomobject]@{ s = [string]$SourceRoots.appRoot; d = [string]$Roots.appRoot },
+    [pscustomobject]@{ s = [string]$SourceRoots.dshHome; d = [string]$Roots.dshHome },
+    [pscustomobject]@{ s = [string]$SourceRoots.workspaceHome; d = [string]$Roots.workspaceHome },
+    [pscustomobject]@{ s = $srcUserHome; d = $localUserHome }
+  )
+  $best = $null
+  foreach ($m in $map) {
+    if (-not $m.s -or -not $m.d) { continue }
+    $sv = $m.s.Replace('/', '\').TrimEnd('\')
+    if ($p -ieq $sv -or $p.StartsWith($sv + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+      if (-not $best -or $sv.Length -gt $best.s.Length) { $best = [pscustomobject]@{ s = $sv; d = $m.d.Replace('/', '\').TrimEnd('\') } }
+    }
+  }
+  if (-not $best) { return $null }
+  return ($best.d + $p.Substring($best.s.Length))
+}
+
+# 预检：硬缺失（写了就会错位/没地方落）与软缺失（只有兜底推导值，需显式确认）
+function Test-SyncRootsPreflight($Roots, $Landings) {
+  $hard = New-Object System.Collections.ArrayList
+  $soft = New-Object System.Collections.ArrayList
+  if (-not $Roots.appRoot) {
+    [void]$hard.Add('客户端安装目录（{{APP_ROOT}}）未配置：所有 {{APP_ROOT}} 落点都无处可落，插件数据与工作区资源会整批缺失。')
+  } elseif (-not (Test-Path -LiteralPath ([string]$Roots.appRoot))) {
+    [void]$hard.Add('客户端安装目录不存在：' + [string]$Roots.appRoot + ' —— 落点会按这个路径创建，盘符不对请先在面板改路径。')
+  }
+  $srcTag = ''
+  if ($Roots.PSObject.Properties['dataRootSource']) { $srcTag = [string]$Roots.dataRootSource }
+  if ($srcTag -in @('derived', 'detected')) {
+    [void]$soft.Add('工作区根（{{WORKSPACE_HOME}}）当前只有推导值：' + [string]$Roots.workspaceHome + '（来源 ' + $srcTag + '）。若不是你选定的位置，工作区与会话数据会落到这里。')
+  }
+  if ($Landings) {
+    foreach ($l in @($Landings)) {
+      if (-not $l.portable) { [void]$hard.Add('落点 ' + $l.id + ' 在推送端就不在任何已知根下，等于不可移植，本机无法定位。'); continue }
+      if (@($l.missingTokens).Count -gt 0) { [void]$hard.Add('落点 ' + $l.id + ' 引用了本机未配置的路径 ' + (@($l.missingTokens) -join ',') + '：该项不会落地。') }
+    }
+  }
+  return [pscustomobject]@{ hard = @($hard); soft = @($soft); ok = (@($hard).Count -eq 0) }
+}
+
+# 落点报告：写 sync-landing-report.json（面板「本次落点」卡片读它），可选同时打到控制台
+function Write-SyncLandingReport([string]$DshHome, [string]$Kind, $Landings, $Preflight, $Written = @(), [bool]$Blocked = $false, [switch]$ToHost) {
+  $rows = New-Object System.Collections.ArrayList
+  foreach ($l in @($Landings | Where-Object { $_ })) {
+    [void]$rows.Add([ordered]@{
+        id            = [string]$l.id
+        type          = [string]$l.type
+        target        = [string]$l.target
+        landing       = [string]$l.expanded
+        portable      = [bool]$l.portable
+        ok            = [bool]$l.ok
+        missingTokens = @($l.missingTokens)
+      })
+  }
+  $j = [ordered]@{
+    generatedAt    = (Get-Date).ToString('o')
+    kind           = $Kind
+    blocked        = $Blocked
+    manifestDriven = (@($rows).Count -gt 0)
+    hard           = @($(if ($Preflight) { @($Preflight.hard) } else { @() }))
+    soft           = @($(if ($Preflight) { @($Preflight.soft) } else { @() }))
+    slots          = @($rows)
+    written        = @($Written)
+  }
+  $f = Join-Path $DshHome 'sync-landing-report.json'
+  try { [IO.File]::WriteAllText($f, ((($j | ConvertTo-Json -Depth 8)) -replace "`r`n", "`n"), (New-Object Text.UTF8Encoding($false))) } catch { }
+  if ($ToHost) {
+    $tag = $(if ($Blocked) { '未通过' } else { '通过' })
+    Write-Host ('  预检：' + $tag + ('；落点 {0} 项' -f @($rows).Count))
+    foreach ($r in $rows) {
+      $mark = $(if ($r.ok) { '√' } else { '×' })
+      $shown = $(if ($r.landing) { $r.landing } else { '(无法展开)' })
+      Write-Host ('   {0} {1,-24} {2}' -f $mark, $r.id, $shown)
+    }
+  }
+  return $f
 }
 
 # 占位符给人看的中文说明（面板「路径确认」用，apply 记 pending 时也带上）

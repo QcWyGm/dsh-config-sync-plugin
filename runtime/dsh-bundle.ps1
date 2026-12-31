@@ -620,6 +620,16 @@ function Remove-BundleExpandResidualEntry([string]$Path) {
     [IO.File]::WriteAllText($ledger, $json, (New-Object Text.UTF8Encoding($false)))
   } catch { }
 }
+# 0.5.6-test.6：超长路径（>260 字符）Remove-Item 会报路径过长删不掉，留下一堆 .bundle-expand-* 垃圾。
+# 这里用 cmd rd /s /q 走 \\?\ 前缀兜底；返回是否确实删干净。
+function Remove-TreeLongPathSafe([string]$Path) {
+  if (-not $Path) { return $false }
+  $full = $Path
+  try { $full = [IO.Path]::GetFullPath($Path) } catch { }
+  $lp = if ($full.StartsWith('\\?\')) { $full } else { '\\?\' + $full }
+  try { & cmd.exe /c rd /s /q "$lp" 2>$null | Out-Null } catch { }
+  return (-not (Test-Path -LiteralPath $Path))
+}
 function Remove-BundleExpandResiduals([string]$TargetDir, [string]$Except = '') {
   # 0.4.111：历史 .bundle-expand-* 目录与台账登记路径都尝试重清；成功/失败都记日志，失败继续留台账。
   if ($TargetDir -and (Test-Path -LiteralPath $TargetDir)) {
@@ -631,6 +641,12 @@ function Remove-BundleExpandResiduals([string]$TargetDir, [string]$Except = '') 
         Remove-BundleExpandResidualEntry $d.FullName
       } catch {
         $why = $_.Exception.Message
+        # 0.5.6-test.6：常规删除失败先走 \\?\ 超长路径兜底，删干净了就不必留台账
+        if (Remove-TreeLongPathSafe $d.FullName) {
+          if (Get-Command Say -ErrorAction SilentlyContinue) { Say ('已清理历史 .bundle-expand-* 残留（超长路径兜底）：' + $d.FullName) }
+          Remove-BundleExpandResidualEntry $d.FullName
+          continue
+        }
         if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn ('清理历史 .bundle-expand-* 残留失败，已记台账：' + $d.FullName + '（' + $why + '）') }
         Add-BundleExpandResidual $d.FullName $why
       }
@@ -650,6 +666,12 @@ function Remove-BundleExpandResiduals([string]$TargetDir, [string]$Except = '') 
       if (Get-Command Say -ErrorAction SilentlyContinue) { Say ('已清理台账中的历史残留：' + $p) }
     } catch {
       $why = $_.Exception.Message
+      # 0.5.6-test.6：超长路径兜底重试，删干净就从台账移除
+      if (Remove-TreeLongPathSafe $p) {
+        Remove-BundleExpandResidualEntry $p
+        if (Get-Command Say -ErrorAction SilentlyContinue) { Say ('已清理台账中的历史残留（超长路径兜底）：' + $p) }
+        continue
+      }
       if (Get-Command Warn -ErrorAction SilentlyContinue) { Warn ('台账残留再次清理失败，继续保留：' + $p + '（' + $why + '）') }
       Add-BundleExpandResidual $p $why
     }

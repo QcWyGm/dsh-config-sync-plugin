@@ -80,6 +80,7 @@ function captureGate(inputFile, reportPath) {
     repoDir,
     checks: {},
     errors: [],
+    warnings: [],
     stats: { repoDir, sessionLogs: 0, sessionEvents: 0, frame0BodyLogs: 0, duplicateSeqLogs: 0, manifests: [], bundles: 0, bundleBytes: 0 },
   };
   if (!repoDir || !fs.existsSync(repoDir)) {
@@ -112,9 +113,17 @@ function captureGate(inputFile, reportPath) {
       const log = parseBuf(fs.readFileSync(f), f);
       const g = findGaps(log.rows);
       if (log.frame0HasBody) {
-        badLogs++;
         report.stats.frame0BodyLogs++;
-        if (report.errors.length < 30) report.errors.push(`会话日志首帧含正文（应为单独一行 header）：${path.relative(repoDir, f)} 首帧 ${log.frame0Lines} 行，正文 ${log.frame0BodyLines} 行`);
+        // 0.5.6-test.6：首帧含正文并不必然是坏档。短会话把 header 与首批事件写在同一帧是正常形态
+        // （真实数据 1921 个会话里 167 个如此），此前被整批判坏，导致 capture 末尾「未提交/未推送」。
+        // 只要首行仍是合法 header（parseBuf 已成功解析出 log.header）就降级为 warning；
+        // 真正带病的是「首行解析不出 header」那种，仍按坏档计。
+        if (log.header) {
+          if (report.warnings.length < 30) report.warnings.push(`会话日志首帧含正文（正常形态，仅提示）：${path.relative(repoDir, f)} 首帧 ${log.frame0Lines} 行`);
+        } else {
+          badLogs++;
+          if (report.errors.length < 30) report.errors.push(`会话日志首帧既无 header 又含正文：${path.relative(repoDir, f)} 首帧 ${log.frame0Lines} 行，正文 ${log.frame0BodyLines} 行`);
+        }
       }
       if (g.duplicates.length > 0) {
         badLogs++;

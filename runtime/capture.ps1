@@ -270,6 +270,8 @@ function Sync-WorkspaceCapture {
   }
   # 按 ID 排序，保证登记表稳定（反复 capture 不产生假 diff）
   $entries = @($entries | Sort-Object Id)
+  # 0.5.6-test.6：函数外的「落点清单」段要用工作区列表算占位符落点，这里暴露到脚本作用域
+  $script:CssWorkspaceEntries = @($entries)
   $used = @{}
   # 0.5.6-test.3：默认工作区用**跨机稳定槽** default-workspace。
   # 它的 ID 和标题各机都不同（中文版叫「默认工作区」、英文版叫 default-workspace），
@@ -479,9 +481,19 @@ function Sync-WorkspaceCapture {
         else { Copy-Item -LiteralPath $si.FullName -Destination $d -Force -ErrorAction Stop }
       } catch {
         # 0.4.111（P1-3）：只对 Defender 拦截降级，真实 IO 错误继续抛；不把该文件计入 $changed / $dstRels
-        if (-not (Test-BundleDefenderBlock $_)) { throw }
+        # 0.5.6-test.6：源文件在枚举后被删/被查杀（FileNotFound、DirectoryNotFound、路径已不存在）也降级，
+        # 否则一个消失的文件会让整轮 capture 直接中断（工作区与会话全都没写）。
+        $isGone = ($_.Exception -is [System.IO.FileNotFoundException]) -or
+                  ($_.Exception -is [System.IO.DirectoryNotFoundException]) -or
+                  ([string]$_.Exception.Message -match 'Could not find (file|a part of the path)|找不到(文件|路径)|系统找不到指定的(文件|路径)')
+        if (-not (Test-BundleDefenderBlock $_) -and -not $isGone) { throw }
         $why = [string]$_.Exception.Message
         $noticePath = 'workspace/{0}/{1}' -f $e.Slot, $rel.Replace($BS,'/')
+        if ($isGone) {
+          Add-SyncNotice -Kind 'skipped' -Path $noticePath -Reason ('源文件已不存在（枚举后被删/被拦截），本轮跳过：' + $why)
+          $blockedRels[$rel] = $true
+          continue
+        }
         Add-SyncNotice -Kind 'skipped' -Path $noticePath -Reason ('Windows Defender 拦截，文件未入库：' + $why)
         [void]$script:DefenderCaptureSkipped.Add([pscustomobject]@{ Path = $noticePath; Reason = $why })
         $nDefenderSkip++
@@ -1758,9 +1770,20 @@ foreach ($pd in $pluginDataDirs) {
   $dstRoot = Join-Path $RepoRoot $pd.group
   if (-not (Test-Path -LiteralPath $dstRoot)) { New-Item -ItemType Directory -Path $dstRoot -Force | Out-Null }
   $allowed = @{}
+  # 0.5.6-test.6（issue #11 根因）：storages 槽里混着 DSH 自己的工作区登记表，整份搬进仓库后
+  # apply 会把它当普通文件还原，把「按 ID 合并」的结果整份覆盖掉 —— 于是 B 机登记表与 A 机逐字节相同，
+  # 路径还是源机的 G:\DSH-Workspaces，隐藏集合也是源机的。登记表必须只走 workspace-registry.json 合并链路。
+  $skipRegistryLike = ([string]$pd.group -ieq 'storages') -and (Test-SyncToggle $T 'pluginData.storagesRegistryExclude')
   foreach ($f in @(Get-TreeFiles -Root $srcRoot -Label ('插件数据 ' + $pd.id))) {
     $rel = Get-RelPath $srcRoot $f.FullName
     if (-not $rel) { continue }
+    if ($skipRegistryLike) {
+      $topRel = ($rel -split '\\')[0]
+      if ($topRel -match '^(?i)(workspace\.json(\..*)?|workspace-archives.*\.json|session_projcache)$') {
+        Add-SyncNotice -Kind 'skipped' -Path ($pd.group + '\' + $rel) -Reason 'storages 登记表/缓存类文件不入库（只走 workspace-registry.json 合并）'
+        continue
+      }
+    }
     if (-not (Test-PluginRelEnabled $T $PluginReg $pd.id $rel)) {
       Warn ("跳过（对应插件分区开关关闭）：{0}\{1}" -f $pd.group, $rel)
       Add-SyncNotice -Kind 'skipped' -Path ($pd.group + '\' + $rel) -Reason 'plugin partition toggle disabled'
@@ -1790,6 +1813,7 @@ foreach ($pd in $pluginDataDirs) {
   }
   Ok ('通用插件数据 ' + $pd.id + '：' + $allowed.Count + ' 个文件 → ' + $dstRoot)
 }
+
 
 # 6) 本地源码插件打包
 if (Test-SyncGroupEnabled $Scope 'local-plugins') {
@@ -1929,6 +1953,19 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
       continue
     }
     $files = @(Get-PluginDataFiles $slot.src $ExtraCfg '' $T $slot.id)
+    # 0.5.6-test.6（issue #11 根因）：storages 槽里混着 DSH 自己的工作区登记表与投影缓存，
+    # 整份搬进仓库后 apply 会把它当普通文件还原，把「按 ID 合并」的结果整份覆盖掉
+    # （B 机登记表曾与 A 机逐字节相同、路径还是源机的、隐藏集合也是源机的）。
+    # 登记表只走 workspace/workspace-registry.json 的合并链路，这里一律不入库。
+    if (([string]$slot.id -ieq 'storages') -and (Test-SyncToggle $T 'pluginData.storagesRegistryExclude')) {
+      $nBeforeReg = $files.Count
+      $files = @($files | Where-Object { -not ((([string]$_.rel -split '\\')[0]) -match '^(?i)(workspace\.json(\..*)?|workspace-archives.*\.json|session_projcache)$') })
+      $nDroppedReg = $nBeforeReg - $files.Count
+      if ($nDroppedReg -gt 0) {
+        Say ('  -  storages：跳过 {0} 个登记表/缓存类文件（不入库，只走 workspace-registry.json 合并）' -f $nDroppedReg)
+        Add-SyncNotice -Kind 'skipped' -Path 'plugin-data\storages' -Reason ('登记表/缓存类文件不入库 ' + $nDroppedReg + ' 个（pluginData.storagesRegistryExclude）')
+      }
+    }
     $bytes = 0
     foreach ($f in $files) { $bytes += $f.size }
     $truncated = Get-SyncPluginDataTruncated $slot.id
@@ -2019,6 +2056,98 @@ if (-not (Test-SyncGroupEnabled $Scope 'plugin-data') -or $ExtraCfg.pluginData.e
     $head = ($secretSkips | Select-Object -First 6) -join '、'
     Warn ('插件数据：' + $secretSkips.Count + ' 个文件内容含凭据（accessToken / apiKey / password 等），已跳过不进仓库：' + $head + $(if ($secretSkips.Count -gt 6) { ' …' } else { '' }))
   }
+}
+
+# 6.5) 0.5.6-test.6：写「落点清单」sync-manifest.json
+#   跨机落地位置的唯一权威：每项写明 target（占位符）与类型，apply 只按它展开成本机路径，
+#   绝不拿数据里存着的源机绝对路径当落点（cordis 的 dataDir、plugin-data 里的登记表都是这么出事的）。
+try {
+  $mfRoots = Get-SyncRoots $DshHome $AppRoot $WorkspaceHome
+  $mfSlots = New-Object System.Collections.ArrayList
+  # 工作区槽：直接读本轮刚写好的仓库登记表（占位符化后的 path 就是权威落点）
+  $mfWsRegPath = Join-Path $RepoRoot 'workspace\workspace-registry.json'
+  if (Test-Path -LiteralPath $mfWsRegPath) {
+    $mfWsReg = $null
+    try { $mfWsReg = Get-Content -LiteralPath $mfWsRegPath -Raw -Encoding utf8 | ConvertFrom-Json } catch { $mfWsReg = $null }
+    if ($mfWsReg -and $mfWsReg.workspaces) {
+      foreach ($wM in @($mfWsReg.workspaces)) {
+        if (-not $wM -or -not $wM.slot) { continue }
+        $tM = [string]$wM.path
+        $portM = [bool]($tM -and -not ($tM -match '^[A-Za-z]:'))
+        [void]$mfSlots.Add([ordered]@{
+            id = 'workspace/' + [string]$wM.slot; type = 'workspace'; title = [string]$wM.title
+            target = $(if ($portM) { $tM } else { $null })
+            sourcePath = $(if ($portM) { $null } else { $tM })
+            portable = $portM
+          })
+      }
+    }
+  }
+  # 记忆目录：本机实际位置 → 占位符；落在已知根外就记 sourcePath 并回退到内置默认（不是不可移植）
+  $mnM = Get-MnemonDataDirInfo $AppRoot $DshHome $ProfileName
+  $mnSrcM = [string]$mnM.Path
+  $mnTokM = [string](ConvertTo-TokenPath $mnSrcM $mfRoots)
+  $mnPortableM = -not ($mnTokM -match '^[A-Za-z]:')
+  [void]$mfSlots.Add([ordered]@{
+      id = 'mnemon'; type = 'tree'
+      target = $(if ($mnPortableM) { $mnTokM } else { '{{WORKSPACE_HOME}}/mnemon' })
+      sourcePath = $(if ($mnPortableM) { $null } else { $mnTokM })
+      portable = $true
+      sourcePortable = [bool]$mnPortableM
+    })
+  # 插件数据槽（用本轮真正参与同步的 $pdSlots，src 已经是占位符）
+  if ($pdSlots) {
+    foreach ($psM in @($pdSlots)) {
+      $tokP = [string]$psM.src
+      $portableP = -not ($tokP -match '^[A-Za-z]:')
+      $exclP = @()
+      if ([string]$psM.id -ieq 'storages') { $exclP = @('workspace.json', 'workspace.json.*', 'workspace-archives*.json', 'session_projcache') }
+      [void]$mfSlots.Add([ordered]@{
+          id = 'plugin-data/' + [string]$psM.id; type = 'plugin-data'; group = [string]$psM.id
+          target = $(if ($portableP) { $tokP } else { $null })
+          sourcePath = $(if ($portableP) { $null } else { $tokP })
+          portable = $portableP; exclude = @($exclP)
+        })
+    }
+  }
+  # 固定结构槽
+  foreach ($fx in @(
+      @{ id = 'registry'; target = '{{DSH_HOME}}/storages/workspace.json'; type = 'registry' },
+      @{ id = 'skills'; target = '{{DSH_HOME}}/skills'; type = 'tree' },
+      @{ id = 'profile'; target = '{{DSH_HOME}}/profiles'; type = 'tree' },
+      @{ id = 'conversations'; target = '{{DSH_HOME}}/sessions'; type = 'conversations' },
+      @{ id = 'mcp-connectors'; target = '{{DSH_HOME}}/mcp_connector.json'; type = 'file' },
+      @{ id = 'attachments'; target = '{{DSH_HOME}}/attachments'; type = 'tree' }
+    )) { [void]$mfSlots.Add([ordered]@{ id = $fx.id; type = $fx.type; target = $fx.target; sourcePath = $null; portable = $true; exclude = @() }) }
+
+  $mfVersion = '?'
+  try { $mfVersion = [string](Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\version.json') -Raw -Encoding utf8 | ConvertFrom-Json).version } catch { }
+  $mfObj = [ordered]@{
+    version       = 1
+    plugin        = 'dsh-config-sync-plugin'
+    pluginVersion = $mfVersion
+    generatedAt   = (Get-Date).ToString('o')
+    sourceRoots   = [ordered]@{
+      appRoot = [string]$AppRoot; dshHome = [string]$DshHome
+      workspaceHome = [string]$WorkspaceHome; userHome = [string]$env:USERPROFILE
+    }
+    slots         = @($mfSlots)
+  }
+  $mfText = (($mfObj | ConvertTo-Json -Depth 10) -replace "`r`n", "`n") + "`n"
+  $mfPath = Join-Path $RepoRoot 'sync-manifest.json'
+  $mfOld = $null
+  if (Test-Path -LiteralPath $mfPath) { $mfOld = [IO.File]::ReadAllText($mfPath) -replace "`r`n", "`n" }
+  if ($mfOld -cne $mfText) {
+    [IO.File]::WriteAllText($mfPath, $mfText, (New-Object Text.UTF8Encoding($false)))
+    $changed.Add('sync-manifest.json') | Out-Null
+    Ok ('落点清单已更新：sync-manifest.json（{0} 项槽）' -f @($mfSlots).Count)
+  } else {
+    Say ('  =  sync-manifest.json（{0} 项槽，无变化）' -f @($mfSlots).Count)
+  }
+  $nNoPortable = @($mfSlots | Where-Object { $_.portable -eq $false }).Count
+  if ($nNoPortable -gt 0) { Warn ('落点清单里有 {0} 项不可移植（落在已知根之外），拉取端会拒绝落地' -f $nNoPortable) }
+} catch {
+  Warn ('写落点清单失败（不影响本轮抓取）：' + $_.Exception.Message)
 }
 
 # 6.6) 额外路径（0.3.51 起）：用户在面板里自己填的文件/目录
